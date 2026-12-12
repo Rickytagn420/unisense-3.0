@@ -1102,7 +1102,7 @@
         if (l && (l.link === 'cable' || l.link === 'wifi')) {
             return l.link;
         }
-        if (!up && mac && portOf(mac)) {
+        if (!up && mac && isOwnCable(mac)) {
             return 'cable';
         }
         return autoLink(up);
@@ -1141,6 +1141,29 @@
             }
         }
         return null;
+    }
+
+    /* one socket, one cable: a device is drawn as a cable when you said which port it is in,
+       or when it is the only one found on its port. Several on one port (a switch, the access
+       point's Wi-Fi clients) stay "through the network" until you tell. */
+    function isOwnCable(mac) {
+        var po = portOf(mac);
+        if (!po) {
+            return false;
+        }
+        if (po.how === 'set') {
+            return true;
+        }
+        var n = 0;
+        Object.keys(S.devices).forEach(function (m) {
+            if (!(parentOf(m) && S.devices[parentOf(m)])) {
+                var x = portOf(m);
+                if (x && x.p === po.p) {
+                    n += 1;
+                }
+            }
+        });
+        return n === 1;
     }
 
     /* the port your Internet comes in on */
@@ -2400,7 +2423,7 @@
         });
         var link = l && l.link ? l.link : '';
         var up = parentOf(mac);
-        var auto = autoLink(up && S.devices[up] ? up : '');
+        var auto = up && S.devices[up] ? autoLink(up) : isOwnCable(mac) ? 'cable' : 'net';
         var seg = [['', t('linkAuto', 'Auto') + ' (' + t('link_' + auto, LINK_NAMES[auto]) + ')'], ['cable', t('link_cable', 'Cable')], ['wifi', t('link_wifi', 'Wi-Fi')]]
             .map(function (o) {
                 return '<label class="usn-seg-opt"><input type="radio" name="usn-link" value="' + o[0] + '"' + (link === o[0] ? ' checked' : '') + '><span>' + esc(o[1]) + '</span></label>';

@@ -72,6 +72,26 @@ vlan01: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> m
 \tmedia: Ethernet autoselect
 \tstatus: no carrier
 \tgroups: vlan
+igc4: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+\tether 7c:2b:e1:00:00:04
+\tmedia: Ethernet autoselect (1000baseT <full-duplex>)
+\tstatus: active
+igc5: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+\tether 7c:2b:e1:00:00:05
+\tmedia: Ethernet autoselect (1000baseT <full-duplex>)
+\tstatus: active
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+\tether 7c:2b:e1:00:00:04
+\tlaggproto lacp lagghash l2,l3,l4
+\tlaggport: igc4 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING>
+\tlaggport: igc5 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING>
+\tmedia: Ethernet autoselect
+\tstatus: active
+vlan02: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+\tether 7c:2b:e1:00:00:04
+\tvlan: 50 vlanproto: 802.1q vlanpcp: 0 parent interface: lagg0
+\tmedia: Ethernet autoselect
+\tstatus: active
 pppoe0: flags=1008851<UP,POINTOPOINT,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1492
 \tinet 106.68.245.161 --> 10.20.0.1 netmask 0xffffffff
 """
@@ -98,11 +118,13 @@ t('no configuration: nothing', ports.ppp_ports('/nonexistent.xml') == {})
 
 out = ports.build(ifs, ppp, {'bridge0': ADDR})
 names = [p['name'] for p in out['ports']]
-t('physical ports only, natural order', names == ['igc0', 'igc1', 'igc2', 'igc3', 'igc10'], names)
+t('physical ports only, natural order', names == ['igc0', 'igc1', 'igc2', 'igc3', 'igc4', 'igc5', 'igc10'], names)
 by = {p['name']: p for p in out['ports']}
 t('WAN: PPPoE runs over igc0', by['igc0']['carries'] == ['igc0', 'pppoe0'], by['igc0']['carries'])
 t('bridge over its members', 'bridge0' in by['igc1']['carries'] and 'bridge0' in by['igc3']['carries'])
 t('bridge through a VLAN member reaches its port', by['igc2']['carries'] == ['igc2', 'bridge0', 'vlan01'], by['igc2']['carries'])
+t('a lagg over its ports, and a VLAN over the lagg', by['igc4']['carries'] == ['igc4', 'lagg0', 'vlan02'] and by['igc5']['carries'] == ['igc5', 'lagg0', 'vlan02'],
+  (by['igc4']['carries'], by['igc5']['carries']))
 t('cable and speed', by['igc0']['up'] and by['igc0']['speed'] == '2500Base-T' and not by['igc2']['up'] and by['igc2']['speed'] == '')
 t('who is behind which port', out['macs'] == {'a4:83:e7:11:22:33': 'igc1', 'b4:fb:e4:12:34:56': 'igc3', 'f0:2f:74:44:55:66': 'igc2'}, out['macs'])
 t('JSON out', json.loads(json.dumps(out)) == out)

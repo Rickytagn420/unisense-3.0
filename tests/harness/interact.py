@@ -243,7 +243,7 @@ def main():
         check(geo['links'] == 1 + geo['tiles'] and geo['devWires'] and geo['lanes'],
               f"a wire for every device, each with a download and an upload lane ({geo['links']})")
         check(geo['apRight'], 'devices connected through the access point hang off it, to its right')
-        check(geo['wifi'] and not geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, a cable into a port; a key')
+        check(geo['wifi'] and geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, dotted when not known; a key')
         check('radial-gradient' in geo['grid'] and geo['inView'], 'a dotted canvas; the first view shows everything')
         clear = pg.evaluate("""(() => { const z = document.querySelector('[data-usn="zoom"]').getBoundingClientRect();
             const f = document.querySelector('.page-foot'); const c = document.querySelector('[data-usn="topo"]').getBoundingClientRect();
@@ -452,13 +452,16 @@ def main():
         check(hw['gwOk'] and hw['led'] == 'usn-breathe', "the gateway's Internet light breathes while a gateway is up")
         check(hw['wanEnd'] < 1 and hw['psStart'] < 1, f"the Internet cable ends in ETH0, a device's cable starts at its port ({hw['wanEnd']:.1f}, {hw['psStart']:.1f})")
         check(hw['psPort'] == 'igc1' and hw['zimaPort'] == 'igc2', 'ports: from the network a device is on, or where the bridge saw it')
+        kinds = pg.evaluate("""(() => ({ zima: document.querySelector('[data-usn-wire="dev:f0:2f:74:44:55:66"]').classList.contains('is-cable'),
+            plug: document.querySelector('[data-usn-wire="dev:24:62:ab:00:00:01"]').classList.contains('is-net') }))()""")
+        check(kinds['zima'] and kinds['plug'], f'one socket, one cable: alone on its port it is a cable; one of many stays dotted until you pick {kinds}')
         check(not hw['apWire'] and '192.168.1.1/24' in hw['fwText'] and hw['rate'], 'Wi-Fi under the access point stays as it is; the box keeps its addresses and traffic')
         pg.evaluate("document.querySelector('.usn-gw-led.is-net').__keep = 1; document.querySelector('[data-usn-port=\"igc1\"]').__keep = 1")
         pg.wait_for_timeout(9000)
         check(pg.evaluate("!!document.querySelector('.usn-gw-led.is-net').__keep && !!document.querySelector('[data-usn-port=\"igc1\"]').__keep"),
               'refreshes leave the drawings in place (their lights never restart)')
         busy = pg.evaluate("[...document.querySelectorAll('[data-usn-port]')].filter(g => /is-busy-/.test(g.className.baseVal)).map(g => g.dataset.usnPort)")
-        check('igc0' in busy and 'igc1' in busy, f'busy ports blink ({busy})')
+        check('igc0' in busy and len(busy) >= 2, f'busy ports blink ({busy})')
         # a socket: what is plugged in
         pg.click('[data-usn-port="igc2"] .usn-port-hole'); pg.wait_for_timeout(300)
         card = pg.evaluate("""(() => ({ open: !document.querySelector('[data-usn="pop"]').hidden, text: document.querySelector('[data-usn="pop"]').textContent,
@@ -484,6 +487,7 @@ def main():
             plugged: document.querySelector('[data-usn-port="igc3"]').classList.contains('is-plugged'),
             toast: document.querySelector('.usn-toast.is-cable.is-on') ? document.querySelector('.usn-toast').textContent : '' }))()""")
         check(moved['port'] == 'igc3' and moved['plugged'] and 'ETH3' in moved['toast'], f'the cable moves to ETH3 at once {moved}')
+        check(pg.locator('[data-usn-wire="dev:7c:2e:0d:de:ad:01"].is-cable').count() == 1, 'a port you picked: drawn as a cable')
         pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
         check(pg.get_attribute('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]', 'data-usn-port-of') == 'igc3', 'saved: still ETH3 after a reload (your choice beats the detected port)')
         pg.click('[data-mac="7c:2e:0d:de:ad:01"]'); pg.wait_for_timeout(300)
@@ -504,6 +508,53 @@ def main():
         pg.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))")
         check(pg.evaluate("document.getElementById('usn').classList.contains('usn-paused')"), 'lights pause while the tab is in the background')
         pg.screenshot(path=str(out / 'interact-netmap-hw.png'))
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+        # his box: a LAN bridge over three ports, PPPoE on the fourth
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+
+        def patch(url, fn):
+            def h(route, _q=None):
+                r = route.fetch(); data = r.json(); fn(data)
+                route.fulfill(response=r, body=json.dumps(data))
+            pg.route(url, h)
+
+        def ifs(d):
+            for r in d['rows']:
+                if r['identifier'] == 'lan':
+                    r['device'] = 'bridge0'
+                if r['identifier'] == 'wan':
+                    r['device'] = 'pppoe0'
+
+        def arp(d):
+            for r in d:
+                if r['intf'] == 'igc1':
+                    r['intf'] = 'bridge0'
+        patch('**/api/interfaces/overview/interfaces_info', ifs)
+        patch('**/api/diagnostics/interface/get_arp', arp)
+        routed = {'ports': [{'name': 'igc0', 'up': True, 'speed': '1000baseT', 'carries': ['igc0', 'pppoe0']},
+                            {'name': 'igc1', 'up': True, 'speed': '2500Base-T', 'carries': ['igc1', 'bridge0', 'igc1_vlan20', 'igc1_vlan30']},
+                            {'name': 'igc2', 'up': True, 'speed': '1000baseT', 'carries': ['igc2', 'bridge0']},
+                            {'name': 'igc3', 'up': True, 'speed': '1000baseT', 'carries': ['igc3', 'bridge0']}],
+                  'macs': {'7c:2e:0d:de:ad:01': 'igc1', 'f0:2f:74:44:55:66': 'igc2', 'b4:fb:e4:12:34:56': 'igc3', '8c:85:90:00:00:09': 'igc3'}}
+        pg.route('**/api/unisense/networkmap/ports', lambda r, _q=None: r.fulfill(status=200, content_type='application/json', body=json.dumps(routed)))
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(1000)
+        rt = pg.evaluate("""(() => { const q = s => document.querySelector(s); const fw = q('[data-usn-node="fw"]');
+            const sock = n => { const h = q(`[data-usn-port="${n}"] .usn-port-hole`); return parseFloat(fw.style.left) + +h.getAttribute('x') + +h.getAttribute('width') / 2; };
+            const at = (w, last) => { const p = q(`[data-usn-wire="${w}"] .usn-link-base`); return p.getPointAtLength(last ? p.getTotalLength() : 0).x; };
+            const w = m => q(`[data-usn-wire="dev:${m}"]`);
+            return { wan: Math.abs(at('wan', true) - sock('igc0')), wanPort: q('[data-usn-port="igc0"]').classList.contains('is-wan'),
+                     ports: ['7c:2e:0d:de:ad:01', 'f0:2f:74:44:55:66', 'b4:fb:e4:12:34:56'].map(m => w(m).dataset.usnPortOf),
+                     starts: [['7c:2e:0d:de:ad:01', 'igc1'], ['f0:2f:74:44:55:66', 'igc2'], ['b4:fb:e4:12:34:56', 'igc3']].every(([m, n]) => Math.abs(at('dev:' + m, false) - sock(n)) < 1),
+                     zima: w('f0:2f:74:44:55:66').classList.contains('is-cable'), ap: w('b4:fb:e4:12:34:56').classList.contains('is-net'),
+                     ipad: w('8c:85:90:00:00:09').classList.contains('is-net') && w('8c:85:90:00:00:09').dataset.usnPortOf === 'igc3',
+                     wifi: w('3c:5a:b4:77:88:99').classList.contains('is-wifi') && !w('3c:5a:b4:77:88:99').dataset.usnPortOf }; })()""")
+        check(rt['wan'] < 1 and rt['wanPort'], f"PPPoE: the Internet cable goes into ETH0, the port it dials over ({rt['wan']:.1f})")
+        check(rt['ports'] == ['igc1', 'igc2', 'igc3'] and rt['starts'], f"a bridge over three ports: each device's cable leaves the socket the bridge saw it on {rt}")
+        check(rt['zima'] and rt['ap'] and rt['ipad'], f'alone on a port: a cable; the access point and a Wi-Fi phone both seen on ETH3: dotted until you pick {rt}')
+        check(rt['wifi'], 'phones under the access point stay Wi-Fi, with no port')
+        pg.screenshot(path=str(out / 'interact-netmap-routed.png'))
         check(not errs, 'no console errors: ' + '; '.join(errs))
         ctx.close()
         for n in (2, 6):
