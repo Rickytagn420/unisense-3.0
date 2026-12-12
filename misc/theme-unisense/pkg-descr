@@ -33,6 +33,11 @@ or email.
 Plugin Changelog
 ================
 
+1.16
+
+* Dashboard: a new Shield card: what needs you, today, ads and trackers,
+  the last 7 days, profiles and lists, each opening its Shield tab
+
 1.15
 
 * Network Map: ports now show (fixed the configd call), a lane and a colour per cable

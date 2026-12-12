@@ -163,7 +163,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **New-device alerts**: a device UniSense has never seen shows on Overview: *It's mine* or *Quarantine* (no Internet)
 - **Notifications** to your phone ([ntfy](https://ntfy.sh)) and/or by email: bad-address alerts, unblock requests, new devices, at most one message per kind each hour
 - **Block VPN apps** (optional): known VPN networks and the usual VPN ports, with Xbox and PlayStation party chat left alone
-- **A Shield widget for the dashboard**: blocked today, new alerts and waiting requests
+- **A Shield card for the dashboard** (Lobby → Dashboard → add *UniSense Shield*): whether you're protected, **what needs you** (unblock requests, new devices to review, security alerts, devices in quarantine, a list that failed to update, Shield switched off), what was blocked today (in from the Internet / out from your devices), ads and trackers blocked by Privacy, the last 7 days as bars, your profiles and blocklists. Every part opens the right Shield tab
 - **Block countries** from the Traffic Map (one click on a country's connections) or the Shield page: connections from them are dropped and your devices get an instant refusal, so nothing hangs; open connections end straight away
 - **Threat lists that update themselves** — free public feeds of botnet command servers, hijacked/criminal networks and active attackers (Spamhaus DROP, abuse.ch Feodo Tracker, Emerging Threats, CINS Army, DShield; blocklist.de and Tor exits optional), checked every 15 minutes
 - **Alerts** when a device on your network tries to reach a known-bad address — usually the first sign of an infected device — with a red count on the menu

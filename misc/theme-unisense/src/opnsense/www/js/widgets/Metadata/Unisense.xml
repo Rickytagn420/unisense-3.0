@@ -5,6 +5,8 @@
         <endpoints>
             <endpoint>/api/unisense/shield/status</endpoint>
             <endpoint>/api/unisense/shield/alerts</endpoint>
+            <endpoint>/api/unisense/privacy/summary</endpoint>
+            <endpoint>/api/unisense/profiles/get</endpoint>
         </endpoints>
         <translations>
             <title>UniSense Shield</title>
@@ -16,6 +18,40 @@
             <alerts>New alerts</alerts>
             <requests>Waiting requests</requests>
             <open>Open Shield</open>
+            <needsYou>Protected · needs a look</needsYou>
+            <dns>Ads and trackers</dns>
+            <ofQueries>of DNS queries</ofQueries>
+            <dnsOff>Turn on ad blocking</dnsOff>
+            <offShort>Off</offShort>
+            <inbound>in</inbound>
+            <outbound>out</outbound>
+            <inList>in the list</inList>
+            <toReview>to review</toReview>
+            <none>none</none>
+            <isOff>Shield is off: nothing is being blocked</isOff>
+            <reqOne>unblock request waiting</reqOne>
+            <reqMany>unblock requests waiting</reqMany>
+            <newOne>new device to review</newOne>
+            <newMany>new devices to review</newMany>
+            <alertOne>security alert to check</alertOne>
+            <alertMany>security alerts to check</alertMany>
+            <quarantined>in quarantine</quarantined>
+            <listErrors>A blocklist could not be updated</listErrors>
+            <allClear>All clear: nothing needs you</allClear>
+            <countryOne>country blocked</countryOne>
+            <countryMany>countries blocked</countryMany>
+            <devOne>device blocked</devOne>
+            <devMany>devices blocked</devMany>
+            <badAddr>bad addresses on watch</badAddr>
+            <week>Last 7 days</week>
+            <profOne>profile</profOne>
+            <profMany>profiles</profMany>
+            <paused>paused</paused>
+            <noProfiles>No profiles yet</noProfiles>
+            <lists>lists</lists>
+            <updated>updated</updated>
+            <ago>ago</ago>
+            <unavailable>Shield status is not available</unavailable>
         </translations>
     </unisenseshield>
 </metadata>

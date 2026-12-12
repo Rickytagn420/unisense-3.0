@@ -53,6 +53,31 @@ def main():
         pg.wait_for_selector('.uss-widget .uss-today:not(:empty)', timeout=8000)
         check(pg.inner_text('.uss-widget .uss-today') not in ('', '–') and 'Protected' in pg.inner_text('.uss-widget')
               and pg.locator('.uss-widget .us-alert-badge').count() == 0, 'Shield widget on the dashboard: today, alerts, requests')
+        pg.wait_for_selector('.uss-widget .uss-bar', timeout=8000)
+        card = pg.evaluate("""(() => { const w = document.querySelector('.uss-widget');
+            return { todo: [...w.querySelectorAll('.uss-todo-item')].map(a => [a.textContent.trim(), a.getAttribute('href')]),
+                     state: w.querySelector('.uss-state').className, sub: w.querySelector('.uss-state-sub').textContent,
+                     dns: w.querySelector('.uss-dns').textContent, bars: w.querySelectorAll('.uss-bar').length, today: !!w.querySelector('.uss-bar.is-today'),
+                     links: [...w.querySelectorAll('a')].every(a => a.getAttribute('href').indexOf('/ui/unisense/') === 0),
+                     foot: w.querySelector('.uss-foot').textContent }; })()""")
+        todo = dict(card['todo'])
+        check(todo.get('2 unblock requests waiting') == '/ui/unisense/shield#requests' and todo.get('2 new devices to review') == '/ui/unisense/shield'
+              and any('security alert' in k for k in todo), f"the Shield card says what needs you, each a link to its page {card['todo']}")
+        check('is-attention' in card['state'] and 'countries blocked' in card['sub'] and 'device blocked' in card['sub'], f"its header: protected, needs a look, what is blocked {card['sub']}")
+        check(card['dns'] not in ('', '–', 'Off') and card['bars'] == 7 and card['today'] and card['links'] and 'profile' in card['foot'] and 'lists' in card['foot'],
+              f'ads and trackers, the last 7 days, profiles and lists; everything opens Shield {card}')
+        p2 = ctx.new_page()
+        p2.route('**/api/unisense/shield/alerts', lambda r, _q=None: r.fulfill(status=200, content_type='application/json',
+                 body=json.dumps({'ok': True, 'unseen': 0, 'alerts': [], 'requests': 0})))
+        p2.route('**/api/unisense/profiles/get', lambda r, _q=None: r.fulfill(status=200, content_type='application/json',
+                 body=json.dumps({'settings': {'profiles': [], 'quarantine': [], 'blocked': []}, 'status': {'new': [], 'profiles': []}})))
+        p2.route('**/api/unisense/privacy/summary', lambda r, _q=None: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False})))
+        p2.goto(f'{base}/dashboard.html'); p2.wait_for_selector('.uss-widget .uss-clear', timeout=10000)
+        calm = p2.evaluate("""(() => { const w = document.querySelector('.uss-widget');
+            return { att: w.querySelector('.uss-state').classList.contains('is-attention'), dns: w.querySelector('.uss-dns').textContent,
+                     off: w.querySelector('[data-uss="dns"]').getAttribute('href') }; })()""")
+        check(not calm['att'] and calm['dns'] == 'Off' and calm['off'].endswith('#privacy'), f'nothing waiting: all clear; ad blocking off says so and opens Privacy {calm}')
+        p2.close()
         check(pg.evaluate("document.documentElement.getAttribute('data-us-theme')") is None, 'default mode is auto (no attribute)')
         bg_light = pg.evaluate("getComputedStyle(document.body).backgroundColor")
         pg.click('.us-appearance-btn')
@@ -460,6 +485,10 @@ def main():
         pg.wait_for_timeout(9000)
         check(pg.evaluate("!!document.querySelector('.usn-gw-led.is-net').__keep && !!document.querySelector('[data-usn-port=\"igc1\"]').__keep"),
               'refreshes leave the drawings in place (their lights never restart)')
+        try:
+            pg.wait_for_function("[...document.querySelectorAll('[data-usn-port]')].filter(g => /is-busy-/.test(g.className.baseVal)).length >= 2", timeout=15000)
+        except Exception:
+            pass
         busy = pg.evaluate("[...document.querySelectorAll('[data-usn-port]')].filter(g => /is-busy-/.test(g.className.baseVal)).map(g => g.dataset.usnPort)")
         check('igc0' in busy and len(busy) >= 2, f'busy ports blink ({busy})')
         # a socket: what is plugged in
