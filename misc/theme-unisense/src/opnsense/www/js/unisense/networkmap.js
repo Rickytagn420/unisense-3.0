@@ -231,6 +231,9 @@
         layout: null,
         mobile: false,      // the phone view (a vertical tree)
         group: true,        // devices of several networks in groups (false: one list)
+        ports: [],          // the firewall's physical ports, in order: ETH0, ETH1...
+        portMacs: {},       // mac -> port, learned by the bridges
+        pop: null,          // the open popover: {kind: 'cable'|'port', key}
         netOnCard: false,
         view: null,         // {x, y, k}: where the map is panned and zoomed to
         viewReady: false,
@@ -294,7 +297,8 @@
             hasMenu('/ui/dhcpv4/leases') ? fetchJson('/api/dhcpv4/leases/search_lease') : Promise.resolve(null),
             fetchJson('/api/unisense/networkmap/search_device'),
             S.system ? Promise.resolve(S.system) : fetchJson('/api/diagnostics/system/system_information'),
-            fetchJson('/api/unisense/profiles/blocked')
+            fetchJson('/api/unisense/profiles/blocked'),
+            fetchJson('/api/unisense/networkmap/ports')
         ]).then(function (res) {
             var ifRows = rows(res[0]);
             if (!res[0] || (!ifRows.length && !rows(res[2]).length)) {
@@ -431,7 +435,7 @@
                     var mac = normMac(r && r.mac);
                     if (mac) {
                         labels[mac] = { uuid: r.uuid, name: String(r.name || ''), icon: String(r.icon || ''), parent: normMac(r.parent) || '',
-                            link: String(r.link || '') };
+                            link: String(r.link || ''), port: String(r.port || '') };
                     }
                 });
                 S.labels = labels;
@@ -459,6 +463,21 @@
                 S.blocked = blocked;
                 S.self = normMac(res[8].self) || null;
                 S.canBlock = true;
+            }
+            /* the firewall's own ports: what runs over each, and who was learned behind which */
+            if (res[9] && Array.isArray(res[9].ports)) {
+                S.ports = res[9].ports.filter(function (p) { return p && /^[a-z][a-z0-9_]*\d$/.test(String(p.name)); }).map(function (p, i) {
+                    return { name: String(p.name), label: 'ETH' + i, up: !!p.up, speed: String(p.speed || ''),
+                        carries: Array.isArray(p.carries) ? p.carries.map(String) : [String(p.name)] };
+                });
+                var pm = {};
+                Object.keys(res[9].macs || {}).forEach(function (m) {
+                    var k = normMac(m);
+                    if (k) {
+                        pm[k] = String(res[9].macs[m]);
+                    }
+                });
+                S.portMacs = pm;
             }
             S.loaded = true;
             S.updated = new Date();
@@ -602,6 +621,7 @@
             setHtml(fwRate, S.live ? rateHtml(total) : '');
         }
         updateFlows(total, perNet, other);
+        updateHardware();
         updatePanelRate();
         root.classList.toggle('usn-live', !!S.live);
     }
@@ -665,6 +685,7 @@
             '<div class="usn-topo" data-usn="topo" tabindex="0" role="group" aria-label="' + esc(t('mapLabel', 'Network map: drag to move, scroll to zoom')) + '">' +
             '  <div class="usn-world" data-usn="world"><svg class="usn-wires" data-usn="wires" aria-hidden="true"></svg>' +
             '    <div class="usn-nodes" data-usn="map"></div></div>' +
+            '  <div class="usn-pop" data-usn="pop" role="dialog" hidden></div>' +
             '  <div class="usn-zoom" data-usn="zoom">' +
             '    <button type="button" data-usn-zoom="fit" title="' + esc(t('fit', 'Show everything')) + '" aria-label="' + esc(t('fit', 'Show everything')) + '"><i class="fa fa-crosshairs"></i></button>' +
             '    <span class="usn-zoom-pair"><button type="button" data-usn-zoom="in" title="' + esc(t('zoomIn', 'Zoom in')) + '" aria-label="' + esc(t('zoomIn', 'Zoom in')) + '"><i class="fa fa-plus"></i></button>' +
@@ -747,11 +768,49 @@
                 renderMap();
                 return;
             }
+            var pop = e.target.closest ? e.target.closest('[data-usn="pop"]') : null;
+            if (pop) {
+                e.stopPropagation();
+                popClick(e);
+                return;
+            }
+            closePop();
+            var sock = e.target.closest ? e.target.closest('[data-usn-port]') : null;
+            if (sock) {
+                e.stopPropagation();
+                openPortCard(sock.getAttribute('data-usn-port'), e);
+                return;
+            }
+            var cab = e.target.closest && e.target.classList.contains('usn-link-hit') ? e.target.closest('[data-usn-cable]') : null;
+            if (cab) {
+                e.stopPropagation();
+                openCableMenu(cab.getAttribute('data-usn-cable'), e);
+                return;
+            }
             var hitTile = e.target.closest ? e.target.closest('[data-mac]') : null;
             if (hitTile) {
                 e.stopPropagation();
                 openDevice(hitTile.getAttribute('data-mac'));
             }
+        });
+        root.querySelector('[data-usn="topo"]').addEventListener('keydown', function (e) {
+            var sock = e.target.closest ? e.target.closest('[data-usn-port]') : null;
+            if (sock && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                e.stopPropagation();
+                openPortCard(sock.getAttribute('data-usn-port'), null);
+            } else if (e.key === 'Escape' && S.pop) {
+                e.stopPropagation();
+                closePop(true);
+            }
+        });
+        document.addEventListener('click', function (e) {
+            if (S.pop && !(e.target.closest && e.target.closest('[data-usn="pop"]')) && !root.querySelector('[data-usn="topo"]').contains(e.target)) {
+                closePop();
+            }
+        });
+        document.addEventListener('visibilitychange', function () {
+            root.classList.toggle('usn-paused', document.hidden);
         });
         bindCanvas();
         bindPanel();
@@ -997,6 +1056,9 @@
      * pinch, buttons), so a big network still has room; phones get a vertical tree instead.
      */
     var NODE_W = 204, NODE_H = 46, COL = 280, ROW = 66, HEAD = 0.62, PAD = 28;
+    /* the two drawn devices: a label on top, the drawing under it */
+    var HW_HEAD = 54, GW_W = 196, GW_H = HW_HEAD + 80, FW_W = 240, FW_H = HW_HEAD + 90;
+    var LANE_GAP = 7;          /* px between the cables running under the firewall */
     var ZOOM_MIN = 0.3, ZOOM_MAX = 2;
 
     function parentOf(mac) {
@@ -1040,10 +1102,72 @@
         if (l && (l.link === 'cable' || l.link === 'wifi')) {
             return l.link;
         }
+        if (!up && mac && portOf(mac)) {
+            return 'cable';
+        }
         return autoLink(up);
     }
 
     var LINK_NAMES = { cable: 'Cable', wifi: 'Wi-Fi', net: 'Through the network' };
+
+    /* ------------------------------------------------ the firewall's ports */
+    function portByName(name) {
+        return S.ports.filter(function (p) { return p.name === name; })[0] || null;
+    }
+
+    /* the port a device's cable is in, and how we know: set (by you), learned (the bridge
+       saw it there) or network (its network runs over only that port); null: not known */
+    function portOf(mac) {
+        var d = S.devices[mac];
+        if (!d || !S.ports.length) {
+            return null;
+        }
+        var l = S.labels[mac];
+        if (l && l.port && portByName(l.port)) {
+            return { p: portByName(l.port), how: 'set' };
+        }
+        return detectedPort(d);
+    }
+
+    function detectedPort(d) {
+        if (S.portMacs[d.mac] && portByName(S.portMacs[d.mac])) {
+            return { p: portByName(S.portMacs[d.mac]), how: 'learned' };
+        }
+        var ifc = S.interfaces.filter(function (i) { return i.id === d.ifid; })[0];
+        if (ifc && ifc.device) {
+            var hit = S.ports.filter(function (p) { return p.carries.indexOf(ifc.device) !== -1; });
+            if (hit.length === 1) {               // a bridge over several ports: can't tell which
+                return { p: hit[0], how: 'network' };
+            }
+        }
+        return null;
+    }
+
+    /* the port your Internet comes in on */
+    function wanPort() {
+        var devs = S.interfaces.filter(function (i) { return i.uplink && i.device; }).map(function (i) { return i.device; });
+        return S.ports.filter(function (p) {
+            return p.carries.some(function (c) { return devs.indexOf(c) !== -1; });
+        })[0] || null;
+    }
+
+    function portIndex(p) {
+        return S.ports.indexOf(p);
+    }
+
+    function portTitle(p) {
+        var on = p.up ? t('portUp', 'connected') : t('portDown', 'no cable');
+        return p.label + ' · ' + p.name + ' · ' + on + (p.speed ? ' · ' + speedText(p.speed) : '');
+    }
+
+    function speedText(sp) {
+        var m = /^(\d+)(G)?base/i.exec(sp);
+        if (!m) {
+            return sp;
+        }
+        var mb = +m[1] * (m[2] ? 1000 : 1);
+        return mb >= 1000 ? (mb / 1000) + ' Gb/s' : mb + ' Mb/s';
+    }
 
     function sortDevices(list) {
         return list.sort(function (a, b) {
@@ -1171,15 +1295,26 @@
     /* columns by depth; leaves one under the other; a parent in the middle of its children */
     /* columns by depth; leaves one under the other; a parent in the middle of its children;
        a heading above each group when there is more than one */
+    function nodeSize(n) {
+        return n.kind === 'internet' ? [GW_W, GW_H] : n.kind === 'fw' ? [FW_W, FW_H] : [NODE_W, NODE_H];
+    }
+
+    /* columns: the gateway, the firewall (wider, with room for its cables), then the devices */
+    function colX(depth) {
+        var dev = PAD + GW_W + 90 + FW_W + 120;
+        return depth === 0 ? PAD : depth === 1 ? PAD + GW_W + 90 : dev + (depth - 2) * COL;
+    }
+
     function layoutTree(top) {
         var slot = 0;
-        var depthMax = 0;
         var nodes = [];
         var links = [];
         var heads = [];
         var place = function (n, depth, parent) {
-            n.x = PAD + depth * COL;
-            depthMax = Math.max(depthMax, depth);
+            n.x = colX(depth);
+            var sz = nodeSize(n);
+            n.w = sz[0];
+            n.h = sz[1];
             nodes.push(n);
             if (parent) {
                 links.push([parent, n]);
@@ -1188,21 +1323,72 @@
             if (open && n.groups && n.groups.length > 1) {
                 n.groups.forEach(function (g, i) {
                     slot += HEAD + (i ? 0.25 : 0);
-                    heads.push({ g: g, x: PAD + (depth + 1) * COL, y: PAD + slot * ROW - 22 });
+                    heads.push({ g: g, x: colX(depth + 1), y: PAD + slot * ROW - 22 });
                     g.kids.forEach(function (k) { place(k, depth + 1, n); });
                 });
-                n.y = (n.kids[0].y + n.kids[n.kids.length - 1].y) / 2;
             } else if (open) {
                 n.kids.forEach(function (k) { place(k, depth + 1, n); });
-                n.y = (n.kids[0].y + n.kids[n.kids.length - 1].y) / 2;
+            }
+            if (open) {
+                var a = n.kids[0], b = n.kids[n.kids.length - 1];
+                if (n.kind === 'internet') {
+                    n.y = a.y + a.h - n.h;          // the two drawings stand on the same line
+                } else {
+                    n.y = (a.y + b.y + b.h) / 2 - n.h / 2;
+                }
             } else {
                 n.y = PAD + slot * ROW;
                 slot += 1;
             }
+            if (n.kind !== 'dev') {
+                n.y = Math.max(PAD, n.y);
+            }
         };
         place(top, 0, null);
-        return { nodes: nodes, links: links, heads: heads, w: PAD * 2 + depthMax * COL + NODE_W,
-            h: Math.max(NODE_H + PAD * 2, PAD + (slot - 1) * ROW + NODE_H + 26 + PAD) };
+        var w = 0, h = 0;
+        nodes.forEach(function (n) {
+            w = Math.max(w, n.x + n.w);
+            h = Math.max(h, n.y + n.h + (n.kind === 'dev' ? 26 : 0) + (n.kind === 'fw' ? 24 + S.ports.length * LANE_GAP : 0));
+        });
+        var L = { nodes: nodes, links: links, heads: heads, w: w + PAD, h: h + PAD };
+        L.lanes = cableLanes(L);
+        return L;
+    }
+
+    /* each port with cables to the right gets its own lane under the box: the socket on
+       the right the shallowest, so the cords never cross one another (the Internet's comes
+       first, going left) */
+    function cableLanes(L) {
+        var fw = L.nodes.filter(function (n) { return n.kind === 'fw'; })[0];
+        var lanes = {};
+        if (!fw || !S.ports.length) {
+            return lanes;
+        }
+        var used = {};
+        L.links.forEach(function (lk) {
+            if (lk[0] === fw && lk[1].kind === 'dev') {
+                var po = portOf(lk[1].d.mac);
+                if (po) {
+                    used[po.p.name] = po.p;
+                }
+            }
+        });
+        var wan = wanPort();
+        var rank = wan ? 1 : 0;
+        if (wan) {
+            lanes[wan.name] = { y: fw.y + FW_H + 14, wan: true };
+        }
+        Object.keys(used).map(function (k) { return used[k]; }).sort(function (a, b) {
+            return portIndex(a) - portIndex(b);                 // ETH0 sits rightmost
+        }).forEach(function (p) {
+            if (p === wan && lanes[p.name]) {
+                lanes[p.name].both = true;
+                return;
+            }
+            lanes[p.name] = { y: fw.y + FW_H + 14 + rank * LANE_GAP, jx: fw.x + fw.w + 22 + rank * 6 };
+            rank += 1;
+        });
+        return lanes;
     }
 
     function headHtml(h, style) {
@@ -1242,25 +1428,346 @@
         if (n.kind === 'dev') {
             return tile(n.d, n.up, style, foldButton(n));
         }
-        var icon, name, sub, extra = '', rate = '';
+        var name, sub, extra = '', rate = '', art;
         if (n.kind === 'internet') {
             var gw = S.gateways[0];
-            icon = 'fa-globe';
             name = t('internet', 'Internet');
             sub = esc(wanText() || (gw ? gw.name : t('noGateway', 'no gateway'))) +
                 (gw && gw.delay && gw.delay !== '~' ? ' · ' + esc(gw.delay) : '');
             extra = gw ? '<span class="usn-dot usn-gw-' + gwState(gw) + (gwState(gw) === 'ok' ? ' is-on' : '') + '" title="' +
                 esc((gw.name || '') + ': ' + (gw.status_translated || gw.status || '')) + '"></span>' : '';
+            art = gatewaySvg();
         } else {
             var sys = S.system || {};
-            icon = 'fa-shield-halved';
             name = String(sys.name || '').trim() || 'OPNsense';
             sub = esc(lanText(n));
             rate = '<span class="usn-n-rate" data-usn-total-rate></span>';
+            art = boxSvg();
         }
-        return '<div class="usn-n usn-n-' + n.kind + '" data-usn-node="' + esc(n.id) + '"' + (style ? ' style="' + style + '"' : '') + '>' +
-            '<span class="usn-n-icon"><i class="fa ' + icon + '" aria-hidden="true"></i></span>' +
-            '<span class="usn-n-text"><b>' + esc(name) + '</b><small>' + sub + '</small></span>' + extra + rate + '</div>';
+        return '<div class="usn-n usn-hw usn-n-' + n.kind + '" data-usn-node="' + esc(n.id) + '"' + (style ? ' style="' + style + '"' : '') + '>' +
+            '<span class="usn-hw-head"><span class="usn-n-text"><b>' + esc(name) + extra + '</b><small>' + sub + '</small>' + rate + '</span></span>' +
+            art + '</div>';
+    }
+
+    /* ------------------------------------------------ the drawn devices
+     * Markup that never changes with the data (so its animations never restart);
+     * state goes on as classes in updateHardware().
+     */
+    function gatewaySvg() {
+        var vents = '';
+        for (var i = 0; i < 6; i++) {
+            vents += '<rect class="usn-gw-vent" x="' + (124 + i * 9) + '" y="44" width="4" height="18" rx="2"/>';
+        }
+        return '<svg class="usn-hw-art usn-gw-art" viewBox="0 0 196 80" aria-hidden="true" focusable="false">' +
+            '<g class="usn-gw-waves"><path d="M17 9a9 9 0 0 0 0 13"/><path d="M12 5a15 15 0 0 0 0 21"/>' +
+            '<path d="M179 9a9 9 0 0 1 0 13"/><path d="M184 5a15 15 0 0 1 0 21"/></g>' +
+            '<rect class="usn-gw-ant" x="20" y="3" width="6" height="36" rx="3" transform="rotate(-6 23 39)"/>' +
+            '<rect class="usn-gw-ant" x="170" y="3" width="6" height="36" rx="3" transform="rotate(6 173 39)"/>' +
+            '<rect class="usn-gw-body" x="6" y="32" width="184" height="42" rx="13"/>' +
+            '<rect class="usn-gw-lip" x="18" y="35" width="160" height="2" rx="1"/>' +
+            '<circle class="usn-gw-led is-pwr" cx="30" cy="51" r="3.5"/>' +
+            '<circle class="usn-gw-led is-net" cx="54" cy="51" r="3.5"/>' +
+            '<circle class="usn-gw-led is-lan" cx="78" cy="51" r="3.5"/>' +
+            '<text class="usn-hw-txt" x="30" y="66" text-anchor="middle">PWR</text>' +
+            '<text class="usn-hw-txt" x="54" y="66" text-anchor="middle">NET</text>' +
+            '<text class="usn-hw-txt" x="78" y="66" text-anchor="middle">LAN</text>' +
+            vents + '<rect class="usn-hw-sock" x="184" y="52" width="8" height="10" rx="1.5"/></svg>';
+    }
+
+    /* the sockets as printed on a mini PC: the highest number on the left, ETH0 on the right */
+    function portGeom(i) {
+        var n = S.ports.length || 1;
+        var pitch = Math.max(16, Math.min(40, 170 / n));
+        var w = pitch - 6;
+        var x = 12 + (n - 1 - i) * pitch;
+        return { x: x, w: w, cx: x + w / 2, cy: 54 };
+    }
+
+    function boxSvg() {
+        var fins = '';
+        for (var fx = 12; fx <= 224; fx += 8) {
+            if (fx < 104 || fx > 132) {
+                fins += '<rect class="usn-fw-fin" x="' + fx + '" y="6" width="4" height="22" rx="1"/>';
+            }
+        }
+        var wan = wanPort();
+        var ports = S.ports.map(function (p, i) {
+            var g = portGeom(i);
+            var x = g.x.toFixed(1), w = g.w.toFixed(1);
+            return '<g class="usn-port' + (p === wan ? ' is-wan' : '') + '" data-usn-port="' + esc(p.name) + '" tabindex="0" role="button" aria-label="' +
+                esc(portTitle(p)) + '"><title>' + esc(portTitle(p) + (p === wan ? ' · WAN' : '')) + '</title>' +
+                '<text class="usn-hw-txt usn-port-label" x="' + g.cx.toFixed(1) + '" y="41" text-anchor="middle">' + esc(p.label) + '</text>' +
+                '<rect class="usn-port-hole" x="' + x + '" y="44" width="' + w + '" height="24" rx="2.5"/>' +
+                '<rect class="usn-port-jack" x="' + (g.x + 3).toFixed(1) + '" y="48" width="' + (g.w - 6).toFixed(1) + '" height="11" rx="1"/>' +
+                '<rect class="usn-port-cord" x="' + (g.cx - 2).toFixed(1) + '" y="64" width="4" height="26"/>' +
+                '<rect class="usn-port-plug" x="' + (g.x + 3).toFixed(1) + '" y="47" width="' + (g.w - 6).toFixed(1) + '" height="18" rx="2"/>' +
+                '<rect class="usn-port-link" x="' + (g.x + 2).toFixed(1) + '" y="63" width="5" height="3" rx="1"/>' +
+                '<rect class="usn-port-act" x="' + (g.x + g.w - 7).toFixed(1) + '" y="63" width="5" height="3" rx="1"/></g>';
+        }).join('');
+        return '<svg class="usn-hw-art usn-fw-art" viewBox="0 0 240 90" aria-hidden="false" focusable="false">' +
+            '<defs><clipPath id="usn-fw-fins"><rect x="8" y="4" width="224" height="26"/></clipPath></defs>' +
+            '<rect class="usn-fw-top" x="3" y="2" width="234" height="32" rx="8"/>' + fins +
+            '<rect class="usn-fw-ridge" x="106" y="2" width="28" height="30" rx="2"/>' +
+            '<g clip-path="url(#usn-fw-fins)"><rect class="usn-fw-heat" x="-60" y="4" width="46" height="26"/></g>' +
+            '<rect class="usn-fw-face" x="3" y="30" width="234" height="58" rx="8"/>' +
+            '<rect class="usn-fw-seam" x="10" y="33" width="220" height="1.5" rx=".75"/>' + ports +
+            '<circle class="usn-fw-led is-pwr" cx="196" cy="46" r="3"/>' +
+            '<circle class="usn-fw-led is-disk" cx="196" cy="58" r="3"/>' +
+            '<circle class="usn-fw-jack" cx="219" cy="52" r="8"/><circle class="usn-fw-jack-in" cx="219" cy="52" r="3"/>' +
+            '<text class="usn-hw-txt" x="219" y="74" text-anchor="middle">DC-12V</text></svg>';
+    }
+
+    /* a port's socket on the map (world coordinates) */
+    function socketAt(fw, p) {
+        var g = portGeom(portIndex(p));
+        return [fw.x + g.cx, fw.y + FW_H];        // where its cord leaves the box
+    }
+
+    /* lights: the gateway's from its status, each port's from what is plugged in and its traffic */
+    function updateHardware() {
+        var gw = root.querySelector('[data-usn-node="internet"]');
+        if (gw) {
+            var best = S.gateways.map(gwState).sort(function (a, b) {
+                return ['ok', 'warn', 'crit'].indexOf(a) - ['ok', 'warn', 'crit'].indexOf(b);
+            })[0] || 'crit';
+            ['ok', 'warn', 'crit'].forEach(function (k) { gw.classList.toggle('is-' + k, best === k); });
+        }
+        var fw = root.querySelector('[data-usn-node="fw"]');
+        var tot = { in: 0, out: 0 };
+        Object.keys(S.devices).forEach(function (m) {
+            var r = deviceRate(S.devices[m]);
+            tot.in += r.in;
+            tot.out += r.out;
+        });
+        setBusy(gw, tot);
+        setBusy(fw, tot);
+        if (!fw) {
+            return;
+        }
+        var per = {};
+        var plugged = {};
+        Object.keys(S.devices).forEach(function (m) {
+            if (parentOf(m) && S.devices[parentOf(m)]) {
+                return;
+            }
+            var po = portOf(m);
+            if (po) {
+                var r = treeRate(m);
+                var x = per[po.p.name] = per[po.p.name] || { in: 0, out: 0 };
+                x.in += r.in;
+                x.out += r.out;
+                plugged[po.p.name] = true;
+            }
+        });
+        var wan = wanPort();
+        if (wan) {
+            per[wan.name] = tot;
+            plugged[wan.name] = true;
+        }
+        fw.querySelectorAll('[data-usn-port]').forEach(function (g) {
+            var p = portByName(g.getAttribute('data-usn-port'));
+            if (!p) {
+                return;
+            }
+            g.classList.toggle('is-up', p.up);
+            g.classList.toggle('is-plugged', p.up || !!plugged[p.name]);
+            setBusy(g, per[p.name] || { in: 0, out: 0 });
+        });
+    }
+
+    /* traffic -> how fast a light blinks (three steps, so a busy light never restarts) */
+    function setBusy(el, r) {
+        if (!el) {
+            return;
+        }
+        var b = r.in + r.out;
+        var lvl = !S.live || b < 8000 ? 0 : b < 1e6 ? 1 : b < 5e7 ? 2 : 3;
+        for (var i = 1; i <= 3; i++) {
+            el.classList.toggle('is-busy-' + i, lvl === i);
+        }
+    }
+
+    /* ------------------------------------------------ cables and ports: click to change */
+    function popEl() {
+        return root.querySelector('[data-usn="pop"]');
+    }
+
+    function closePop(focusBack) {
+        var el = popEl();
+        if (!el || !S.pop) {
+            return;
+        }
+        var was = S.pop;
+        S.pop = null;
+        el.hidden = true;
+        el.innerHTML = '';
+        root.querySelectorAll('.usn-link.is-port-hl, [data-usn-port].is-hl').forEach(function (x) {
+            x.classList.remove('is-port-hl', 'is-hl');
+        });
+        root.classList.remove('usn-port-focus');
+        if (focusBack && was.kind === 'port') {
+            var g = root.querySelector('[data-usn-port="' + was.key.replace(/"/g, '') + '"]');
+            if (g && g.focus) {
+                g.focus({ preventScroll: true });
+            }
+        }
+    }
+
+    /* next to where it was opened, kept inside the map */
+    function placePop(el, e, anchor) {
+        var c = canvasEl().getBoundingClientRect();
+        var x, y;
+        if (e && e.clientX) {
+            x = e.clientX - c.left + 12;
+            y = e.clientY - c.top + 12;
+        } else if (anchor) {
+            var a = anchor.getBoundingClientRect();
+            x = a.right - c.left + 8;
+            y = a.top - c.top;
+        } else {
+            x = y = 16;
+        }
+        el.hidden = false;
+        var w = el.offsetWidth, h = el.offsetHeight;
+        el.style.left = Math.max(8, Math.min(x, c.width - w - 8)) + 'px';
+        el.style.top = Math.max(8, Math.min(y, c.height - h - 8)) + 'px';
+    }
+
+    function rootDevicesOn(p) {
+        return Object.keys(S.devices).filter(function (m) {
+            if (parentOf(m) && S.devices[parentOf(m)]) {
+                return false;
+            }
+            var po = portOf(m);
+            return po && po.p === p;
+        }).map(function (m) { return S.devices[m]; });
+    }
+
+    function ifNames(p) {
+        var names = [];
+        p.carries.forEach(function (dev) {
+            S.interfaces.forEach(function (i) {
+                if (i.device === dev && names.indexOf(i.name) === -1) {
+                    names.push(i.name);
+                }
+            });
+        });
+        return names;
+    }
+
+    /* a socket: what it is, what runs over it, what is plugged in (each opens its panel) */
+    function openPortCard(name, e) {
+        var p = portByName(name);
+        var el = popEl();
+        if (!p || !el) {
+            return;
+        }
+        S.pop = { kind: 'port', key: name };
+        var wan = wanPort() === p;
+        var devs = sortDevices(rootDevicesOn(p));
+        var nets = ifNames(p);
+        el.setAttribute('aria-label', p.label);
+        el.innerHTML = '<header class="usn-pop-head"><span class="usn-pop-sock' + (p.up ? ' is-up' : '') + '">' + esc(p.label) + '</span>' +
+            '<span><b>' + esc(wan ? t('portWan', 'Internet (WAN)') : (nets.join(' · ') || t('portFree', 'Not in use'))) + '</b><small>' +
+            esc(p.name + ' · ' + (p.up ? t('portUp', 'connected') : t('portDown', 'no cable')) + (p.speed ? ' · ' + speedText(p.speed) : '')) + '</small></span>' +
+            '<button type="button" class="usn-pop-x" data-usn-pop="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' +
+            (devs.length ? '<div class="usn-pop-list">' + devs.map(function (d) {
+                return '<button type="button" data-usn-goto="' + esc(d.mac) + '"><i class="fa ' + ICONS[iconKey(d)] + '" aria-hidden="true"></i>' +
+                    '<span>' + esc(label(d)) + '</span><small>' + esc(d.ips[0] || d.mac) + '</small></button>';
+            }).join('') + '</div>' : '<p class="usn-pop-empty">' + esc(wan ? t('portWanHint', 'Your gateway (modem) is plugged in here.') :
+                p.up ? t('portUnknown', 'Something is plugged in. Pick this port for a device in its panel, or click its cable.') :
+                    t('portEmpty', 'Nothing is plugged in here.')) + '</p>') +
+            '<p class="usn-pop-tip">' + esc(t('portTip', 'Moved a cable? Click it on the map to pick its new port.')) + '</p>';
+        root.querySelectorAll('.usn-link[data-usn-port-of="' + name.replace(/"/g, '') + '"]').forEach(function (w) { w.classList.add('is-port-hl'); });
+        var g = root.querySelector('[data-usn-port="' + name.replace(/"/g, '') + '"]');
+        if (g) {
+            g.classList.add('is-hl');
+        }
+        root.classList.add('usn-port-focus');
+        placePop(el, e, g);
+        var first = el.querySelector('button[data-usn-goto], .usn-pop-x');
+        if (first && !e) {
+            first.focus({ preventScroll: true });
+        }
+    }
+
+    /* a cable: which port is it in? (detected, or one you pick) */
+    function openCableMenu(mac, e) {
+        var d = S.devices[mac];
+        var el = popEl();
+        if (!d || !el || !S.ports.length) {
+            return;
+        }
+        S.pop = { kind: 'cable', key: mac };
+        el.setAttribute('aria-label', t('pluggedInto', 'Plugged into'));
+        el.innerHTML = cableChoices(d, true);
+        var w = root.querySelector('[data-usn-cable="' + mac.replace(/"/g, '') + '"]');
+        if (w) {
+            w.classList.add('is-port-hl');
+            root.classList.add('usn-port-focus');
+        }
+        placePop(el, e, null);
+        var cur = el.querySelector('[aria-checked="true"]') || el.querySelector('[data-usn-setport]');
+        if (cur) {
+            cur.focus({ preventScroll: true });
+        }
+    }
+
+    function cableChoices(d, withHead) {
+        var l = S.labels[d.mac];
+        var set = l && l.port && portByName(l.port) ? l.port : '';
+        var det = detectedPort(d);
+        var wan = wanPort();
+        var opt = function (val, main, sub, up) {
+            return '<button type="button" role="menuitemradio" data-usn-setport="' + esc(val) + '" aria-checked="' + (set === val) + '">' +
+                '<i class="fa fa-check" aria-hidden="true"></i><span class="usn-pop-sock' + (up ? ' is-up' : '') + '">' + esc(main) + '</span><small>' + esc(sub) + '</small></button>';
+        };
+        return (withHead ? '<header class="usn-pop-head"><span><b>' + esc(label(d)) + '</b><small>' +
+            esc(t('pluggedIntoHint', 'Which of the firewall\'s ports is its cable in?')) + '</small></span>' +
+            '<button type="button" class="usn-pop-x" data-usn-pop="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' : '') +
+            '<div class="usn-pop-list" role="menu">' +
+            opt('', t('portAuto', 'Auto'), det ? t('portDetected', 'detected') + ': ' + det.p.label : t('portNotDetected', 'not detected'), false) +
+            S.ports.map(function (p) {
+                return opt(p.name, p.label, p.name + (p === wan ? ' · WAN' : '') + ' · ' + (p.up ? t('portUp', 'connected') : t('portDown', 'no cable')), p.up);
+            }).join('') + '</div>';
+    }
+
+    function popClick(e) {
+        var b = e.target.closest('button');
+        if (!b) {
+            return;
+        }
+        if (b.getAttribute('data-usn-pop') === 'close') {
+            closePop(true);
+        } else if (b.hasAttribute('data-usn-goto')) {
+            var m = b.getAttribute('data-usn-goto');
+            closePop();
+            openDevice(m);
+        } else if (b.hasAttribute('data-usn-setport') && S.pop && S.pop.kind === 'cable') {
+            setPort(S.pop.key, b.getAttribute('data-usn-setport'));
+        }
+    }
+
+    function setPort(mac, port) {
+        var d = S.devices[mac];
+        var l = S.labels[mac];
+        closePop();
+        if (!d || (l ? l.port || '' : '') === port) {
+            return;
+        }
+        putLabel(mac, { port: port }).then(function (res) {
+            if (res && (res.result === 'saved' || res.result === 'deleted')) {
+                var po = portOf(mac);
+                renderAll();
+                toast(label(d) + ' · ' + (po ? po.p.label : t('portNotDetected', 'not detected')) +
+                    (port ? '' : ' (' + t('portAuto', 'Auto').toLowerCase() + ')'), 'cable');
+                if (S.selected === mac) {
+                    renderPanel(true);
+                }
+            } else {
+                toast(t('saveError', 'Could not save the device label.'), 'error');
+            }
+        });
     }
 
     function foldButton(n) {
@@ -1274,13 +1781,14 @@
             (shut ? '<span>' + count + '</span>' : '') + '</button>';
     }
 
-    function wirePoints(p, c) {
-        var x1 = p.x + NODE_W, y1 = p.y + NODE_H / 2, x2 = c.x, y2 = c.y + NODE_H / 2;
-        var pts = [[x1, y1]];
-        var a = x1 + 26, b = x2 - 40;
+    /* an S-shaped run from (x1, y1) to (x2, y2), left to right */
+    function sCurve(x1, y1, x2, y2, pts) {
+        pts = pts || [[x1, y1]];
         if (Math.abs(y2 - y1) < 0.5) {
-            return [[x1, y1], [x2, y2]];
+            pts.push([x2, y2]);
+            return pts;
         }
+        var a = x1 + Math.min(26, (x2 - x1) * 0.2), b = x2 - Math.min(40, (x2 - x1) * 0.3);
         pts.push([a, y1]);
         for (var i = 1; i < 24; i++) {
             var u = i / 24, v = 1 - u;
@@ -1292,18 +1800,81 @@
         return pts;
     }
 
+    /* soften square corners (cords under the box) */
+    function rounded(pts, r) {
+        var out = [pts[0]];
+        for (var i = 1; i < pts.length - 1; i++) {
+            var a = pts[i - 1], v = pts[i], b = pts[i + 1];
+            var d1 = Math.hypot(v[0] - a[0], v[1] - a[1]), d2 = Math.hypot(b[0] - v[0], b[1] - v[1]);
+            var turn = d1 && d2 ? Math.abs(((v[0] - a[0]) * (b[0] - v[0]) + (v[1] - a[1]) * (b[1] - v[1])) / (d1 * d2)) : 1;
+            if (turn > 0.7 || d1 < 2 || d2 < 2) {
+                out.push(v);
+                continue;
+            }
+            var k = Math.min(r, d1 / 2, d2 / 2);
+            var p0 = [v[0] - (v[0] - a[0]) / d1 * k, v[1] - (v[1] - a[1]) / d1 * k];
+            var p2 = [v[0] + (b[0] - v[0]) / d2 * k, v[1] + (b[1] - v[1]) / d2 * k];
+            for (var j = 0; j <= 4; j++) {
+                var u = j / 4, w = 1 - u;
+                out.push([w * w * p0[0] + 2 * w * u * v[0] + u * u * p2[0], w * w * p0[1] + 2 * w * u * v[1] + u * u * p2[1]]);
+            }
+        }
+        out.push(pts[pts.length - 1]);
+        return out;
+    }
+
+    /* where a wire runs: from the gateway into the Internet port; from a port to a device;
+       from a device to what connects through it */
+    function wirePoints(p, c) {
+        var L = S.layout || { lanes: {} };
+        if (p.kind === 'internet') {
+            var wan = wanPort();
+            var x0 = p.x + p.w - 4, y0 = p.y + HW_HEAD + 57;
+            if (!wan || !L.lanes[wan.name]) {
+                return sCurve(x0, y0, c.x, c.y + HW_HEAD + 60);
+            }
+            var s0 = socketAt(c, wan), ly = L.lanes[wan.name].y;
+            var pts = sCurve(x0, y0, c.x - 14, ly);
+            pts.push([s0[0], ly], s0);
+            return rounded(pts, 7);
+        }
+        var y2 = c.y + NODE_H / 2;
+        if (p.kind === 'fw') {
+            var po = c.kind === 'dev' ? portOf(c.d.mac) : null;
+            var lane = po && L.lanes[po.p.name];
+            if (lane && lane.jx) {
+                var s1 = socketAt(p, po.p);
+                return rounded(sCurve(lane.jx, lane.y, c.x, y2, [s1, [s1[0], lane.y]]), 7);
+            }
+            if (lane && lane.wan) {                              // the Internet port: an upstream device
+                var s2 = socketAt(p, po.p);
+                return rounded(sCurve(p.x + p.w + 22, lane.y, c.x, y2, [s2, [s2[0], lane.y]]), 7);
+            }
+            return sCurve(p.x + p.w, p.y + HW_HEAD + 52, c.x, y2);
+        }
+        return sCurve(p.x + NODE_W, p.y + NODE_H / 2, c.x, y2);
+    }
+
     function wireHtml(link) {
         var p = link[0], c = link[1];
         var key = c.kind === 'dev' ? 'dev:' + c.d.mac : 'wan';
         var mac = c.kind === 'dev' ? c.d.mac : '';
+        var po = mac && p.kind === 'fw' ? portOf(mac) : null;
+        if (!mac) {
+            po = wanPort() ? { p: wanPort() } : null;
+        }
         var cls = ' is-' + (c.link || 'cable') + (mac && S.blocked[mac] ? ' is-blocked' : '') +
-            (mac && !c.d.online ? ' is-off' : '') + (mac && S.selected === mac ? ' is-selected' : '');
+            (mac && !c.d.online ? ' is-off' : '') + (mac && S.selected === mac ? ' is-selected' : '') + (po ? ' is-port' : '');
         var pts = wirePoints(p, c);
         var d = poly(pts, 0);
-        return '<g class="usn-link' + cls + '" data-usn-wire="' + esc(key) + '">' +
+        return '<g class="usn-link' + cls + '" data-usn-wire="' + esc(key) + '"' + (po ? ' data-usn-port-of="' + esc(po.p.name) + '"' : '') +
+            (mac && p.kind === 'fw' && S.ports.length ? ' data-usn-cable="' + esc(mac) + '"' : '') + '>' +
+            (po ? '<path class="usn-link-case" d="' + d + '"/>' : '') +
             '<path class="usn-link-track" d="' + d + '"/><path class="usn-link-base" d="' + d + '"/>' +
             '<path class="usn-link-flow usn-link-dl" d="' + poly(pts, LANE) + '"/>' +
-            '<path class="usn-link-flow usn-link-ul" d="' + poly(pts, -LANE) + '"/></g>';
+            '<path class="usn-link-flow usn-link-ul" d="' + poly(pts, -LANE) + '"/>' +
+            (mac && p.kind === 'fw' && S.ports.length ? '<path class="usn-link-hit" d="' + d + '"><title>' +
+                esc(t('moveCable', 'Which port is this cable in? Click to change')) + '</title></path>' : '') + '</g>';
     }
 
     /* phones: Internet, the firewall, then each device as a full-width card, indented under
@@ -1543,6 +2114,7 @@
             }
             if (!drag.moved) {
                 drag.moved = true;
+                closePop();
                 c.classList.add('is-panning');
                 try {
                     c.setPointerCapture(e.pointerId);
@@ -1576,6 +2148,7 @@
                 return;
             }
             e.preventDefault();
+            closePop();
             var r = c.getBoundingClientRect();
             /* trackpad pinch arrives as ctrl+wheel with small steps */
             zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX - r.left, e.clientY - r.top, false);
@@ -1609,6 +2182,7 @@
             if (!b) {
                 return;
             }
+            closePop();
             var z = b.getAttribute('data-usn-zoom');
             if (z === 'in') {
                 zoomCentre(1.25);
@@ -1646,7 +2220,7 @@
                 }
             });
         }
-        var icon = kind === 'blocked' ? 'fa-lock' : kind === 'allowed' ? 'fa-lock-open' : kind === 'info' ? 'fa-copy' : 'fa-triangle-exclamation';
+        var icon = kind === 'blocked' ? 'fa-lock' : kind === 'allowed' ? 'fa-lock-open' : kind === 'info' ? 'fa-copy' : kind === 'cable' ? 'fa-ethernet' : 'fa-triangle-exclamation';
         el.className = 'usn-toast is-' + kind;
         el.innerHTML = '<i class="fa ' + icon + '" aria-hidden="true"></i><span></span>' +
             (undoMac ? '<button type="button" data-usn-undo="' + esc(undoMac) + '">' + esc(t('undo', 'Undo')) + '</button>' : '');
@@ -1791,8 +2365,21 @@
                 [t('network', 'Network'), esc(net ? net.name : d.ifname) || '&mdash;'],
                 [t('via', 'Connected via'), up && S.devices[up] ? '<a href="#" data-usn-goto="' + esc(up) + '">' + esc(label(S.devices[up])) + '</a>' :
                     esc(t('viaNetwork', 'Directly to') + ' ' + (net ? net.name : t('network', 'the network')))],
+                [t('port', 'Firewall port'), portText(mac)],
                 [t('throughThis', 'Through this'), (S.kids[mac] || []).length ? String(countUnder(mac)) + ' ' + esc(t('devices', 'devices').toLowerCase()) : '&mdash;']
             ]);
+    }
+
+    function portText(mac) {
+        if (parentOf(mac) && S.devices[parentOf(mac)]) {
+            return '&mdash;';
+        }
+        var po = portOf(mac);
+        if (!po) {
+            return S.ports.length ? esc(t('portNotDetected', 'not detected')) : '&mdash;';
+        }
+        return esc(po.p.label + ' · ' + po.p.name) + ' <small class="usn-p-how">' + esc(po.how === 'set' ? t('portSet', 'set by you') :
+            po.how === 'learned' ? t('portLearned', 'seen there') : t('portDetected', 'detected')) + '</small>';
     }
 
     function countUnder(mac) {
@@ -1823,13 +2410,32 @@
             '<input id="usn-name" type="text" class="form-control" maxlength="64" autocomplete="off" value="' + esc(l && l.name ? l.name : '') +
             '" placeholder="' + esc(d.hostname || d.vendor || d.ips[0] || d.mac) + '"></div>' +
             '<div class="form-group"><label>' + esc(t('icon', 'Icon')) + '</label><div class="usn-icon-grid">' + icons + '</div></div>' +
-            viaHtml(d, net) +
+            viaHtml(d, net) + portSelect(d) +
             '<div class="form-group"><label>' + esc(t('link', 'Connection')) + '</label><div class="usn-seg" role="radiogroup">' + seg + '</div>' +
             '<small class="usn-hint">' + esc(t('linkHint', 'How its wire is drawn. Under an access point it is Wi-Fi, under a switch a cable, otherwise "through the network".')) + '</small></div>' +
             '<div class="usn-dialog-msg" role="alert">' + esc(S.panelMsg || '') + '</div>' +
             '<div class="usn-p-actions">' +
             (l && (l.name || l.icon) ? '<button type="button" class="btn btn-default" data-usn-act="reset">' + esc(t('reset', 'Reset name and icon')) + '</button>' : '') +
             '<button type="button" class="btn btn-primary" data-usn-act="save">' + esc(t('save', 'Save')) + '</button></div></div>';
+    }
+
+    /* which of the firewall's ports its cable is in (for what plugs straight into it) */
+    function portSelect(d) {
+        if (!S.ports.length) {
+            return '';
+        }
+        var l = S.labels[d.mac];
+        var set = l && l.port && portByName(l.port) ? l.port : '';
+        var det = detectedPort(d);
+        var wan = wanPort();
+        return '<div class="form-group"><label for="usn-port">' + esc(t('port', 'Firewall port')) + '</label>' +
+            '<select id="usn-port" class="form-control"><option value="">' + esc(t('portAuto', 'Auto') + ' (' +
+                (det ? t('portDetected', 'detected') + ': ' + det.p.label : t('portNotDetected', 'not detected')) + ')') + '</option>' +
+            S.ports.map(function (p) {
+                return '<option value="' + esc(p.name) + '"' + (set === p.name ? ' selected' : '') + '>' +
+                    esc(p.label + ' · ' + p.name + (p === wan ? ' · WAN' : '') + ' · ' + (p.up ? t('portUp', 'connected') : t('portDown', 'no cable'))) + '</option>';
+            }).join('') + '</select>' +
+            '<small class="usn-hint">' + esc(t('portHint', 'Where its cable goes into the firewall, when it plugs straight in (not through an access point or switch). Moved it? Pick the new port, or click its cable on the map.')) + '</small></div>';
     }
 
     function panelRules(d) {
@@ -2139,17 +2745,18 @@
     /* save one device's label: what is not given stays as it was; nothing left: removed */
     function putLabel(mac, patch) {
         var l = S.labels[mac];
-        var next = { name: l ? l.name : '', icon: l ? l.icon : '', parent: l ? (l.parent || '') : '', link: l ? (l.link || '') : '' };
+        var next = { name: l ? l.name : '', icon: l ? l.icon : '', parent: l ? (l.parent || '') : '', link: l ? (l.link || '') : '',
+            port: l ? (l.port || '') : '' };
         Object.keys(patch).forEach(function (k) {
             next[k] = patch[k];
         });
         var req;
-        var empty = !next.name && !next.icon && !next.parent && !next.link;
+        var empty = !next.name && !next.icon && !next.parent && !next.link && !next.port;
         if (empty) {
             req = l ? postJson('/api/unisense/networkmap/del_device/' + encodeURIComponent(l.uuid), {}) :
                 Promise.resolve({ result: 'deleted' });
         } else {
-            var body = { device: { mac: mac, name: next.name, icon: next.icon, parent: next.parent, link: next.link } };
+            var body = { device: { mac: mac, name: next.name, icon: next.icon, parent: next.parent, link: next.link, port: next.port } };
             req = l ? postJson('/api/unisense/networkmap/set_device/' + encodeURIComponent(l.uuid), body) :
                 postJson('/api/unisense/networkmap/add_device', body);
         }
@@ -2158,7 +2765,8 @@
                 if (empty) {
                     delete S.labels[mac];
                 } else {
-                    S.labels[mac] = { uuid: res.uuid || (l && l.uuid) || '', name: next.name, icon: next.icon, parent: next.parent, link: next.link };
+                    S.labels[mac] = { uuid: res.uuid || (l && l.uuid) || '', name: next.name, icon: next.icon, parent: next.parent, link: next.link,
+                        port: next.port };
                 }
             }
             return res;
@@ -2200,6 +2808,10 @@
             }
             var lk = p.querySelector('input[name="usn-link"]:checked');
             own.link = lk ? lk.value : '';
+            var pt = p.querySelector('#usn-port');
+            if (pt) {
+                own.port = own.parent ? '' : pt.value;   // a port only for what plugs into the firewall
+            }
             /* devices ticked (or unticked) under "connected through this" */
             p.querySelectorAll('.usn-through-list input[type="checkbox"]').forEach(function (cb) {
                 var m = normMac(cb.value);
@@ -2248,7 +2860,7 @@
                             var m = normMac(r && r.mac);
                             if (m) {
                                 labels[m] = { uuid: r.uuid, name: String(r.name || ''), icon: String(r.icon || ''),
-                                    parent: normMac(r.parent) || '', link: String(r.link || '') };
+                                    parent: normMac(r.parent) || '', link: String(r.link || ''), port: String(r.port || '') };
                             }
                         });
                         S.labels = labels;

@@ -206,7 +206,8 @@
 .usn-zoom-pair button + button { border-top: 1px solid var(--usn-line); }
 .usn-zoom button:hover, .usn-zoom button:focus-visible { background: var(--usn-hover); color: var(--usn-accent); outline: none; }
 .usn-wires { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
-.usn-nodes { position: absolute; inset: 0; }
+.usn-nodes { position: absolute; inset: 0; pointer-events: none; }
+.usn-nodes > * { pointer-events: auto; }
 .usn-group-head {
   position: absolute;
   display: flex;
@@ -858,3 +859,167 @@
 .usn-act-copy { color: var(--usn-text-2) !important; }
 .usn-act-go { flex: none; color: var(--usn-text-3); font-size: 12px; }
 .usn-toast.is-info .fa { color: var(--usn-accent); }
+
+
+/* ------------------------------------------------------------------------------------
+ * the drawn devices: the gateway (a modem) and the firewall (a fanless mini PC), with
+ * lights that follow the gateway's status and each port's cable and traffic
+ * ---------------------------------------------------------------------------------- */
+.usn-nodes .usn-hw {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.usn-nodes .usn-n-internet { width: 196px; }
+.usn-nodes .usn-n-fw { width: 240px; }
+.usn-hw-head { display: flex; align-items: flex-end; justify-content: center; height: 54px; padding: 0 4px 6px; text-align: center; }
+.usn-hw-head .usn-n-text { align-items: center; }
+.usn-hw-head .usn-n-text b { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.usn-hw-head .usn-n-text small { max-width: 100%; }
+.usn-hw-art { display: block; width: 100%; height: auto; overflow: visible; }
+.usn-hw .usn-n-rate { position: static; margin-top: 2px; min-height: 13px; }
+.usn-hw-txt { fill: var(--usn-text-3); font: 600 6.5px/1 var(--us-font, system-ui, sans-serif); letter-spacing: .04em; }
+
+/* the gateway */
+.usn-gw-body { fill: var(--usn-surface); stroke: var(--usn-line); stroke-width: 1; }
+.usn-gw-lip { fill: var(--usn-surface-3); }
+.usn-gw-ant { fill: var(--usn-text-3); }
+.usn-gw-vent { fill: var(--usn-surface-3); }
+.usn-gw-waves path { fill: none; stroke: var(--usn-text-3); stroke-width: 1.6; stroke-linecap: round; opacity: 0; }
+.usn-gw-led { fill: var(--usn-line); }
+.usn-gw-led.is-pwr { fill: var(--usn-ok); }
+.usn-n-internet.is-ok .usn-gw-led.is-net { fill: var(--usn-ok); animation: usn-breathe 2.8s ease-in-out infinite; }
+.usn-n-internet.is-warn .usn-gw-led.is-net { fill: var(--usn-warn-text); animation: usn-breathe 1.4s ease-in-out infinite; }
+.usn-n-internet.is-crit .usn-gw-led.is-net { fill: var(--usn-crit-text); animation: usn-blink 1s steps(1) infinite; }
+.usn-n-internet.is-ok .usn-gw-waves path { animation: usn-wave 2.6s ease-out infinite; }
+.usn-n-internet.is-ok .usn-gw-waves path:nth-child(even) { animation-delay: .35s; }
+.usn-gw-led.is-lan { fill: var(--usn-accent); opacity: .35; }
+.usn-n-internet.is-busy-1 .usn-gw-led.is-lan { animation: usn-flicker 1.6s steps(1) infinite; }
+.usn-n-internet.is-busy-2 .usn-gw-led.is-lan { animation: usn-flicker .7s steps(1) infinite; }
+.usn-n-internet.is-busy-3 .usn-gw-led.is-lan { animation: usn-flicker .28s steps(1) infinite; }
+.usn-hw-sock { fill: var(--usn-text-3); }
+
+/* the firewall: a black fanless box, whatever the theme */
+.usn-fw-top { fill: #26292e; }
+.usn-fw-fin { fill: #3a3e45; }
+.usn-fw-ridge { fill: #30343a; }
+.usn-fw-face { fill: #1b1d21; stroke: #3a3e45; stroke-width: 1; }
+.usn-fw-seam { fill: #2c3035; }
+.usn-fw-heat { fill: rgba(255, 255, 255, .09); animation: usn-heat 7s ease-in-out infinite; }
+.usn-fw-jack { fill: #2a2d32; stroke: #4a4f57; stroke-width: 1.2; }
+.usn-fw-jack-in { fill: #0e0f11; }
+.usn-fw-led.is-pwr { fill: #ef4b4b; }
+.usn-fw-led.is-disk { fill: #36c46a; opacity: .25; animation: usn-disk 5.5s steps(1) infinite; }
+.usn-fw-art .usn-hw-txt { fill: #9aa1ab; }
+.usn-port { cursor: pointer; outline: none; }
+.usn-port-hole { fill: #0c0d0f; stroke: #8f969f; stroke-width: 1.1; }
+.usn-port-jack { fill: #2e3238; }
+.usn-port-plug, .usn-port-cord { opacity: 0; transition: opacity .25s ease; }
+.usn-port-plug { fill: #6f7680; stroke: #9aa1ab; stroke-width: .8; }
+.usn-port-cord { fill: #5b616a; }
+.usn-port.is-plugged .usn-port-plug, .usn-port.is-plugged .usn-port-cord { opacity: 1; }
+.usn-port-link, .usn-port-act { fill: #3a3e45; }
+.usn-port.is-up .usn-port-link { fill: #44d36b; }
+.usn-port.is-busy-1 .usn-port-act { fill: #f5b030; animation: usn-flicker 1.5s steps(1) infinite; }
+.usn-port.is-busy-2 .usn-port-act { fill: #f5b030; animation: usn-flicker .6s steps(1) infinite; }
+.usn-port.is-busy-3 .usn-port-act { fill: #f5b030; animation: usn-flicker .22s steps(1) infinite; }
+.usn-port.is-wan .usn-port-label { fill: var(--usn-accent); }
+.usn-port:hover .usn-port-hole, .usn-port:focus-visible .usn-port-hole, .usn-port.is-hl .usn-port-hole { stroke: var(--usn-accent); stroke-width: 2; }
+
+/* cables into the ports: a gap where one crosses another */
+.usn-link-case { stroke: var(--usn-surface-2); stroke-width: 5.5; opacity: .95; }
+.usn-link.is-port .usn-link-base { stroke-width: 2.4; }
+.usn-link-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.usn-link:hover .usn-link-base { stroke: color-mix(in srgb, var(--usn-accent) 60%, var(--usn-line)); }
+.usn-port-focus .usn-link { opacity: .25; transition: opacity .2s ease; }
+.usn-port-focus .usn-link.is-port-hl { opacity: 1; }
+.usn-port-focus .usn-link.is-port-hl .usn-link-base { stroke: var(--usn-accent); }
+
+/* the little card a socket or a cable opens */
+.usn-pop {
+  position: absolute;
+  z-index: 6;
+  width: 260px;
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--usn-line);
+  border-radius: 12px;
+  background: var(--usn-surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .22);
+  cursor: auto;
+  animation: usn-pop-in .16s cubic-bezier(.2, .8, .2, 1);
+}
+.usn-pop[hidden] { display: none; }
+.usn-pop-head { display: flex; align-items: center; gap: 10px; padding: 2px 2px 8px; border-bottom: 1px solid var(--usn-line-2); }
+.usn-pop-head > span:not(.usn-pop-sock) { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; line-height: 1.3; }
+.usn-pop-head b { overflow: hidden; color: var(--usn-heading); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.usn-pop-head small { color: var(--usn-text-3); font-size: 11px; }
+.usn-pop-x { flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--usn-text-3); }
+.usn-pop-x:hover { background: var(--usn-hover); color: var(--usn-text); }
+.usn-pop-sock {
+  flex: none;
+  min-width: 38px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: #1b1d21;
+  color: #c9ced6;
+  font: 700 10.5px/1.2 var(--us-mono, ui-monospace, monospace);
+  text-align: center;
+  box-shadow: inset 0 -2px 0 #3a3e45;
+}
+.usn-pop-sock.is-up { box-shadow: inset 0 -2px 0 #44d36b; }
+.usn-pop-list { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
+.usn-pop-list button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--usn-text);
+  font-size: 12.5px;
+  text-align: left;
+}
+.usn-pop-list button:hover, .usn-pop-list button:focus-visible { background: var(--usn-hover); outline: none; }
+.usn-pop-list button > span:not(.usn-pop-sock) { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usn-pop-list button small { margin-left: auto; overflow: hidden; color: var(--usn-text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.usn-pop-list button .fa { width: 14px; color: var(--usn-text-3); text-align: center; }
+.usn-pop-list [role="menuitemradio"] .fa-check { visibility: hidden; color: var(--usn-accent); }
+.usn-pop-list [aria-checked="true"] { background: var(--usn-accent-soft); }
+.usn-pop-list [aria-checked="true"] .fa-check { visibility: visible; }
+.usn-pop-list [role="menuitemradio"] small { margin-left: 0; }
+.usn-pop-empty, .usn-pop-tip { margin: 8px 4px 2px; color: var(--usn-text-3); font-size: 11.5px; line-height: 1.4; }
+.usn-pop-tip { padding-top: 8px; border-top: 1px solid var(--usn-line-2); }
+.usn-p-how { color: var(--usn-text-3); }
+.usn-toast.is-cable .fa { color: var(--usn-accent); }
+
+@keyframes usn-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes usn-blink { 0% { opacity: 1; } 50% { opacity: .15; } }
+@keyframes usn-flicker { 0% { opacity: 1; } 30% { opacity: .2; } 45% { opacity: 1; } 70% { opacity: .4; } }
+@keyframes usn-wave { 0% { opacity: 0; } 30% { opacity: .7; } 100% { opacity: 0; } }
+@keyframes usn-heat { 0% { transform: translateX(0); } 60%, 100% { transform: translateX(330px); } }
+@keyframes usn-disk { 0%, 61%, 66%, 69%, 100% { opacity: .25; } 60%, 64%, 67% { opacity: 1; } }
+@keyframes usn-pop-in { from { opacity: 0; transform: translateY(4px) scale(.98); } to { opacity: 1; transform: none; } }
+
+.usn-paused .usn-hw *, .usn-paused .usn-hw *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .usn-hw *, .usn-pop { animation: none !important; }
+}
+
+/* phones: the drawings shrink beside their text */
+.usn-mlist .usn-hw { position: relative; width: 100%; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 12px; padding: 8px 10px;
+  border: 1px solid var(--usn-line); border-radius: 10px; background: var(--usn-surface); }
+.usn-mlist .usn-hw-head { flex: 1 1 auto; height: auto; padding: 0; justify-content: flex-start; text-align: left; min-width: 0; }
+.usn-mlist .usn-hw-head .usn-n-text { align-items: flex-start; }
+.usn-mlist .usn-hw-art { flex: none; width: 96px; }
+.usn-mlist .usn-port { pointer-events: none; }

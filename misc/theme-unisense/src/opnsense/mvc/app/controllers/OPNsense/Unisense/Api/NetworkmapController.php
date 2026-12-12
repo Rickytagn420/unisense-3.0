@@ -29,10 +29,12 @@
 namespace OPNsense\Unisense\Api;
 
 use OPNsense\Base\ApiMutableModelControllerBase;
+use OPNsense\Core\Backend;
 
 /**
  * Network map device labels: list, add, update and remove custom names, icons and
- * what a device is connected through (drawn as its parent on the map) and how (cable, Wi-Fi).
+ * what a device is connected through (drawn as its parent on the map), how (cable, Wi-Fi)
+ * and which of the firewall's ports its cable is in.
  * @package OPNsense\Unisense
  */
 class NetworkmapController extends ApiMutableModelControllerBase
@@ -42,7 +44,17 @@ class NetworkmapController extends ApiMutableModelControllerBase
 
     public function searchDeviceAction()
     {
-        return $this->searchBase('devices.device', ['mac', 'name', 'icon', 'parent', 'link'], 'mac');
+        return $this->searchBase('devices.device', ['mac', 'name', 'icon', 'parent', 'link', 'port'], 'mac');
+    }
+
+    /**
+     * the firewall's physical ports, what runs over each, and who is behind which
+     * (from the bridges' address tables)
+     */
+    public function portsAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap.ports')), true);
+        return is_array($out) ? $out : ['ports' => [], 'macs' => []];
     }
 
     public function getDeviceAction($uuid = null)

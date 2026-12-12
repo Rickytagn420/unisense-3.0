@@ -33,6 +33,11 @@ or email.
 Plugin Changelog
 ================
 
+1.14
+
+* Network Map: the gateway and the firewall drawn as devices, with live lights
+* Network Map: cables into the firewall's real ports; click a cable to move it
+
 1.13
 
 * Top bar: a live Internet light (green, amber, red) from the gateway status

@@ -243,7 +243,7 @@ def main():
         check(geo['links'] == 1 + geo['tiles'] and geo['devWires'] and geo['lanes'],
               f"a wire for every device, each with a download and an upload lane ({geo['links']})")
         check(geo['apRight'], 'devices connected through the access point hang off it, to its right')
-        check(geo['wifi'] and geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, dotted otherwise; a key')
+        check(geo['wifi'] and not geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, a cable into a port; a key')
         check('radial-gradient' in geo['grid'] and geo['inView'], 'a dotted canvas; the first view shows everything')
         clear = pg.evaluate("""(() => { const z = document.querySelector('[data-usn="zoom"]').getBoundingClientRect();
             const f = document.querySelector('.page-foot'); const c = document.querySelector('[data-usn="topo"]').getBoundingClientRect();
@@ -423,6 +423,106 @@ def main():
         pg.click(ps5 + ' .usn-lock'); pg.wait_for_timeout(1000)
         ctx.close()
 
+        # ------------------------------------------------- network map: the drawn gateway and firewall, ports, cables
+        print('network map: gateway, firewall, ports and cables')
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(1500)
+        hw = pg.evaluate("""(() => {
+            const q = s => document.querySelector(s);
+            const fw = q('[data-usn-node="fw"]'), gw = q('[data-usn-node="internet"]');
+            const ports = [...fw.querySelectorAll('[data-usn-port]')];
+            const cx = g => { const h = g.querySelector('.usn-port-hole'); return +h.getAttribute('x') + +h.getAttribute('width') / 2; };
+            const end = (w, last) => { const p = q(`[data-usn-wire="${w}"] .usn-link-base`); return p.getPointAtLength(last ? p.getTotalLength() : 0); };
+            const sock = n => parseFloat(fw.style.left) + cx(q(`[data-usn-port="${n}"]`));
+            return { art: !!gw.querySelector('svg.usn-gw-art') && !!fw.querySelector('svg.usn-fw-art'),
+                     labels: ports.map(g => g.querySelector('.usn-port-label').textContent),
+                     order: ports.map(cx), up: ports.filter(g => g.classList.contains('is-up')).map(g => g.dataset.usnPort),
+                     plugged: ports.filter(g => g.classList.contains('is-plugged')).map(g => g.dataset.usnPort),
+                     wan: ports.filter(g => g.classList.contains('is-wan')).map(g => g.dataset.usnPort),
+                     gwOk: gw.classList.contains('is-ok'), led: getComputedStyle(gw.querySelector('.usn-gw-led.is-net')).animationName,
+                     wanEnd: Math.abs(end('wan', true).x - sock('igc0')), psStart: Math.abs(end('dev:7c:2e:0d:de:ad:01', false).x - sock('igc1')),
+                     psPort: q('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]').dataset.usnPortOf, zimaPort: q('[data-usn-wire="dev:f0:2f:74:44:55:66"]').dataset.usnPortOf,
+                     apWire: q('[data-usn-wire="dev:3c:5a:b4:77:88:99"]').hasAttribute('data-usn-cable'),
+                     fwText: fw.textContent, rate: !!fw.querySelector('[data-usn-total-rate]') };
+        })()""")
+        check(hw['art'] and hw['labels'] == ['ETH0', 'ETH1', 'ETH2', 'ETH3'], f"a drawn gateway and a drawn box with a socket per port {hw['labels']}")
+        check(hw['order'] == sorted(hw['order'], reverse=True), 'sockets as printed on the box: ETH0 on the right')
+        check(hw['up'] == ['igc0', 'igc1', 'igc2'] and hw['wan'] == ['igc0'] and 'igc3' not in hw['plugged'], f"port lights follow each cable; ETH0 is the Internet port {hw}")
+        check(hw['gwOk'] and hw['led'] == 'usn-breathe', "the gateway's Internet light breathes while a gateway is up")
+        check(hw['wanEnd'] < 1 and hw['psStart'] < 1, f"the Internet cable ends in ETH0, a device's cable starts at its port ({hw['wanEnd']:.1f}, {hw['psStart']:.1f})")
+        check(hw['psPort'] == 'igc1' and hw['zimaPort'] == 'igc2', 'ports: from the network a device is on, or where the bridge saw it')
+        check(not hw['apWire'] and '192.168.1.1/24' in hw['fwText'] and hw['rate'], 'Wi-Fi under the access point stays as it is; the box keeps its addresses and traffic')
+        pg.evaluate("document.querySelector('.usn-gw-led.is-net').__keep = 1; document.querySelector('[data-usn-port=\"igc1\"]').__keep = 1")
+        pg.wait_for_timeout(9000)
+        check(pg.evaluate("!!document.querySelector('.usn-gw-led.is-net').__keep && !!document.querySelector('[data-usn-port=\"igc1\"]').__keep"),
+              'refreshes leave the drawings in place (their lights never restart)')
+        busy = pg.evaluate("[...document.querySelectorAll('[data-usn-port]')].filter(g => /is-busy-/.test(g.className.baseVal)).map(g => g.dataset.usnPort)")
+        check('igc0' in busy and 'igc1' in busy, f'busy ports blink ({busy})')
+        # a socket: what is plugged in
+        pg.click('[data-usn-port="igc2"] .usn-port-hole'); pg.wait_for_timeout(300)
+        card = pg.evaluate("""(() => ({ open: !document.querySelector('[data-usn="pop"]').hidden, text: document.querySelector('[data-usn="pop"]').textContent,
+            hl: [...document.querySelectorAll('.usn-link.is-port-hl')].map(w => w.dataset.usnWire) }))()""")
+        check(card['open'] and 'zimaos' in card['text'] and 'ETH2' in card['text'] and card['hl'] == ['dev:f0:2f:74:44:55:66'], f'click a socket: what is plugged in, its cables lit {card}')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        check(pg.locator('[data-usn="pop"]').is_hidden() and pg.locator('.usn-link.is-port-hl').count() == 0, 'Escape closes it')
+        pg.focus('[data-usn-port="igc0"]'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+        check('Internet (WAN)' in pg.inner_text('[data-usn="pop"]'), 'sockets work from the keyboard; ETH0 says it is the Internet')
+        pg.keyboard.press('Escape')
+        # a cable: move it to another port
+        def click_cable(mac):
+            pt = pg.evaluate(f"""(() => {{ const p = document.querySelector('[data-usn-wire="dev:{mac}"] .usn-link-hit');
+                const a = p.getPointAtLength(p.getTotalLength() * 0.86); const m = p.getScreenCTM();
+                return {{ x: a.x * m.a + a.y * m.c + m.e, y: a.x * m.b + a.y * m.d + m.f }}; }})()""")
+            pg.mouse.click(pt['x'], pt['y']); pg.wait_for_timeout(300)
+        click_cable('7c:2e:0d:de:ad:01')
+        menu = pg.evaluate("""(() => ({ items: [...document.querySelectorAll('[data-usn="pop"] [data-usn-setport]')].map(b => b.textContent),
+            on: document.querySelector('[data-usn="pop"] [aria-checked="true"]').dataset.usnSetport }))()""")
+        check(len(menu['items']) == 5 and 'detected: ETH1' in menu['items'][0] and menu['on'] == '', f'click a cable: pick its port (Auto, or ETH0-ETH3) {menu}')
+        pg.click('[data-usn="pop"] [data-usn-setport="igc3"]'); pg.wait_for_timeout(700)
+        moved = pg.evaluate("""(() => ({ port: document.querySelector('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]').dataset.usnPortOf,
+            plugged: document.querySelector('[data-usn-port="igc3"]').classList.contains('is-plugged'),
+            toast: document.querySelector('.usn-toast.is-cable.is-on') ? document.querySelector('.usn-toast').textContent : '' }))()""")
+        check(moved['port'] == 'igc3' and moved['plugged'] and 'ETH3' in moved['toast'], f'the cable moves to ETH3 at once {moved}')
+        pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
+        check(pg.get_attribute('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]', 'data-usn-port-of') == 'igc3', 'saved: still ETH3 after a reload (your choice beats the detected port)')
+        pg.click('[data-mac="7c:2e:0d:de:ad:01"]'); pg.wait_for_timeout(300)
+        pg.click('[data-usn-tab="overview"]'); pg.wait_for_timeout(200)
+        check('ETH3 · igc3' in pg.inner_text('.usn-panel') and 'set by you' in pg.inner_text('.usn-panel'), 'its panel says which port, and that you set it')
+        pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
+        check(pg.input_value('#usn-port') == 'igc3', 'Settings has the port too (the way on a phone)')
+        pg.select_option('#usn-port', ''); pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(800)
+        check(pg.get_attribute('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]', 'data-usn-port-of') == 'igc1', 'back to Auto: the detected port again')
+        pg.keyboard.press('Escape')
+        # one device: nothing clipped
+        pg.fill('[data-usn="query"]', 'ps5'); pg.wait_for_timeout(600)
+        one = pg.evaluate("""(() => { const w = document.querySelector('[data-usn="world"]'); const ww = parseFloat(w.style.width), wh = parseFloat(w.style.height);
+            return [...document.querySelectorAll('.usn-n, .usn-tile')].every(n => { const x = parseFloat(n.style.left), y = parseFloat(n.style.top);
+                return x >= 0 && y >= 0 && x + n.offsetWidth <= ww && y + n.offsetHeight <= wh; }); })()""")
+        check(one, 'with one device, nothing sticks out of the map')
+        pg.fill('[data-usn="query"]', '')
+        pg.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))")
+        check(pg.evaluate("document.getElementById('usn').classList.contains('usn-paused')"), 'lights pause while the tab is in the background')
+        pg.screenshot(path=str(out / 'interact-netmap-hw.png'))
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+        for n in (2, 6):
+            ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+            pg = ctx.new_page(); errs = []; watch(pg, errs)
+            ports = {'ports': [{'name': f'em{i}', 'mac': f'00:0d:b9:aa:01:0{i}', 'up': i < 2, 'speed': '1000baseT',
+                                'carries': ['igc0'] if i == 0 else ['igc1', 'igc1_vlan20', 'igc1_vlan30'] if i == 1 else [f'em{i}']} for i in range(n)], 'macs': {}}
+            pg.route('**/api/unisense/networkmap/ports', lambda r, _q=None, body=json.dumps(ports): r.fulfill(status=200, content_type='application/json', body=body))
+            pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
+            geo = pg.evaluate("""(() => { const h = [...document.querySelectorAll('.usn-port-hole')].map(e => [+e.getAttribute('x'), +e.getAttribute('width')]);
+                return { n: h.length, inside: h.every(([x, w]) => x >= 8 && x + w <= 186), apart: h.every(([x, w], i) => !i || h[i - 1][0] >= x + w) }; })()""")
+            check(geo['n'] == n and geo['inside'] and geo['apart'] and not errs, f'a {n}-port box: every socket fits, none overlap {geo}')
+            ctx.close()
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000}, reduced_motion='reduce')
+        pg = ctx.new_page()
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(600)
+        check(pg.evaluate("[...document.querySelectorAll('.usn-hw *')].every(e => getComputedStyle(e).animationName === 'none')"), 'reduced motion: the lights hold still')
+        ctx.close()
+
         # ------------------------------------------------- phone: the network map's own view
         print('network map on a phone')
         ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
@@ -433,10 +533,12 @@ def main():
             const tiles = [...document.querySelectorAll('.usn-tile')];
             const ap = r(document.querySelector('[data-mac="b4:fb:e4:12:34:56"]')), px = r(document.querySelector('[data-mac="3c:5a:b4:77:88:99"]'));
             return { mobile: !!document.querySelector('.usn-topo.is-mobile .usn-mlist'), wires: document.querySelectorAll('.usn-link').length,
+                     art: [...document.querySelectorAll('.usn-mlist .usn-hw-art')].map(a => Math.round(r(a).width)),
                      wide: tiles.every(t => r(t).width > 250), indent: px.left > ap.left + 10 && px.top > ap.top,
                      fit: document.documentElement.scrollWidth <= 390, locks: tiles.every(t => !t.querySelector('.usn-lock:not([disabled])') || getComputedStyle(t.querySelector('.usn-lock')).opacity === '1') };
         })()""")
         check(mob['mobile'] and mob['wires'] == 0, 'a phone gets its own view: a vertical tree')
+        check(mob['art'] == [96, 96], f"the gateway and the box are drawn small beside their names {mob['art']}")
         check(mob['wide'] and mob['indent'], 'full-width cards, indented under what they connect through')
         check(mob['fit'] and mob['locks'], f'nothing sideways; the lock is always there {mob}')
         pg.tap('[data-mac="7c:2e:0d:de:ad:01"]'); pg.wait_for_timeout(500)

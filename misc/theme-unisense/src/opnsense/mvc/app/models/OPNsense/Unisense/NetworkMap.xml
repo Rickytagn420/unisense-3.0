@@ -1,7 +1,7 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.1.0</version>
-    <description>UniSense network map device labels (name, icon, connected through, link)</description>
+    <version>1.2.0</version>
+    <description>UniSense network map device labels (name, icon, connected through, link, port)</description>
     <items>
         <devices>
             <device type="ArrayField">
@@ -31,6 +31,11 @@
                     <Mask>/^(|cable|wifi)$/</Mask>
                     <ValidationMessage>Choose cable or Wi-Fi.</ValidationMessage>
                 </link>
+                <!-- which of the firewall's ports its cable is in (igc1...): empty = detected -->
+                <port type="TextField">
+                    <Mask>/^(|[a-z][a-z0-9_]{0,14}[0-9])$/</Mask>
+                    <ValidationMessage>Choose one of the firewall's ports.</ValidationMessage>
+                </port>
             </device>
         </devices>
     </items>

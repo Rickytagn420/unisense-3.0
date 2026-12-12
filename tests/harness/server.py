@@ -208,8 +208,16 @@ MOCKS = {
 
 
 LABELS = {   # two devices drawn under the access point they connect through
-    'a0000000-0000-4000-8000-000000000001': {'mac': '3c:5a:b4:77:88:99', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': ''},
-    'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': ''},
+    'a0000000-0000-4000-8000-000000000001': {'mac': '3c:5a:b4:77:88:99', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': ''},
+    'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': ''},
+}
+PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the access point's port
+    'ports': [
+        {'name': 'igc0', 'mac': '00:0d:b9:aa:00:00', 'up': True, 'speed': '1000baseT', 'carries': ['igc0']},
+        {'name': 'igc1', 'mac': '00:0d:b9:aa:00:01', 'up': True, 'speed': '2500Base-T', 'carries': ['igc1', 'igc1_vlan20', 'igc1_vlan30']},
+        {'name': 'igc2', 'mac': '00:0d:b9:aa:00:02', 'up': True, 'speed': '1000baseT', 'carries': ['igc2']},
+        {'name': 'igc3', 'mac': '00:0d:b9:aa:00:03', 'up': False, 'speed': '', 'carries': ['igc3']}],
+    'macs': {'f0:2f:74:44:55:66': 'igc2'},   # zimaos: learned behind igc2
 }
 NAME_RE = re.compile(r'^[^\x00-\x1f\x7f<>]{0,64}$')
 ICON_RE = re.compile(r'^(|auto|laptop|desktop|mobile|tablet|tv|game|server|nas|printer|camera|ap|switch|router|iot|speaker|watch|car|other)$')
@@ -230,6 +238,8 @@ def validate_label(dev, own_uuid):
         errs['device.icon'] = 'Unknown icon.'
     if dev.get('parent') and not re.match(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$', str(dev['parent'])):
         errs['device.parent'] = 'Choose a device from this network.'
+    if not re.match(r'^(|[a-z][a-z0-9_]{0,14}[0-9])$', str(dev.get('port', ''))):
+        errs['device.port'] = "Choose one of the firewall's ports."
     if str(dev.get('link', '')) not in ('', 'cable', 'wifi'):
         errs['device.link'] = 'Choose cable or Wi-Fi.'
     return errs
@@ -337,6 +347,8 @@ class Handler(SimpleHTTPRequestHandler):
                 body = json.loads(self.body.decode())
             except ValueError:
                 body = {}
+        if name == 'ports':
+            return self._json(PORTS)
         if name == 'search_device':
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
         if self.command != 'POST':
@@ -350,7 +362,8 @@ class Handler(SimpleHTTPRequestHandler):
             if name == 'set_device' and uid not in LABELS:
                 return self._json({'result': 'failed'})
             LABELS[uid] = {'mac': dev['mac'].lower(), 'name': dev.get('name', ''), 'icon': dev.get('icon', ''),
-                           'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', ''))}
+                           'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', '')),
+                           'port': str(dev.get('port', ''))}
             return self._json({'result': 'saved', 'uuid': uid} if name == 'add_device' else {'result': 'saved'})
         if name == 'del_device':
             if arg in LABELS:
