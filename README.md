@@ -145,6 +145,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - Icons are guessed automatically (phones, laptops, TVs, consoles, cameras, NAS, access points, smart-home…)
 - Live data flow: a busy connector becomes a soft cable with two lanes — download (blue streaks) towards the devices, upload (green dashes) back — at a speed that follows the traffic; idle links stay a plain line
 - A live dot right after each device's name, which ripples while the device is busy
+- **Cables you can follow**: each device plugged straight into the firewall gets its cable from its own socket (ETH0, ETH1…), in a lane of its own and a colour of its own; click any cable to change its colour, the port it is in, or to **Disconnect** it (the cable is cut on the map) and **Reconnect** it
 - **Block or allow any device with one click**: the lock on its card (or in its panel) cuts it off completely, with a short animation; *Undo* is right there
 
 **Traffic Map** (Lobby → Traffic Map)
@@ -462,6 +463,12 @@ Dashboard meters and the CPU graph follow your accent colour. Multi-series chart
 <summary><b>Will a firmware update break or remove the theme?</b></summary>
 
 No. OPNsense updates replace only the files of their own packages; UniSense's files are left alone. On top of that the installer adds a self-check (`/usr/local/opnsense/scripts/unisense/heal.sh`) that OPNsense runs after every firmware update and at every boot. It verifies every installed file against the installer's list, restores anything missing or empty from a copy of the same release kept in `/var/db/unisense/keep`, and clears the menu cache so the Lobby pages appear under the new core. It never changes your selected theme or cron jobs, and does nothing when all is in place (`sh install.sh --status` shows "Self-repair"). Each release is tested against OPNsense 25.7, 26.1 and 26.7 before it is published.
+</details>
+
+<details>
+<summary><b>The firewall on the Network Map has no ports, or a cable is in the wrong one.</b></summary>
+
+The sockets come from the firewall's own network ports (the *Lobby: Network Map* privilege reads them through configd). With UniSense 1.14 they didn't show on a real firewall; update to 1.15 or later (run the install line again). A device's port is worked out from its network, or from where your bridge last saw it; if that's wrong, or it says *not detected*, click its cable and pick the port (or use *Firewall port* in its *Settings*). Your choice is kept until you set it back to *Auto*.
 </details>
 
 <details>
