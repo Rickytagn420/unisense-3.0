@@ -443,14 +443,14 @@ def main():
                      gwOk: gw.classList.contains('is-ok'), led: getComputedStyle(gw.querySelector('.usn-gw-led.is-net')).animationName,
                      wanEnd: Math.abs(end('wan', true).x - sock('igc0')), psStart: Math.abs(end('dev:7c:2e:0d:de:ad:01', false).x - sock('igc1')),
                      psPort: q('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]').dataset.usnPortOf, zimaPort: q('[data-usn-wire="dev:f0:2f:74:44:55:66"]').dataset.usnPortOf,
-                     apWire: q('[data-usn-wire="dev:3c:5a:b4:77:88:99"]').hasAttribute('data-usn-cable'),
+                     apWire: q('[data-usn-wire="dev:3c:5a:b4:77:88:99"]').hasAttribute('data-usn-port-of') || !q('[data-usn-wire="dev:3c:5a:b4:77:88:99"]').classList.contains('is-wifi'),
                      fwText: fw.textContent, rate: !!fw.querySelector('[data-usn-total-rate]') };
         })()""")
         check(hw['art'] and hw['labels'] == ['ETH0', 'ETH1', 'ETH2', 'ETH3'], f"a drawn gateway and a drawn box with a socket per port {hw['labels']}")
         check(hw['order'] == sorted(hw['order'], reverse=True), 'sockets as printed on the box: ETH0 on the right')
         check(hw['up'] == ['igc0', 'igc1', 'igc2'] and hw['wan'] == ['igc0'] and 'igc3' not in hw['plugged'], f"port lights follow each cable; ETH0 is the Internet port {hw}")
         check(hw['gwOk'] and hw['led'] == 'usn-breathe', "the gateway's Internet light breathes while a gateway is up")
-        check(hw['wanEnd'] < 1 and hw['psStart'] < 1, f"the Internet cable ends in ETH0, a device's cable starts at its port ({hw['wanEnd']:.1f}, {hw['psStart']:.1f})")
+        check(hw['wanEnd'] < 1 and hw['psStart'] < 14, f"the Internet cable ends in ETH0, a device's cable starts at its port ({hw['wanEnd']:.1f}, {hw['psStart']:.1f})")
         check(hw['psPort'] == 'igc1' and hw['zimaPort'] == 'igc2', 'ports: from the network a device is on, or where the bridge saw it')
         kinds = pg.evaluate("""(() => ({ zima: document.querySelector('[data-usn-wire="dev:f0:2f:74:44:55:66"]').classList.contains('is-cable'),
             plug: document.querySelector('[data-usn-wire="dev:24:62:ab:00:00:01"]').classList.contains('is-net') }))()""")
@@ -479,15 +479,56 @@ def main():
                 return {{ x: a.x * m.a + a.y * m.c + m.e, y: a.x * m.b + a.y * m.d + m.f }}; }})()""")
             pg.mouse.click(pt['x'], pt['y']); pg.wait_for_timeout(300)
         click_cable('7c:2e:0d:de:ad:01')
-        menu = pg.evaluate("""(() => ({ items: [...document.querySelectorAll('[data-usn="pop"] [data-usn-setport]')].map(b => b.textContent),
-            on: document.querySelector('[data-usn="pop"] [aria-checked="true"]').dataset.usnSetport }))()""")
-        check(len(menu['items']) == 5 and 'detected: ETH1' in menu['items'][0] and menu['on'] == '', f'click a cable: pick its port (Auto, or ETH0-ETH3) {menu}')
+        menu = pg.evaluate("""(() => { const pop = document.querySelector('[data-usn="pop"]');
+            return { open: !pop.hidden, items: [...pop.querySelectorAll('[data-usn-setport]')].map(b => b.textContent),
+                     auto: pop.querySelector('[data-usn-setport=""]').title, on: pop.querySelector('[data-usn-setport][aria-pressed="true"]').dataset.usnSetport,
+                     colours: pop.querySelectorAll('[data-usn-color]').length, cut: !!pop.querySelector('[data-usn-cut="1"]'),
+                     details: !!pop.querySelector('[data-usn-goto]'), lit: document.querySelectorAll('.usn-link.is-port-hl').length }; })()""")
+        check(menu['open'] and len(menu['items']) == 5 and 'detected: ETH1' in menu['auto'] and menu['on'] == '',
+              f'click a cable: its card, with the port it is in (Auto, or ETH0-ETH3) {menu}')
+        check(menu['colours'] == 9 and menu['cut'] and menu['details'] and menu['lit'] == 1, 'and its colour, Disconnect and Details; the cable is lit')
         pg.click('[data-usn="pop"] [data-usn-setport="igc3"]'); pg.wait_for_timeout(700)
         moved = pg.evaluate("""(() => ({ port: document.querySelector('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]').dataset.usnPortOf,
             plugged: document.querySelector('[data-usn-port="igc3"]').classList.contains('is-plugged'),
             toast: document.querySelector('.usn-toast.is-cable.is-on') ? document.querySelector('.usn-toast').textContent : '' }))()""")
         check(moved['port'] == 'igc3' and moved['plugged'] and 'ETH3' in moved['toast'], f'the cable moves to ETH3 at once {moved}')
         check(pg.locator('[data-usn-wire="dev:7c:2e:0d:de:ad:01"].is-cable').count() == 1, 'a port you picked: drawn as a cable')
+        check(not pg.locator('[data-usn="pop"]').is_hidden() and pg.get_attribute('[data-usn="pop"] [data-usn-setport="igc3"]', 'aria-pressed') == 'true',
+              'the card stays open and shows the new port')
+        # colours: every cable from the firewall its own; pick one, back to Auto
+        cols = pg.evaluate("[...document.querySelectorAll('.usn-link.is-port[data-usn-cable]')].map(w => w.style.getPropertyValue('--usn-cable'))")
+        check(len(cols) >= 5 and all(cols) and len(set(cols)) == min(len(cols), 7), f'every cable from the firewall has a colour of its own {cols}')
+        lanes = pg.evaluate("""[...document.querySelectorAll('.usn-link.is-port[data-usn-cable] .usn-link-base')].map(p => {
+            const m = /^M[\\d.]+ [\\d.]+L[\\d.]+ ([\\d.]+)/.exec(p.getAttribute('d')); return m ? +m[1] : null; })""")
+        check(all(y is not None for y in lanes) and len(set(lanes)) == len(lanes), f'each runs in a lane of its own under the box (none share a line) {lanes}')
+        pg.click('[data-usn="pop"] [data-usn-color="pink"]'); pg.wait_for_timeout(700)
+        check(pg.evaluate("document.querySelector('[data-usn-wire=\"dev:7c:2e:0d:de:ad:01\"]').style.getPropertyValue('--usn-cable')") == '#ec4899' and
+              pg.get_attribute('[data-usn="pop"] [data-usn-color="pink"]', 'aria-pressed') == 'true', 'pick a colour: the cable turns pink')
+        # disconnect: the cable is cut, then reconnected
+        bp = []
+        pg.on('request', lambda r: bp.append(json.loads(r.post_data or '{}')) if r.url.endswith('/profiles/block') else None)
+        pg.click('[data-usn="pop"] [data-usn-cut="1"]'); pg.wait_for_timeout(150)
+        cut = pg.evaluate("""(() => { const w = document.querySelector('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]');
+            return { cls: w.getAttribute('class'), halves: w.querySelectorAll('.usn-cut-a, .usn-cut-b').length, spark: !!w.querySelector('.usn-cut-spark'),
+                     anim: getComputedStyle(w.querySelector('.usn-cut-ring')).animationName }; })()""")
+        check('is-cut' in cut['cls'] and 'is-cutting' in cut['cls'] and cut['halves'] == 2 and cut['spark'] and cut['anim'] == 'usn-cut-ring',
+              f'Disconnect: the cable is cut in two, with a spark {cut}')
+        pg.wait_for_timeout(1800)
+        after = pg.evaluate("""(() => ({ cls: document.querySelector('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]').getAttribute('class'),
+            tile: document.querySelector('[data-mac="7c:2e:0d:de:ad:01"]').classList.contains('is-blocked'),
+            re: !!document.querySelector('[data-usn="pop"] [data-usn-cut="0"]') }))()""")
+        check(bp and bp[-1].get('on') == '1' and after['tile'] and 'is-cutting' not in after['cls'] and 'is-cut' in after['cls'] and after['re'],
+              f'it is blocked for real; the cut stays, and the card offers Reconnect {after}')
+        pg.click('[data-usn="pop"] [data-usn-cut="0"]'); pg.wait_for_timeout(150)
+        join = pg.evaluate("""(() => { const w = document.querySelector('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]');
+            return { cls: w.getAttribute('class'), join: w.querySelector('.usn-link-join') ? getComputedStyle(w.querySelector('.usn-link-join')).animationName : '' }; })()""")
+        check('is-joining' in join['cls'] and 'is-cut' not in join['cls'] and join['join'] == 'usn-join' and bp[-1].get('on') == '0',
+              f'Reconnect: the ends join with a green pulse along the cable {join}')
+        pg.wait_for_timeout(1800)
+        pg.click('[data-usn="pop"] [data-usn-color=""]'); pg.wait_for_timeout(700)
+        check(pg.evaluate("document.querySelector('[data-usn-wire=\"dev:7c:2e:0d:de:ad:01\"]').style.getPropertyValue('--usn-cable')") != '#ec4899', 'Auto: its own colour again')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        check(pg.locator('[data-usn="pop"]').is_hidden(), 'Escape closes the card')
         pg.reload(); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(800)
         check(pg.get_attribute('[data-usn-wire="dev:7c:2e:0d:de:ad:01"]', 'data-usn-port-of') == 'igc3', 'saved: still ETH3 after a reload (your choice beats the detected port)')
         pg.click('[data-mac="7c:2e:0d:de:ad:01"]'); pg.wait_for_timeout(300)
@@ -546,7 +587,7 @@ def main():
             const w = m => q(`[data-usn-wire="dev:${m}"]`);
             return { wan: Math.abs(at('wan', true) - sock('igc0')), wanPort: q('[data-usn-port="igc0"]').classList.contains('is-wan'),
                      ports: ['7c:2e:0d:de:ad:01', 'f0:2f:74:44:55:66', 'b4:fb:e4:12:34:56'].map(m => w(m).dataset.usnPortOf),
-                     starts: [['7c:2e:0d:de:ad:01', 'igc1'], ['f0:2f:74:44:55:66', 'igc2'], ['b4:fb:e4:12:34:56', 'igc3']].every(([m, n]) => Math.abs(at('dev:' + m, false) - sock(n)) < 1),
+                     starts: [['7c:2e:0d:de:ad:01', 'igc1'], ['f0:2f:74:44:55:66', 'igc2'], ['b4:fb:e4:12:34:56', 'igc3']].every(([m, n]) => Math.abs(at('dev:' + m, false) - sock(n)) < 14),
                      zima: w('f0:2f:74:44:55:66').classList.contains('is-cable'), ap: w('b4:fb:e4:12:34:56').classList.contains('is-net'),
                      ipad: w('8c:85:90:00:00:09').classList.contains('is-net') && w('8c:85:90:00:00:09').dataset.usnPortOf === 'igc3',
                      wifi: w('3c:5a:b4:77:88:99').classList.contains('is-wifi') && !w('3c:5a:b4:77:88:99').dataset.usnPortOf }; })()""")

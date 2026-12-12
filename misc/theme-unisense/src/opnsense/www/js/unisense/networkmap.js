@@ -65,6 +65,12 @@
         watch: 'Wearable', car: 'Car', other: 'Other'
     };
 
+    /* cable colours: yours, or its socket's */
+    var CABLE_COLORS = { blue: '#3b82f6', purple: '#a855f7', teal: '#14b8a6', amber: '#f59e0b', pink: '#ec4899',
+        green: '#22c55e', red: '#ef4444', slate: '#64748b' };
+    var CABLE_NAMES = { blue: 'Blue', purple: 'Purple', teal: 'Teal', amber: 'Amber', pink: 'Pink', green: 'Green', red: 'Red', slate: 'Slate' };
+    var AUTO_COLORS = ['blue', 'purple', 'teal', 'amber', 'pink', 'green', 'red'];   /* one per cable, in lane order */
+
     /* first match wins; tested against "hostname vendor" (lower case) */
     var GUESS = [
         [/iphone|android|pixel|galaxy|oneplus|redmi|xiaomi.*(phone|mi)|huawei-p|oppo|vivo|motorola|moto[- ]/, 'mobile'],
@@ -435,7 +441,7 @@
                     var mac = normMac(r && r.mac);
                     if (mac) {
                         labels[mac] = { uuid: r.uuid, name: String(r.name || ''), icon: String(r.icon || ''), parent: normMac(r.parent) || '',
-                            link: String(r.link || ''), port: String(r.port || '') };
+                            link: String(r.link || ''), port: String(r.port || ''), color: String(r.color || '') };
                     }
                 });
                 S.labels = labels;
@@ -1058,7 +1064,7 @@
     var NODE_W = 204, NODE_H = 46, COL = 280, ROW = 66, HEAD = 0.62, PAD = 28;
     /* the two drawn devices: a label on top, the drawing under it */
     var HW_HEAD = 54, GW_W = 196, GW_H = HW_HEAD + 80, FW_W = 240, FW_H = HW_HEAD + 90;
-    var LANE_GAP = 7;          /* px between the cables running under the firewall */
+    var LANE_GAP = 9;          /* px between the cables running under the firewall */
     var ZOOM_MIN = 0.3, ZOOM_MAX = 2;
 
     function parentOf(mac) {
@@ -1306,6 +1312,14 @@
             });
             groups = [{ id: 'all', net: null, online: online, total: total, kids: flat, nets: groups }];
         }
+        /* cables never cross: devices in the order of their sockets (ETH0 sits rightmost, so
+           its cables take the top lanes), the rest after them in their own order */
+        groups.forEach(function (g) {
+            g.kids = g.kids.map(function (k, i) {
+                var po = portOf(k.d.mac);
+                return { k: k, i: i, p: po ? portIndex(po.p) : 9999 };
+            }).sort(function (a, b) { return a.p - b.p || a.i - b.i; }).map(function (x) { return x.k; });
+        });
         var fw = { id: 'fw', kind: 'fw', link: 'cable', groups: groups, kids: [] };
         groups.forEach(function (g) { fw.kids = fw.kids.concat(g.kids); });
         return { id: 'internet', kind: 'internet', kids: [fw] };
@@ -1371,46 +1385,57 @@
         var w = 0, h = 0;
         nodes.forEach(function (n) {
             w = Math.max(w, n.x + n.w);
-            h = Math.max(h, n.y + n.h + (n.kind === 'dev' ? 26 : 0) + (n.kind === 'fw' ? 24 + S.ports.length * LANE_GAP : 0));
+            h = Math.max(h, n.y + n.h + (n.kind === 'dev' ? 26 : 0) + (n.kind === 'fw' ? 24 : 0));
         });
         var L = { nodes: nodes, links: links, heads: heads, w: w + PAD, h: h + PAD };
         L.lanes = cableLanes(L);
+        var fwn = nodes.filter(function (n) { return n.kind === 'fw'; })[0];
+        if (fwn && L.lanes.depth) {
+            L.h = Math.max(L.h, fwn.y + FW_H + 30 + L.lanes.depth * LANE_GAP + PAD);
+        }
         return L;
     }
 
-    /* each port with cables to the right gets its own lane under the box: the socket on
-       the right the shallowest, so the cords never cross one another (the Internet's comes
-       first, going left) */
+    /* every cable gets its own lane under the box, so no two ever share a line: the Internet's
+       first (going left), then by socket from the right (ETH0 is rightmost), then top to bottom.
+       Several cords from one socket leave it side by side, the top one on the right. */
     function cableLanes(L) {
         var fw = L.nodes.filter(function (n) { return n.kind === 'fw'; })[0];
-        var lanes = {};
+        var lanes = { cables: {} };
         if (!fw || !S.ports.length) {
             return lanes;
         }
-        var used = {};
+        var base = fw.y + FW_H + 14;
+        var wan = wanPort();
+        var rank = 0;
+        if (wan) {
+            lanes.wan = { y: base, p: wan };
+            rank = 1;
+        }
+        var list = [];
         L.links.forEach(function (lk) {
             if (lk[0] === fw && lk[1].kind === 'dev') {
                 var po = portOf(lk[1].d.mac);
                 if (po) {
-                    used[po.p.name] = po.p;
+                    list.push({ n: lk[1], p: po.p });
                 }
             }
         });
-        var wan = wanPort();
-        var rank = wan ? 1 : 0;
-        if (wan) {
-            lanes[wan.name] = { y: fw.y + FW_H + 14, wan: true };
-        }
-        Object.keys(used).map(function (k) { return used[k]; }).sort(function (a, b) {
-            return portIndex(a) - portIndex(b);                 // ETH0 sits rightmost
-        }).forEach(function (p) {
-            if (p === wan && lanes[p.name]) {
-                lanes[p.name].both = true;
-                return;
-            }
-            lanes[p.name] = { y: fw.y + FW_H + 14 + rank * LANE_GAP, jx: fw.x + fw.w + 22 + rank * 6 };
+        list.sort(function (x, y) { return portIndex(x.p) - portIndex(y.p) || x.n.y - y.n.y; });
+        var perPort = {};
+        list.forEach(function (c) {
+            (perPort[c.p.name] = perPort[c.p.name] || []).push(c);
+        });
+        list.forEach(function (c) {
+            var mates = perPort[c.p.name];
+            var j = mates.indexOf(c), m = mates.length;
+            var g = portGeom(portIndex(c.p));
+            var step = Math.min(3.4, (g.w - 8) / Math.max(1, m - 1));
+            lanes.cables[c.n.d.mac] = { y: base + rank * LANE_GAP, jx: fw.x + fw.w + 16 + Math.min(rank, 12) * 8,
+                dx: ((m - 1) / 2 - j) * step, p: c.p, color: AUTO_COLORS[(rank - (wan ? 1 : 0)) % AUTO_COLORS.length] };
             rank += 1;
         });
+        lanes.depth = rank;
         return lanes;
     }
 
@@ -1517,7 +1542,8 @@
         var ports = S.ports.map(function (p, i) {
             var g = portGeom(i);
             var x = g.x.toFixed(1), w = g.w.toFixed(1);
-            return '<g class="usn-port' + (p === wan ? ' is-wan' : '') + '" data-usn-port="' + esc(p.name) + '" tabindex="0" role="button" aria-label="' +
+            var sc = p === wan ? 'slate' : socketColor(p);
+            return '<g class="usn-port' + (p === wan ? ' is-wan' : '') + '"' + (sc ? ' style="--usn-sock:' + CABLE_COLORS[sc] + '"' : '') + ' data-usn-port="' + esc(p.name) + '" tabindex="0" role="button" aria-label="' +
                 esc(portTitle(p)) + '"><title>' + esc(portTitle(p) + (p === wan ? ' · WAN' : '')) + '</title>' +
                 '<text class="usn-hw-txt usn-port-label" x="' + g.cx.toFixed(1) + '" y="41" text-anchor="middle">' + esc(p.label) + '</text>' +
                 '<rect class="usn-port-hole" x="' + x + '" y="44" width="' + w + '" height="24" rx="2.5"/>' +
@@ -1627,7 +1653,7 @@
         root.querySelectorAll('.usn-link.is-port-hl, [data-usn-port].is-hl').forEach(function (x) {
             x.classList.remove('is-port-hl', 'is-hl');
         });
-        root.classList.remove('usn-port-focus');
+        markPop();
         if (focusBack && was.kind === 'port') {
             var g = root.querySelector('[data-usn-port="' + was.key.replace(/"/g, '') + '"]');
             if (g && g.focus) {
@@ -1714,50 +1740,107 @@
         }
     }
 
-    /* a cable: which port is it in? (detected, or one you pick) */
+    /* a cable: its colour, the port it is in, disconnect / reconnect, the device */
     function openCableMenu(mac, e) {
         var d = S.devices[mac];
         var el = popEl();
-        if (!d || !el || !S.ports.length) {
+        if (!d || !el) {
             return;
         }
         S.pop = { kind: 'cable', key: mac };
-        el.setAttribute('aria-label', t('pluggedInto', 'Plugged into'));
-        el.innerHTML = cableChoices(d, true);
-        var w = root.querySelector('[data-usn-cable="' + mac.replace(/"/g, '') + '"]');
-        if (w) {
-            w.classList.add('is-port-hl');
-            root.classList.add('usn-port-focus');
-        }
+        el.setAttribute('aria-label', t('cable', 'Cable') + ': ' + label(d));
+        el.innerHTML = cableCard(d);
+        markPop();
         placePop(el, e, null);
-        var cur = el.querySelector('[aria-checked="true"]') || el.querySelector('[data-usn-setport]');
-        if (cur) {
-            cur.focus({ preventScroll: true });
+        var first = el.querySelector('[data-usn-color][aria-pressed="true"]') || el.querySelector('button');
+        if (first) {
+            first.focus({ preventScroll: true });
         }
     }
 
-    function cableChoices(d, withHead) {
-        var l = S.labels[d.mac];
-        var set = l && l.port && portByName(l.port) ? l.port : '';
-        var det = detectedPort(d);
-        var wan = wanPort();
-        var opt = function (val, main, sub, up) {
-            return '<button type="button" role="menuitemradio" data-usn-setport="' + esc(val) + '" aria-checked="' + (set === val) + '">' +
-                '<i class="fa fa-check" aria-hidden="true"></i><span class="usn-pop-sock' + (up ? ' is-up' : '') + '">' + esc(main) + '</span><small>' + esc(sub) + '</small></button>';
-        };
-        return (withHead ? '<header class="usn-pop-head"><span><b>' + esc(label(d)) + '</b><small>' +
-            esc(t('pluggedIntoHint', 'Which of the firewall\'s ports is its cable in?')) + '</small></span>' +
-            '<button type="button" class="usn-pop-x" data-usn-pop="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' : '') +
-            '<div class="usn-pop-list" role="menu">' +
-            opt('', t('portAuto', 'Auto'), det ? t('portDetected', 'detected') + ': ' + det.p.label : t('portNotDetected', 'not detected'), false) +
-            S.ports.map(function (p) {
-                return opt(p.name, p.label, p.name + (p === wan ? ' · WAN' : '') + ' · ' + (p.up ? t('portUp', 'connected') : t('portDown', 'no cable')), p.up);
-            }).join('') + '</div>';
+    function markPop() {
+        root.classList.toggle('usn-port-focus', !!S.pop);
+        if (!S.pop) {
+            return;
+        }
+        var sel = S.pop.kind === 'cable' ? '[data-usn-cable="' + S.pop.key.replace(/"/g, '') + '"]' :
+            '.usn-link[data-usn-port-of="' + S.pop.key.replace(/"/g, '') + '"]';
+        root.querySelectorAll(sel).forEach(function (w) { w.classList.add('is-port-hl'); });
+        if (S.pop.kind === 'port') {
+            var g = root.querySelector('[data-usn-port="' + S.pop.key.replace(/"/g, '') + '"]');
+            if (g) {
+                g.classList.add('is-hl');
+            }
+        }
+    }
+
+    function cableCard(d) {
+        var mac = d.mac;
+        var l = S.labels[mac];
+        var up = parentOf(mac);
+        var onFw = !(up && S.devices[up]);
+        var lane = S.layout && S.layout.lanes && S.layout.lanes.cables[mac];
+        var po = onFw ? portOf(mac) : null;
+        var own = l && l.color && CABLE_COLORS[l.color] ? l.color : '';
+        var auto = lane ? lane.color : '';
+        var lt = linkType(mac, onFw ? '' : up);
+        var blocked = !!S.blocked[mac];
+        var head = '<header class="usn-pop-head"><span class="usn-pop-dev" style="' + ((own || auto) ? '--usn-cable:' + CABLE_COLORS[own || auto] : '') + '">' +
+            '<i class="fa ' + ICONS[iconKey(d)] + '" aria-hidden="true"></i></span><span><b>' + esc(label(d)) + '</b><small>' +
+            esc([d.ips[0] || d.mac, t('link_' + lt, LINK_NAMES[lt]), po ? po.p.label : (onFw ? '' : t('via', 'via') + ' ' + label(S.devices[up]))].filter(Boolean).join(' · ')) +
+            '</small></span><button type="button" class="usn-pop-x" data-usn-pop="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>';
+        var colors = '<div class="usn-pop-sec"><span class="usn-pop-lbl">' + esc(t('cableColor', 'Colour')) + '</span><div class="usn-swatches" role="radiogroup">' +
+            '<button type="button" class="usn-swatch is-auto" data-usn-color="" aria-pressed="' + !own + '" title="' + esc(t('colorAuto', 'Auto: a colour of its own')) + '"' +
+            (auto ? ' style="--usn-sw:' + CABLE_COLORS[auto] + '"' : '') + '><span>A</span></button>' +
+            Object.keys(CABLE_COLORS).map(function (k) {
+                return '<button type="button" class="usn-swatch" data-usn-color="' + k + '" aria-pressed="' + (own === k) + '" title="' + esc(t('color_' + k, CABLE_NAMES[k])) +
+                    '" aria-label="' + esc(t('color_' + k, CABLE_NAMES[k])) + '" style="--usn-sw:' + CABLE_COLORS[k] + '"></button>';
+            }).join('') + '</div></div>';
+        var ports = '';
+        if (onFw && S.ports.length) {
+            var set = l && l.port && portByName(l.port) ? l.port : '';
+            var det = detectedPort(d);
+            var wan = wanPort();
+            ports = '<div class="usn-pop-sec"><span class="usn-pop-lbl">' + esc(t('pluggedInto', 'Plugged into')) + '</span><div class="usn-chips" role="radiogroup">' +
+                '<button type="button" class="usn-chip-port is-auto" data-usn-setport="" aria-pressed="' + !set + '" title="' +
+                esc(det ? t('portDetected', 'detected') + ': ' + det.p.label : t('portNotDetected', 'not detected')) + '">' + esc(t('portAuto', 'Auto')) +
+                (det ? ' <small>' + esc(det.p.label) + '</small>' : '') + '</button>' +
+                S.ports.map(function (p) {
+                    return '<button type="button" class="usn-chip-port' + (p.up ? ' is-up' : '') + '" data-usn-setport="' + esc(p.name) + '" aria-pressed="' + (set === p.name) +
+                        '" title="' + esc(portTitle(p) + (p === wan ? ' · WAN' : '')) + '"><i></i>' + esc(p.label) + '</button>';
+                }).join('') + '</div></div>';
+        }
+        var acts = '<div class="usn-pop-acts">';
+        if (S.canBlock) {
+            var self = mac === S.self;
+            acts += blocked ?
+                '<button type="button" class="usn-pop-btn is-ok" data-usn-cut="0"><i class="fa fa-plug-circle-check" aria-hidden="true"></i>' + esc(t('reconnect', 'Reconnect')) + '</button>' :
+                '<button type="button" class="usn-pop-btn is-crit" data-usn-cut="1"' + (self ? ' disabled title="' + esc(t('selfDevice', 'This is the device you are using')) + '"' : ' title="' +
+                    esc(t('disconnectTip', 'Cuts it off: nothing gets through the firewall until you reconnect it')) + '"') +
+                '><i class="fa fa-scissors" aria-hidden="true"></i>' + esc(t('disconnect', 'Disconnect')) + '</button>';
+        }
+        acts += '<button type="button" class="usn-pop-btn" data-usn-goto="' + esc(mac) + '"><i class="fa fa-sliders" aria-hidden="true"></i>' + esc(t('details', 'Details')) + '</button></div>';
+        return head + colors + ports + acts;
+    }
+
+    function refreshPop() {
+        var el = popEl();
+        if (!el || !S.pop || S.pop.kind !== 'cable' || !S.devices[S.pop.key]) {
+            return;
+        }
+        var f = document.activeElement && el.contains(document.activeElement) ? document.activeElement : null;
+        var key = f ? ['data-usn-color', 'data-usn-setport', 'data-usn-cut'].filter(function (a) { return f.hasAttribute(a); })[0] : null;
+        var val = key ? f.getAttribute(key) : null;
+        el.innerHTML = cableCard(S.devices[S.pop.key]);
+        var again = key === 'data-usn-cut' ? el.querySelector('[data-usn-cut]') : key ? el.querySelector('[' + key + '="' + String(val).replace(/"/g, '') + '"]') : null;
+        if (again) {
+            again.focus({ preventScroll: true });
+        }
     }
 
     function popClick(e) {
         var b = e.target.closest('button');
-        if (!b) {
+        if (!b || b.disabled) {
             return;
         }
         if (b.getAttribute('data-usn-pop') === 'close') {
@@ -1766,24 +1849,36 @@
             var m = b.getAttribute('data-usn-goto');
             closePop();
             openDevice(m);
-        } else if (b.hasAttribute('data-usn-setport') && S.pop && S.pop.kind === 'cable') {
-            setPort(S.pop.key, b.getAttribute('data-usn-setport'));
+        } else if (S.pop && S.pop.kind === 'cable') {
+            var mac = S.pop.key;
+            if (b.hasAttribute('data-usn-setport')) {
+                saveCable(mac, { port: b.getAttribute('data-usn-setport') }, 'port');
+            } else if (b.hasAttribute('data-usn-color')) {
+                saveCable(mac, { color: b.getAttribute('data-usn-color') }, 'color');
+            } else if (b.hasAttribute('data-usn-cut')) {
+                toggleBlock(mac);
+                setTimeout(refreshPop, 30);
+            }
         }
     }
 
-    function setPort(mac, port) {
+    /* a cable's colour or port, saved in the configuration; the card stays open */
+    function saveCable(mac, patch, what) {
         var d = S.devices[mac];
-        var l = S.labels[mac];
-        closePop();
-        if (!d || (l ? l.port || '' : '') === port) {
+        var l = S.labels[mac] || {};
+        var k = Object.keys(patch)[0];
+        if (!d || (l[k] || '') === patch[k]) {
             return;
         }
-        putLabel(mac, { port: port }).then(function (res) {
+        putLabel(mac, patch).then(function (res) {
             if (res && (res.result === 'saved' || res.result === 'deleted')) {
-                var po = portOf(mac);
                 renderAll();
-                toast(label(d) + ' · ' + (po ? po.p.label : t('portNotDetected', 'not detected')) +
-                    (port ? '' : ' (' + t('portAuto', 'Auto').toLowerCase() + ')'), 'cable');
+                refreshPop();
+                if (what === 'port') {
+                    var po = portOf(mac);
+                    toast(label(d) + ' · ' + (po ? po.p.label : t('portNotDetected', 'not detected')) +
+                        (patch.port ? '' : ' (' + t('portAuto', 'Auto').toLowerCase() + ')'), 'cable');
+                }
                 if (S.selected === mac) {
                     renderPanel(true);
                 }
@@ -1849,55 +1944,125 @@
     /* where a wire runs: from the gateway into the Internet port; from a port to a device;
        from a device to what connects through it */
     function wirePoints(p, c) {
-        var L = S.layout || { lanes: {} };
+        var L = S.layout || { lanes: { cables: {} } };
+        var lanes = L.lanes || { cables: {} };
         if (p.kind === 'internet') {
-            var wan = wanPort();
             var x0 = p.x + p.w - 4, y0 = p.y + HW_HEAD + 57;
-            if (!wan || !L.lanes[wan.name]) {
+            if (!lanes.wan) {
                 return sCurve(x0, y0, c.x, c.y + HW_HEAD + 60);
             }
-            var s0 = socketAt(c, wan), ly = L.lanes[wan.name].y;
+            var s0 = socketAt(c, lanes.wan.p), ly = lanes.wan.y;
             var pts = sCurve(x0, y0, c.x - 14, ly);
             pts.push([s0[0], ly], s0);
             return rounded(pts, 7);
         }
         var y2 = c.y + NODE_H / 2;
         if (p.kind === 'fw') {
-            var po = c.kind === 'dev' ? portOf(c.d.mac) : null;
-            var lane = po && L.lanes[po.p.name];
-            if (lane && lane.jx) {
-                var s1 = socketAt(p, po.p);
-                return rounded(sCurve(lane.jx, lane.y, c.x, y2, [s1, [s1[0], lane.y]]), 7);
-            }
-            if (lane && lane.wan) {                              // the Internet port: an upstream device
-                var s2 = socketAt(p, po.p);
-                return rounded(sCurve(p.x + p.w + 22, lane.y, c.x, y2, [s2, [s2[0], lane.y]]), 7);
+            var lane = c.kind === 'dev' ? lanes.cables[c.d.mac] : null;
+            if (lane) {
+                var s1 = socketAt(p, lane.p);
+                var x1 = s1[0] + lane.dx;
+                return rounded(sCurve(lane.jx, lane.y, c.x, y2, [[x1, s1[1]], [x1, lane.y]]), 6);
             }
             return sCurve(p.x + p.w, p.y + HW_HEAD + 52, c.x, y2);
         }
         return sCurve(p.x + NODE_W, p.y + NODE_H / 2, c.x, y2);
     }
 
+    /* yours, or one of its own (every cable from the firewall gets a different colour) */
+    function cableColor(mac) {
+        var l = S.labels[mac];
+        if (l && l.color && CABLE_COLORS[l.color]) {
+            return l.color;
+        }
+        var lane = S.layout && S.layout.lanes && S.layout.lanes.cables && S.layout.lanes.cables[mac];
+        return lane ? lane.color : '';
+    }
+
+    /* a socket takes its cable's colour when it holds one */
+    function socketColor(p) {
+        var lanes = S.layout && S.layout.lanes && S.layout.lanes.cables;
+        if (!lanes) {
+            return '';
+        }
+        var on = Object.keys(lanes).filter(function (m) { return lanes[m].p === p; });
+        return on.length === 1 ? cableColor(on[0]) : '';
+    }
+
+    /* a polyline cut at a fraction of its length: [before, after, the cut point] */
+    function cutAt(pts, frac, gap) {
+        var len = 0, seg = [];
+        for (var i = 1; i < pts.length; i++) {
+            var d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            seg.push(d);
+            len += d;
+        }
+        var at = len * frac, a = [pts[0]], b = [], acc = 0, cut = pts[0];
+        for (var j = 1; j < pts.length; j++) {
+            var from = acc, to = acc + seg[j - 1];
+            var pt = function (dist) {
+                var u = seg[j - 1] ? (dist - from) / seg[j - 1] : 0;
+                return [pts[j - 1][0] + (pts[j][0] - pts[j - 1][0]) * u, pts[j - 1][1] + (pts[j][1] - pts[j - 1][1]) * u];
+            };
+            if (to < at - gap) {
+                a.push(pts[j]);
+            } else if (from >= at + gap) {
+                b.push(pts[j]);
+            } else {
+                if (from < at - gap) {
+                    a.push(pt(at - gap));
+                }
+                if (from <= at && to >= at) {
+                    cut = pt(at);
+                }
+                if (to > at + gap) {
+                    b.push(pt(Math.max(from, at + gap)), pts[j]);
+                }
+            }
+            acc = to;
+        }
+        return [a, b, cut];
+    }
+
     function wireHtml(link) {
         var p = link[0], c = link[1];
         var key = c.kind === 'dev' ? 'dev:' + c.d.mac : 'wan';
         var mac = c.kind === 'dev' ? c.d.mac : '';
-        var po = mac && p.kind === 'fw' ? portOf(mac) : null;
-        if (!mac) {
-            po = wanPort() ? { p: wanPort() } : null;
-        }
-        var cls = ' is-' + (c.link || 'cable') + (mac && S.blocked[mac] ? ' is-blocked' : '') +
-            (mac && !c.d.online ? ' is-off' : '') + (mac && S.selected === mac ? ' is-selected' : '') + (po ? ' is-port' : '');
+        var lanes = (S.layout && S.layout.lanes) || { cables: {} };
+        var inPort = mac ? (lanes.cables[mac] ? lanes.cables[mac].p : null) : (lanes.wan ? lanes.wan.p : null);
+        var color = mac ? cableColor(mac) : (inPort ? 'slate' : '');
+        var blocked = mac && S.blocked[mac];
+        var anim = mac ? animClass(mac) : '';
+        var cls = ' is-' + (c.link || 'cable') + (blocked ? ' is-blocked is-cut' : '') +
+            (mac && !c.d.online ? ' is-off' : '') + (mac && S.selected === mac ? ' is-selected' : '') + (inPort ? ' is-port' : '') +
+            (color ? ' has-color' : '') + anim;
         var pts = wirePoints(p, c);
         var d = poly(pts, 0);
-        return '<g class="usn-link' + cls + '" data-usn-wire="' + esc(key) + '"' + (po ? ' data-usn-port-of="' + esc(po.p.name) + '"' : '') +
-            (mac && p.kind === 'fw' && S.ports.length ? ' data-usn-cable="' + esc(mac) + '"' : '') + '>' +
-            (po ? '<path class="usn-link-case" d="' + d + '"/>' : '') +
-            '<path class="usn-link-track" d="' + d + '"/><path class="usn-link-base" d="' + d + '"/>' +
-            '<path class="usn-link-flow usn-link-dl" d="' + poly(pts, LANE) + '"/>' +
-            '<path class="usn-link-flow usn-link-ul" d="' + poly(pts, -LANE) + '"/>' +
-            (mac && p.kind === 'fw' && S.ports.length ? '<path class="usn-link-hit" d="' + d + '"><title>' +
-                esc(t('moveCable', 'Which port is this cable in? Click to change')) + '</title></path>' : '') + '</g>';
+        var body;
+        if (blocked || anim === ' is-joining') {
+            /* cut near the device: two ends with a gap, a spark where the blade went through */
+            var parts = cutAt(pts, 0.72, blocked ? 7 : 0.01);
+            var cx = parts[2][0].toFixed(1), cy = parts[2][1].toFixed(1);
+            body = (inPort ? '<path class="usn-link-case" d="' + d + '"/>' : '') +
+                (blocked ? '<path class="usn-link-base usn-cut-a" d="' + poly(parts[0], 0) + '"/><path class="usn-link-base usn-cut-b" d="' + poly(parts[1], 0) + '"/>' +
+                    '<circle class="usn-cut-end" cx="' + parts[0][parts[0].length - 1][0].toFixed(1) + '" cy="' + parts[0][parts[0].length - 1][1].toFixed(1) + '" r="2.4"/>' +
+                    '<circle class="usn-cut-end" cx="' + parts[1][0][0].toFixed(1) + '" cy="' + parts[1][0][1].toFixed(1) + '" r="2.4"/>' :
+                    '<path class="usn-link-track" d="' + d + '"/><path class="usn-link-base" d="' + d + '"/>' +
+                    '<path class="usn-link-join" pathLength="100" d="' + d + '"/>') +
+                '<path class="usn-link-flow usn-link-dl" d="' + poly(pts, LANE) + '"/><path class="usn-link-flow usn-link-ul" d="' + poly(pts, -LANE) + '"/>' +
+                '<g class="usn-cut-mark" transform="translate(' + cx + ' ' + cy + ')">' +
+                '<circle class="usn-cut-ring" r="9"/><g class="usn-cut-spark"><path d="M0 -12V-6M0 6V12M-12 0H-6M6 0H12M-8.5 -8.5L-4.5 -4.5M4.5 4.5L8.5 8.5M-8.5 8.5L-4.5 4.5M4.5 -4.5L8.5 -8.5"/></g>' +
+                (blocked ? '<g class="usn-cut-icon"><circle r="7.5"/><path d="M-3 -3L3 3M3 -3L-3 3"/></g>' : '') + '</g>';
+        } else {
+            body = (inPort ? '<path class="usn-link-case" d="' + d + '"/>' : '') +
+                '<path class="usn-link-track" d="' + d + '"/><path class="usn-link-base" d="' + d + '"/>' +
+                '<path class="usn-link-flow usn-link-dl" d="' + poly(pts, LANE) + '"/>' +
+                '<path class="usn-link-flow usn-link-ul" d="' + poly(pts, -LANE) + '"/>';
+        }
+        return '<g class="usn-link' + cls + '" data-usn-wire="' + esc(key) + '"' + (inPort ? ' data-usn-port-of="' + esc(inPort.name) + '"' : '') +
+            (mac ? ' data-usn-cable="' + esc(mac) + '"' : '') + (color ? ' style="--usn-cable:' + CABLE_COLORS[color] + '"' : '') + '>' + body +
+            (mac ? '<path class="usn-link-hit" d="' + d + '"><title>' + esc(label(c.d) + ' · ' + t('cableTip', 'click for its cable: colour, port, disconnect')) +
+                '</title></path>' : '') + '</g>';
     }
 
     /* phones: Internet, the firewall, then each device as a full-width card, indented under
@@ -1968,6 +2133,7 @@
                 wires.innerHTML = w;
             }
             changed = setHtml(map, html + (empty ? '<div class="usn-n-msg" style="left:' + (PAD + 2 * COL) + 'px;top:' + PAD + 'px">' + empty + '</div>' : ''));
+            markPop();
             sizeCanvas();
             if (!S.viewReady && S.loaded) {
                 S.viewReady = true;
@@ -2304,6 +2470,7 @@
                 toast((res && (res.error || res.errorMessage)) || t('blockError', 'Could not save. Try again.'), 'error');
             }
             renderAll();
+            refreshPop();
         });
         /* drop the animation class once it has played, so a later render never replays it */
         setTimeout(function () {
@@ -2314,6 +2481,8 @@
                 if (el) {
                     el.classList.remove('is-cutting', 'is-joining');
                 }
+                renderMap();          // the cable drops its animation too
+                refreshPop();
             }
         }, 1650);
     }
@@ -2769,17 +2938,17 @@
     function putLabel(mac, patch) {
         var l = S.labels[mac];
         var next = { name: l ? l.name : '', icon: l ? l.icon : '', parent: l ? (l.parent || '') : '', link: l ? (l.link || '') : '',
-            port: l ? (l.port || '') : '' };
+            port: l ? (l.port || '') : '', color: l ? (l.color || '') : '' };
         Object.keys(patch).forEach(function (k) {
             next[k] = patch[k];
         });
         var req;
-        var empty = !next.name && !next.icon && !next.parent && !next.link && !next.port;
+        var empty = !next.name && !next.icon && !next.parent && !next.link && !next.port && !next.color;
         if (empty) {
             req = l ? postJson('/api/unisense/networkmap/del_device/' + encodeURIComponent(l.uuid), {}) :
                 Promise.resolve({ result: 'deleted' });
         } else {
-            var body = { device: { mac: mac, name: next.name, icon: next.icon, parent: next.parent, link: next.link, port: next.port } };
+            var body = { device: { mac: mac, name: next.name, icon: next.icon, parent: next.parent, link: next.link, port: next.port, color: next.color } };
             req = l ? postJson('/api/unisense/networkmap/set_device/' + encodeURIComponent(l.uuid), body) :
                 postJson('/api/unisense/networkmap/add_device', body);
         }
@@ -2789,7 +2958,7 @@
                     delete S.labels[mac];
                 } else {
                     S.labels[mac] = { uuid: res.uuid || (l && l.uuid) || '', name: next.name, icon: next.icon, parent: next.parent, link: next.link,
-                        port: next.port };
+                        port: next.port, color: next.color };
                 }
             }
             return res;
@@ -2883,7 +3052,7 @@
                             var m = normMac(r && r.mac);
                             if (m) {
                                 labels[m] = { uuid: r.uuid, name: String(r.name || ''), icon: String(r.icon || ''),
-                                    parent: normMac(r.parent) || '', link: String(r.link || ''), port: String(r.port || '') };
+                                    parent: normMac(r.parent) || '', link: String(r.link || ''), port: String(r.port || ''), color: String(r.color || '') };
                             }
                         });
                         S.labels = labels;

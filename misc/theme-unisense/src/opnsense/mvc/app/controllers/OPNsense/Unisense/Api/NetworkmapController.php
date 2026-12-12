@@ -44,7 +44,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
 
     public function searchDeviceAction()
     {
-        return $this->searchBase('devices.device', ['mac', 'name', 'icon', 'parent', 'link', 'port'], 'mac');
+        return $this->searchBase('devices.device', ['mac', 'name', 'icon', 'parent', 'link', 'port', 'color'], 'mac');
     }
 
     /**
@@ -53,7 +53,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
      */
     public function portsAction()
     {
-        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap.ports')), true);
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap ports')), true);
         return is_array($out) ? $out : ['ports' => [], 'macs' => []];
     }
 

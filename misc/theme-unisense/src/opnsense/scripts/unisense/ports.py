@@ -1,6 +1,6 @@
 #!/usr/local/bin/python3
 """
-    UniSense Network Map: the firewall's own network ports (configd: "unisense networkmap.ports")
+    UniSense Network Map: the firewall's own network ports (configd: "unisense networkmap ports")
 
     ports.py          JSON: {"ports": [...], "macs": {mac: port}}
 

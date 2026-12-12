@@ -57,6 +57,17 @@ for sec in ('geoip.update', 'trafficmap.sample', 'shield.update'):
 for sec in ('shield.status', 'shield.alerts', 'shield.hits', 'privacy.summary', 'privacy.log', 'shield.requests', 'blockpage.status'):
     if 'message' in c[sec]:
         print('✗ %s must not log a message (the pages poll it)' % sec); ok = False
+# every "unisense <a> <b>" the PHP side runs must name an action ([a.b]; configd splits on dots)
+import glob, re
+for f in glob.glob(os.path.join(tree, 'mvc/**/*.php'), recursive=True) + glob.glob(os.path.join(tree, 'scripts/unisense/*.php')):
+    for m in re.finditer(r"['\"]unisense ([a-z0-9_. ]+)['\"]", open(f).read()):
+        name = m.group(1).strip()
+        words = name.split()
+        if name.endswith('...'):
+            continue
+        # configd takes the longest known action; the words after it are parameters
+        if '.' in name or not any('.'.join(words[:i]) in c.sections() for i in range(1, len(words) + 1)):
+            print('✗ %s runs "unisense %s": no such configd action (write "unisense a b" for [a.b])' % (os.path.basename(f), name)); ok = False
 sys.exit(0 if ok else 1)
 PY
 [ "$fail" -eq 0 ] && echo "plugin checks: OK"

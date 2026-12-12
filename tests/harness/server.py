@@ -208,8 +208,8 @@ MOCKS = {
 
 
 LABELS = {   # two devices drawn under the access point they connect through
-    'a0000000-0000-4000-8000-000000000001': {'mac': '3c:5a:b4:77:88:99', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': ''},
-    'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': ''},
+    'a0000000-0000-4000-8000-000000000001': {'mac': '3c:5a:b4:77:88:99', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': '', 'color': ''},
+    'a0000000-0000-4000-8000-000000000002': {'mac': 'a4:83:e7:11:22:33', 'name': '', 'icon': '', 'parent': 'b4:fb:e4:12:34:56', 'link': '', 'port': '', 'color': ''},
 }
 PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the access point's port
     'ports': [
@@ -240,6 +240,8 @@ def validate_label(dev, own_uuid):
         errs['device.parent'] = 'Choose a device from this network.'
     if not re.match(r'^(|[a-z][a-z0-9_]{0,14}[0-9])$', str(dev.get('port', ''))):
         errs['device.port'] = "Choose one of the firewall's ports."
+    if str(dev.get('color', '')) not in ('', 'blue', 'purple', 'teal', 'amber', 'pink', 'green', 'red', 'slate'):
+        errs['device.color'] = 'Choose one of the cable colours.'
     if str(dev.get('link', '')) not in ('', 'cable', 'wifi'):
         errs['device.link'] = 'Choose cable or Wi-Fi.'
     return errs
@@ -363,7 +365,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({'result': 'failed'})
             LABELS[uid] = {'mac': dev['mac'].lower(), 'name': dev.get('name', ''), 'icon': dev.get('icon', ''),
                            'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', '')),
-                           'port': str(dev.get('port', ''))}
+                           'port': str(dev.get('port', '')), 'color': str(dev.get('color', ''))}
             return self._json({'result': 'saved', 'uuid': uid} if name == 'add_device' else {'result': 'saved'})
         if name == 'del_device':
             if arg in LABELS:

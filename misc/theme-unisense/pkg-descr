@@ -33,6 +33,11 @@ or email.
 Plugin Changelog
 ================
 
+1.15
+
+* Network Map: ports now show (fixed the configd call), a lane and a colour per cable
+* Network Map: a card for every cable: colour, port, Disconnect / Reconnect
+
 1.14
 
 * Network Map: the gateway and the firewall drawn as devices, with live lights
