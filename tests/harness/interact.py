@@ -155,6 +155,16 @@ def main():
         check(not errs, 'no console errors: ' + '; '.join(errs))
         ctx.close()
 
+        # the browser kept an older speedgraph.js (1.18.0 broke on that): the card loads the current one
+        ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+        ctx.add_init_script("""window.UniSenseSpeed = { poll: () => () => {}, fmtBits: String, fmtBytes: String, fmtDur: String,
+            Graph: function () { this.push = () => {}; this.loop = () => {}; this.destroy = () => {}; } };""")
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hour', timeout=15000)
+        pg.wait_for_function("document.querySelector('.usi .usi-live.is-on')", timeout=12000)
+        check(pg.evaluate("window.UniSenseSpeed.v") == 2 and not errs, f'an old graph script in the browser cache: the card loads the current one {errs}')
+        ctx.close()
+
         # ------------------------------------------------- Internet light
         print('Internet light in the top bar')
         import json as _json

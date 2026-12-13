@@ -15,7 +15,8 @@
  */
 (function () {
     'use strict';
-    if (window.UniSenseSpeed) {
+    var API = 2;                     /* bump when the interface changes: a page with an older copy loads this one */
+    if (window.UniSenseSpeed && window.UniSenseSpeed.v >= API) {
         return;
     }
 
@@ -480,6 +481,7 @@
     };
 
     window.UniSenseSpeed = {
+        v: API,
         poll: poll, Graph: Graph, fmtBits: fmtBits, fmtBytes: fmtBytes, fmtDur: fmtDur, GRADES: GRADES
     };
 }());

@@ -14,6 +14,8 @@
  * own endpoints (the same ones its CPU, Memory, Disk and Thermal widgets use).
  */
 
+const LIB = 2;              /* the speedgraph.js interface this card needs */
+
 export default class UnisenseInternet extends BaseWidget {
     constructor(config) {
         super(config);
@@ -60,7 +62,7 @@ export default class UnisenseInternet extends BaseWidget {
         root.find('[data-usd-sec]').each((i, el) => {
             el.hidden = this.sections.indexOf(el.getAttribute('data-usd-sec')) === -1;
         });
-        if (this.graph) {
+        if (this.graph && typeof this.graph.setStyle === 'function') {
             this.graph.setStyle(this.style);
         }
         if (this.sections.indexOf('system') !== -1) {
@@ -150,15 +152,18 @@ export default class UnisenseInternet extends BaseWidget {
         </div>`);
     }
 
+    /* the shared graph code; never a copy the browser kept from an older UniSense
+       (1.18.0 failed to load where 1.17's speedgraph.js was still cached) */
     loadLib() {
-        if (window.UniSenseSpeed) {
+        if (window.UniSenseSpeed && window.UniSenseSpeed.v >= LIB) {
             return Promise.resolve(window.UniSenseSpeed);
         }
         if (!UnisenseInternet.lib) {
             UnisenseInternet.lib = new Promise((resolve, reject) => {
                 const s = document.createElement('script');
-                s.src = '/ui/js/unisense/speedgraph.js';
-                s.onload = () => resolve(window.UniSenseSpeed);
+                s.src = '/ui/js/unisense/speedgraph.js?v=' + LIB + '.' + Date.now();
+                s.onload = () => (window.UniSenseSpeed && window.UniSenseSpeed.v >= LIB ?
+                    resolve(window.UniSenseSpeed) : reject(new Error('speedgraph.js is out of date')));
                 s.onerror = reject;
                 document.head.appendChild(s);
             });
@@ -171,6 +176,11 @@ export default class UnisenseInternet extends BaseWidget {
         try {
             S = await this.loadLib();
         } catch (e) {
+            S = null;
+        }
+        if (!S) {
+            this.applyConfig(await this.getWidgetConfig());
+            this.systemTick();
             return;
         }
         const root = $(`#usi-${this.id}`);

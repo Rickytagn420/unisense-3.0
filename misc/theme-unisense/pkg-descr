@@ -33,6 +33,11 @@ or email.
 Plugin Changelog
 ================
 
+1.18.1
+
+* Dashboard: the UniSense Dashboard card no longer fails to load when the
+  browser still has the previous version's graph script cached
+
 1.18
 
 * Dashboard: the Internet card becomes the UniSense Dashboard, with a System
