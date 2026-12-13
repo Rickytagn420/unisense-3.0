@@ -1,0 +1,427 @@
+/*
+ * UniSense for OPNsense — live Internet speed: the poller and the graph
+ * (c) ox1d3x3 — BSD 2-Clause License
+ *
+ * Shared by the dashboard's Internet card and the Network Map's Internet strip.
+ *
+ *   UniSenseSpeed.poll(key, onRate)   reads /api/diagnostics/traffic/interface every
+ *                                     2 s and reports the WAN's rates (bits/s); a counter
+ *                                     that went down (PPPoE reconnected) is skipped
+ *   new UniSenseSpeed.Graph(canvas)   a smooth, scrolling download/upload graph drawn
+ *                                     on a canvas: monotone curves (no overshoot below
+ *                                     zero), an eased scale, a hover read-out; it stops
+ *                                     drawing in a hidden tab or off screen, and only
+ *                                     redraws on new data with reduced motion
+ */
+(function () {
+    'use strict';
+    if (window.UniSenseSpeed) {
+        return;
+    }
+
+    function fmtBits(b, short) {
+        var u = [' b/s', ' Kb/s', ' Mb/s', ' Gb/s'];
+        var i = 0;
+        b = Math.max(0, +b || 0);
+        while (b >= 1000 && i < u.length - 1) {
+            b /= 1000;
+            i += 1;
+        }
+        var s = b >= 100 || i === 0 ? Math.round(b) : b.toFixed(1);
+        return short ? s + u[i].trim().charAt(0) : s + u[i];
+    }
+
+    function fmtBytes(b) {
+        var u = [' B', ' KB', ' MB', ' GB', ' TB'];
+        var i = 0;
+        b = Math.max(0, +b || 0);
+        while (b >= 1000 && i < u.length - 1) {
+            b /= 1000;
+            i += 1;
+        }
+        return (b >= 100 || i === 0 ? Math.round(b) : b.toFixed(1)) + u[i];
+    }
+
+    function fmtDur(s) {
+        s = Math.max(0, Math.round(+s || 0));
+        var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+        if (d) {
+            return d + ' d ' + h + ' h';
+        }
+        if (h) {
+            return h + ' h ' + m + ' min';
+        }
+        if (m) {
+            return m + ' min';
+        }
+        return s + ' s';
+    }
+
+    /* ------------------------------------------------------------ poller */
+    function poll(key, onRate, every) {
+        var prev = null, timer = null, stopped = false, inflight = false;
+        every = every || 2000;
+        var tick = function () {
+            if (stopped) {
+                return;
+            }
+            timer = setTimeout(tick, every);
+            if (document.hidden || inflight) {
+                return;
+            }
+            var k = typeof key === 'function' ? key() : key;
+            if (!k) {
+                return;
+            }
+            inflight = true;
+            fetch('/api/diagnostics/traffic/interface', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .catch(function () { return null; })
+                .then(function (d) {
+                    inflight = false;
+                    var row = d && d.interfaces && d.interfaces[k];
+                    if (!row) {
+                        return;
+                    }
+                    var t = (+d.time || Date.now() / 1000) * 1000;
+                    var rx = +row['bytes received'], tx = +row['bytes transmitted'];
+                    if (prev && prev.k === k && t > prev.t && rx >= prev.rx && tx >= prev.tx) {
+                        var s = (t - prev.t) / 1000;
+                        onRate(Date.now(), (rx - prev.rx) * 8 / s, (tx - prev.tx) * 8 / s);
+                    }
+                    prev = { k: k, t: t, rx: rx, tx: tx };
+                });
+        };
+        tick();
+        return function () {
+            stopped = true;
+            clearTimeout(timer);
+        };
+    }
+
+    /* ------------------------------------------------------------- graph */
+    function reduceMotion() {
+        return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
+
+    /* a pleasant top for the scale: 1, 2, 2.5 or 5 x 10^n */
+    function niceMax(v) {
+        if (v <= 0) {
+            return 1e6;
+        }
+        var p = Math.pow(10, Math.floor(Math.log10(v)));
+        var steps = [1, 2, 2.5, 5, 10];
+        for (var i = 0; i < steps.length; i++) {
+            if (steps[i] * p >= v) {
+                return steps[i] * p;
+            }
+        }
+        return 10 * p;
+    }
+
+    /* Fritsch–Carlson monotone cubic: smooth, and never dips below the points */
+    function monotone(ctx, pts, move) {
+        var n = pts.length;
+        if (!n) {
+            return;
+        }
+        if (move) {
+            ctx.moveTo(pts[0][0], pts[0][1]);
+        } else {
+            ctx.lineTo(pts[0][0], pts[0][1]);
+        }
+        if (n < 3) {
+            for (var a = 1; a < n; a++) {
+                ctx.lineTo(pts[a][0], pts[a][1]);
+            }
+            return;
+        }
+        var dx = [], dy = [], m = [], tg = [];
+        for (var i = 0; i < n - 1; i++) {
+            dx[i] = pts[i + 1][0] - pts[i][0];
+            dy[i] = pts[i + 1][1] - pts[i][1];
+            m[i] = dx[i] ? dy[i] / dx[i] : 0;
+        }
+        tg[0] = m[0];
+        tg[n - 1] = m[n - 2];
+        for (var j = 1; j < n - 1; j++) {
+            tg[j] = m[j - 1] * m[j] <= 0 ? 0 : (m[j - 1] + m[j]) / 2;
+        }
+        for (var k = 0; k < n - 1; k++) {
+            if (!m[k]) {
+                tg[k] = tg[k + 1] = 0;
+                continue;
+            }
+            var al = tg[k] / m[k], be = tg[k + 1] / m[k], h = al * al + be * be;
+            if (h > 9) {
+                var s = 3 / Math.sqrt(h);
+                tg[k] = s * al * m[k];
+                tg[k + 1] = s * be * m[k];
+            }
+        }
+        for (var q = 0; q < n - 1; q++) {
+            var d3 = dx[q] / 3;
+            ctx.bezierCurveTo(pts[q][0] + d3, pts[q][1] + d3 * tg[q], pts[q + 1][0] - d3, pts[q + 1][1] - d3 * tg[q + 1], pts[q + 1][0], pts[q + 1][1]);
+        }
+    }
+
+    function Graph(canvas, opts) {
+        this.c = canvas;
+        this.o = opts || {};
+        this.window = this.o.window || 90000;
+        this.lag = this.o.lag || 2200;            // a new point slides in from the right edge
+        this.pts = [];
+        this.max = 1e6;
+        this.target = 1e6;
+        this.hover = null;
+        this.visible = true;
+        this.raf = 0;
+        this.colors = null;
+        var self = this;
+        this._frame = function (ts) {
+            self.raf = 0;
+            self.draw(ts);
+            self.loop();
+        };
+        this._vis = function () {
+            self.loop();
+        };
+        document.addEventListener('visibilitychange', this._vis);
+        if (window.IntersectionObserver) {
+            this.io = new IntersectionObserver(function (e) {
+                self.visible = e[0].isIntersecting;
+                self.loop();
+            });
+            this.io.observe(canvas);
+        }
+        canvas.addEventListener('pointermove', function (e) {
+            var r = canvas.getBoundingClientRect();
+            self.hover = e.clientX - r.left;
+            if (reduceMotion()) {
+                self.draw();
+            }
+        });
+        canvas.addEventListener('pointerleave', function () {
+            self.hover = null;
+            if (self.o.onHover) {
+                self.o.onHover(null);
+            }
+            if (reduceMotion()) {
+                self.draw();
+            }
+        });
+        this.loop();
+    }
+
+    Graph.prototype.push = function (t, rx, tx) {
+        this.pts.push({ t: t, rx: Math.max(0, rx), tx: Math.max(0, tx) });
+        var cut = t - this.window - this.lag - 4000;
+        while (this.pts.length > 2 && this.pts[1].t < cut) {
+            this.pts.shift();
+        }
+        var top = 0;
+        this.pts.forEach(function (p) {
+            top = Math.max(top, p.rx, p.tx);
+        });
+        this.target = niceMax(top * 1.15);
+        if (reduceMotion() || !this.raf) {
+            if (reduceMotion()) {
+                this.max = this.target;
+            }
+            this.draw();
+        }
+        this.loop();
+    };
+
+    Graph.prototype.loop = function () {
+        var run = !document.hidden && this.visible && !reduceMotion() && this.c.isConnected;
+        if (run && !this.raf) {
+            this.raf = requestAnimationFrame(this._frame);
+        } else if (!run && this.raf) {
+            cancelAnimationFrame(this.raf);
+            this.raf = 0;
+        }
+    };
+
+    Graph.prototype.palette = function () {
+        if (!this.colors || !this.colorsAt || Date.now() - this.colorsAt > 2000) {
+            var cs = getComputedStyle(this.c);
+            var pick = function (names, fb) {
+                for (var i = 0; i < names.length; i++) {
+                    var v = cs.getPropertyValue(names[i]).trim();
+                    if (v) {
+                        return v;
+                    }
+                }
+                return fb;
+            };
+            this.colors = {
+                dl: pick(['--usg-dl', '--us-accent'], '#006fff'),
+                ul: pick(['--usg-ul', '--us-ok'], '#38cc65'),
+                grid: pick(['--usg-grid', '--us-line'], 'rgba(128,128,128,.2)'),
+                text: pick(['--usg-text', '--us-text-3'], '#8a919a')
+            };
+            this.colorsAt = Date.now();
+        }
+        return this.colors;
+    };
+
+    Graph.prototype.draw = function () {
+        var c = this.c;
+        var dpr = window.devicePixelRatio || 1;
+        var w = c.clientWidth, h = c.clientHeight;
+        if (!w || !h) {
+            return;
+        }
+        if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+            c.width = Math.round(w * dpr);
+            c.height = Math.round(h * dpr);
+        }
+        var ctx = c.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        /* the scale eases to its new top */
+        this.max += (this.target - this.max) * (reduceMotion() ? 1 : 0.08);
+        var col = this.palette();
+        var top = this.o.labels === false ? 3 : 6, bottom = h - 2, plotH = bottom - top;
+        var max = this.max || 1;
+        ctx.font = '600 10px system-ui, -apple-system, Segoe UI, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 1;
+        (this.o.labels === false ? [] : [0.5, 1]).forEach(function (f) {
+            var y = Math.round(bottom - plotH * f) + 0.5;
+            ctx.strokeStyle = col.grid;
+            ctx.setLineDash([3, 4]);
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(w, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = col.text;
+            ctx.fillText(fmtBits(max * f, true), w - 2, y - 2);
+        });
+        var now = (this.pts.length && reduceMotion()) ? this.pts[this.pts.length - 1].t + this.lag : Date.now();
+        /* a fresh graph fills the width with what it has, then widens to its full window */
+        var have = this.pts.length ? now - this.pts[0].t - this.lag : 0;
+        var want = Math.max(4000, Math.min(this.window, have));
+        this.win = this.win ? this.win + (want - this.win) * (reduceMotion() ? 1 : 0.05) : want;
+        var win = this.win, lag = this.lag;
+        var xs = function (t) {
+            return w - (now - lag - t) / win * w;
+        };
+        var series = function (key) {
+            return this.pts.map(function (p) {
+                return [xs(p.t), bottom - Math.min(1, p[key] / max) * plotH];
+            });
+        }.bind(this);
+        var paint = function (key, color, fillA) {
+            var pts = series(key);
+            if (pts.length < 2) {
+                return;
+            }
+            var g = ctx.createLinearGradient(0, top, 0, bottom);
+            g.addColorStop(0, hexA(color, fillA));
+            g.addColorStop(1, hexA(color, 0));
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], bottom);
+            monotone(ctx, pts, false);
+            ctx.lineTo(pts[pts.length - 1][0], bottom);
+            ctx.closePath();
+            ctx.fillStyle = g;
+            ctx.fill();
+            ctx.beginPath();
+            monotone(ctx, pts, true);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.2;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.stroke();
+            /* a soft dot at the head */
+            var hd = pts[pts.length - 1];
+            if (hd[0] <= w + 1) {
+                ctx.beginPath();
+                ctx.arc(hd[0], hd[1], 3.2, 0, Math.PI * 2);
+                ctx.fillStyle = color;
+                ctx.fill();
+            }
+        };
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        ctx.clip();
+        paint('tx', col.ul, 0.16);
+        paint('rx', col.dl, 0.3);
+        ctx.restore();
+        /* hover: the nearest point */
+        if (this.hover !== null && this.pts.length) {
+            var hx = this.hover, best = null, bd = 1e9;
+            this.pts.forEach(function (p) {
+                var d = Math.abs(xs(p.t) - hx);
+                if (d < bd) {
+                    bd = d;
+                    best = p;
+                }
+            });
+            if (best) {
+                var x = xs(best.t);
+                ctx.strokeStyle = col.text;
+                ctx.globalAlpha = 0.5;
+                ctx.beginPath();
+                ctx.moveTo(Math.round(x) + 0.5, top);
+                ctx.lineTo(Math.round(x) + 0.5, bottom);
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+                [['rx', col.dl], ['tx', col.ul]].forEach(function (s) {
+                    ctx.beginPath();
+                    ctx.arc(x, bottom - Math.min(1, best[s[0]] / max) * plotH, 4, 0, Math.PI * 2);
+                    ctx.fillStyle = s[1];
+                    ctx.fill();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = getComputedStyle(c).getPropertyValue('--usg-bg').trim() || '#fff';
+                    ctx.stroke();
+                });
+                if (this.o.onHover) {
+                    this.o.onHover(best, x);
+                }
+            }
+        }
+    };
+
+    Graph.prototype.destroy = function () {
+        if (this.raf) {
+            cancelAnimationFrame(this.raf);
+        }
+        this.raf = 0;
+        document.removeEventListener('visibilitychange', this._vis);
+        if (this.io) {
+            this.io.disconnect();
+        }
+        this.c = { isConnected: false };
+    };
+
+    /* #rrggbb / rgb() / named -> the same colour at alpha a */
+    function hexA(c, a) {
+        c = String(c).trim();
+        var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+        if (m) {
+            var h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+            return 'rgba(' + parseInt(h.slice(0, 2), 16) + ',' + parseInt(h.slice(2, 4), 16) + ',' + parseInt(h.slice(4, 6), 16) + ',' + a + ')';
+        }
+        var r = /^rgba?\(([^)]+)\)$/i.exec(c);
+        if (r) {
+            var p = r[1].split(/[\s,/]+/).filter(Boolean);
+            return 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',' + a + ')';
+        }
+        return c;
+    }
+
+    /* the health words and the gateway state, the same everywhere */
+    var GRADES = {
+        excellent: 'Excellent', good: 'Good', unstable: 'Unstable', down: 'Down'
+    };
+
+    window.UniSenseSpeed = {
+        poll: poll, Graph: Graph, fmtBits: fmtBits, fmtBytes: fmtBytes, fmtDur: fmtDur, GRADES: GRADES
+    };
+}());

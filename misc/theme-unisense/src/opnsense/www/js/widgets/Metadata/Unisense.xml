@@ -54,4 +54,58 @@
             <unavailable>Shield status is not available</unavailable>
         </translations>
     </unisenseshield>
+    <unisenseinternet>
+        <filename>UnisenseInternet.js</filename>
+        <link>/ui/diagnostics/systemhealth</link>
+        <endpoints>
+            <endpoint>/api/unisense/internet/status</endpoint>
+            <endpoint>/api/diagnostics/traffic/interface</endpoint>
+        </endpoints>
+        <translations>
+            <title>UniSense Internet</title>
+            <g_excellent>Excellent</g_excellent>
+            <g_good>Good</g_good>
+            <g_unstable>Unstable</g_unstable>
+            <g_down>Down</g_down>
+            <unstable>Unstable</unstable>
+            <down>Download</down>
+            <up>Upload</up>
+            <live>Live</live>
+            <graph>Live Internet speed, the last 90 seconds</graph>
+            <data>Data, 24 h</data>
+            <peak>Peak</peak>
+            <latency>Latency</latency>
+            <loss>Packet loss</loss>
+            <outages>Outages, 24 h</outages>
+            <uptime>Uptime</uptime>
+            <day>Last 24 hours</day>
+            <ok>OK</ok>
+            <downKey>Down</downKey>
+            <firewall>Firewall</firewall>
+            <states>connections</states>
+            <newps>new / s</newps>
+            <blocked24>blocked, 24 h</blocked24>
+            <unavailable>Internet health is not available</unavailable>
+            <collecting>Collecting: the 24-hour figures fill in over the next hours.</collecting>
+            <checking>Checking…</checking>
+            <lossShort>loss</lossShort>
+            <for>for</for>
+            <upShort>up</upShort>
+            <at>at</at>
+            <minuteAvg>1-min avg</minuteAvg>
+            <avg24>average, 24 h</avg24>
+            <clean>None</clean>
+            <minWithLoss>min with loss</minWithLoss>
+            <max>max</max>
+            <noLoss>no packets lost</noLoss>
+            <total>in total</total>
+            <last>last</last>
+            <noOutage>always online</noOutage>
+            <since>since</since>
+            <noData>no data</noData>
+            <ofLimit>of the limit</ofLimit>
+            <ago>ago</ago>
+            <now>now</now>
+        </translations>
+    </unisenseinternet>
 </metadata>

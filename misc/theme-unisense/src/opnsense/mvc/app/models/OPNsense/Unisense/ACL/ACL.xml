@@ -5,8 +5,15 @@
             <pattern>ui/unisense/networkmap*</pattern>
             <pattern>api/unisense/networkmap/*</pattern>
             <pattern>api/unisense/profiles/block*</pattern>
+            <pattern>api/unisense/internet/*</pattern>
         </patterns>
     </page-unisense-networkmap>
+    <page-unisense-internet>
+        <name>Lobby: Internet health</name>
+        <patterns>
+            <pattern>api/unisense/internet/*</pattern>
+        </patterns>
+    </page-unisense-internet>
     <page-unisense-trafficmap>
         <name>Lobby: Traffic Map</name>
         <patterns>

@@ -240,6 +240,7 @@
         ports: [],          // the firewall's physical ports, in order: ETH0, ETH1...
         portMacs: {},       // mac -> port, learned by the bridges
         pop: null,          // the open popover: {kind: 'cable'|'port', key}
+        inet: null,         // the Internet strip's data (false: not available here)
         netOnCard: false,
         view: null,         // {x, y, k}: where the map is panned and zoomed to
         viewReady: false,
@@ -687,7 +688,7 @@
             '    <button type="button" class="btn btn-default btn-sm" data-usn="refresh" title="' + esc(t('refresh', 'Refresh')) + '" aria-label="' + esc(t('refresh', 'Refresh')) + '"><i class="fa fa-arrows-rotate"></i></button>' +
             '  </div>' +
             '</div>' +
-            '<div class="usn-stats" data-usn="stats"></div>' +
+            '<div class="usn-stats" data-usn="stats"><div class="usn-stats-tiles" data-usn="stats-tiles"></div>' + inetHtml() + '</div>' +
             '<div class="usn-topo" data-usn="topo" tabindex="0" role="group" aria-label="' + esc(t('mapLabel', 'Network map: drag to move, scroll to zoom')) + '">' +
             '  <div class="usn-world" data-usn="world"><svg class="usn-wires" data-usn="wires" aria-hidden="true"></svg>' +
             '    <div class="usn-nodes" data-usn="map"></div></div>' +
@@ -884,7 +885,7 @@
     }
 
     function renderStats() {
-        var box = root.querySelector('[data-usn="stats"]');
+        var box = root.querySelector('[data-usn="stats-tiles"]');
         if (!box) {
             return;
         }
@@ -902,12 +903,159 @@
                     esc(t('blocked', 'Blocked').toLowerCase()) + '</span>' : '')) +
             stat('fa-sitemap', t('networks', 'Networks'), String(lans.length),
                 lans.map(function (i) { return esc(i.name); }).join(' · ')) +
-            stat('fa-globe', t('gateways', 'Gateways'), S.gateways.length ? (gwOk + ' <small>/ ' + S.gateways.length + '</small>') : '&mdash;',
+            (S.inet !== false ? '' : stat('fa-globe', t('gateways', 'Gateways'), S.gateways.length ? (gwOk + ' <small>/ ' + S.gateways.length + '</small>') : '&mdash;',
                 S.gateways.map(function (g) { return esc(g.name); }).join(' · ')) +
             stat('fa-gauge-high', t('traffic', 'Traffic'), '<span data-usn-total>&mdash;</span>',
                 '<i class="fa fa-arrow-down"></i> / <i class="fa fa-arrow-up"></i>' +
-                (S.updated ? ' · ' + esc(t('updated', 'Updated')) + ' ' + esc(S.updated.toLocaleTimeString()) : ''), 'usn-stat-traffic'));
+                (S.updated ? ' · ' + esc(t('updated', 'Updated')) + ' ' + esc(S.updated.toLocaleTimeString()) : ''), 'usn-stat-traffic')));
         updateRates();
+    }
+
+
+    /* ------------------------------------------------------------ Internet strip
+     * The top of the map: how the Internet is doing (the same grade as the dashboard's
+     * Internet card), the live speed with a small moving graph, and the day: data, peak,
+     * uptime and last reboot, connections, blocked, outages. From /api/unisense/internet/
+     * status (every 30 s) and the core's interface counters (every 2 s, speedgraph.js).
+     * Without that API (an older install, no privilege) the old Gateways and Traffic
+     * tiles stay.
+     */
+    function inetHtml() {
+        var fact = function (k, icon, name, href) {
+            return '<a class="usn-fact" data-usn-i="' + k + '" href="' + href + '"><i class="fa ' + icon + '" aria-hidden="true"></i>' +
+                '<span><small>' + esc(name) + '</small><b>&ndash;</b></span></a>';
+        };
+        return '<section class="usn-inet is-unknown" data-usn="inet" aria-label="' + esc(t('internet', 'Internet')) + '">' +
+            '<a class="usn-inet-health" href="/ui/routing/configuration"><span class="usn-inet-orb"><i class="fa fa-globe" aria-hidden="true"></i></span>' +
+            '<span class="usn-inet-word"><small>' + esc(t('internet', 'Internet')) + '</small><b data-usn-i="grade">&hellip;</b><em data-usn-i="sub"></em></span></a>' +
+            '<div class="usn-inet-live"><div class="usn-inet-rates">' +
+            '<span class="is-dl"><i class="fa fa-arrow-down" aria-hidden="true"></i><b data-usn-i="rx">&ndash;</b></span>' +
+            '<span class="is-ul"><i class="fa fa-arrow-up" aria-hidden="true"></i><b data-usn-i="tx">&ndash;</b></span></div>' +
+            '<canvas class="usn-inet-spark" aria-hidden="true"></canvas></div>' +
+            '<div class="usn-inet-facts">' +
+            fact('today', 'fa-cloud-arrow-down', t('data24', 'Data, 24 h'), '/ui/diagnostics/systemhealth') +
+            fact('peak', 'fa-bolt', t('peak', 'Peak'), '/ui/diagnostics/systemhealth') +
+            fact('uptime', 'fa-power-off', t('uptime', 'Uptime'), '/ui/core/dashboard') +
+            fact('states', 'fa-arrow-right-arrow-left', t('connections', 'Connections'), '/ui/diagnostics/firewall/states') +
+            fact('blocked', 'fa-shield-halved', t('blocked24', 'Blocked, 24 h'), '/ui/diagnostics/firewall/log') +
+            fact('outages', 'fa-plug-circle-xmark', t('outages', 'Outages, 24 h'), '/ui/diagnostics/systemhealth') +
+            '</div></section>';
+    }
+
+    var inet = { graph: null, stop: null, key: '', shown: {}, timer: null };
+
+    function inetStart() {
+        var U = window.UniSenseSpeed;
+        var el = root.querySelector('[data-usn="inet"]');
+        if (!el || inet.timer) {
+            return;
+        }
+        var pull = function () {
+            if (document.hidden) {
+                return;
+            }
+            fetchJson('/api/unisense/internet/status').then(function (d) {
+                if (!d || !d.ok) {
+                    if (S.inet !== false) {
+                        S.inet = false;
+                        el.hidden = true;
+                        renderStats();
+                    }
+                    return;
+                }
+                var back = S.inet === false;
+                S.inet = d;
+                el.hidden = false;
+                if (back) {
+                    renderStats();
+                }
+                inetPaint(d);
+                if (U && !inet.graph) {
+                    var c = el.querySelector('canvas');
+                    inet.graph = new U.Graph(c, { labels: false, window: 60000 });
+                    inet.stop = U.poll(function () { return inet.key; }, function (tm, rx, tx) {
+                        inet.graph.push(tm, rx, tx);
+                        inetTween('rx', rx);
+                        inetTween('tx', tx);
+                        el.classList.add('is-live');
+                    });
+                }
+            });
+        };
+        pull();
+        inet.timer = setInterval(pull, 30000);
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) {
+                pull();
+            }
+        });
+    }
+
+    function inetTween(k, to) {
+        var U = window.UniSenseSpeed;
+        var b = root.querySelector('[data-usn-i="' + k + '"]');
+        if (!b || !U) {
+            return;
+        }
+        var from = inet.shown[k] || 0;
+        inet.shown[k] = to;
+        if (reduceMotion() || document.hidden) {
+            b.textContent = U.fmtBits(to);
+            return;
+        }
+        var t0 = performance.now();
+        var step = function (now) {
+            var u = Math.min(1, (now - t0) / 700);
+            var e = 1 - Math.pow(1 - u, 3);
+            b.textContent = U.fmtBits(from + (to - from) * e);
+            if (u < 1 && inet.shown[k] === to) {
+                requestAnimationFrame(step);
+            }
+        };
+        requestAnimationFrame(step);
+    }
+
+    function inetPaint(d) {
+        var U = window.UniSenseSpeed || { fmtBytes: String, fmtBits: String, fmtDur: String };
+        var el = root.querySelector('[data-usn="inet"]');
+        var q = function (k) { return el.querySelector('[data-usn-i="' + k + '"]'); };
+        var setFact = function (k, val, title, cls) {
+            var a = q(k);
+            if (!a) {
+                return;
+            }
+            a.querySelector('b').textContent = val;
+            a.title = title || '';
+            a.classList.remove('is-ok', 'is-warn', 'is-crit');
+            if (cls) {
+                a.classList.add(cls);
+            }
+        };
+        var h = d.health || {}, day = d.day || {}, wan = d.wan || {}, fw = d.firewall || {}, sys = d.system || {};
+        inet.key = wan.if || '';
+        var grade = h.grade || 'unknown';
+        ['excellent', 'good', 'unstable', 'down', 'unknown'].forEach(function (g) { el.classList.toggle('is-' + g, g === grade); });
+        var words = { excellent: t('gExcellent', 'Excellent'), good: t('gGood', 'Good'), unstable: t('gUnstable', 'Unstable'), down: t('gDown', 'Down') };
+        q('grade').textContent = words[grade] || t('checking', 'Checking…');
+        var sub = [wan.name || wan.dev || ''];
+        if (h.delay !== null && h.delay !== undefined) {
+            sub.push(h.delay + ' ms');
+        }
+        if (h.loss !== null && h.loss !== undefined) {
+            sub.push(h.loss + '% ' + t('lossShort', 'loss'));
+        }
+        q('sub').textContent = sub.filter(Boolean).join(' · ');
+        setFact('today', U.fmtBytes(day.rx), '↓ ' + U.fmtBytes(day.rx) + ' · ↑ ' + U.fmtBytes(day.tx));
+        var pk = day.peak_rx || {};
+        setFact('peak', U.fmtBits(pk.bps), pk.t ? t('peakAt', 'Busiest minute') + ': ' + new Date(pk.t * 1000).toLocaleString() : '');
+        setFact('uptime', sys.uptime ? U.fmtDur(sys.uptime) : '–', sys.boot ? t('lastReboot', 'Last reboot') + ': ' + new Date(sys.boot * 1000).toLocaleString() : '');
+        var pct = fw.limit ? fw.states / fw.limit * 100 : 0;
+        setFact('states', fw.states !== null && fw.states !== undefined ? Number(fw.states).toLocaleString() : '–',
+            fw.limit ? (pct < 0.1 ? '<0.1' : pct.toFixed(1)) + '% ' + t('ofLimit', 'of the limit') + ' · ' + (fw.new_per_s || 0) + ' ' + t('newPerS', 'new / s') : '');
+        setFact('blocked', Number(fw.blocked_24h || 0).toLocaleString(), t('blockedTip', 'Packets the firewall blocked in the last 24 hours'));
+        var outs = Array.isArray(day.outages) ? day.outages : [];
+        setFact('outages', String(outs.length), outs.length ? U.fmtDur(day.outage_secs) + ' ' + t('offline', 'offline').toLowerCase() : t('noOutage', 'Always online'),
+            outs.length ? 'is-crit' : 'is-ok');
     }
 
     function stat(icon, title, value, sub, cls) {
@@ -3115,6 +3263,7 @@
     function start() {
         renderShell();
         refresh(false);   /* starts live traffic once the interfaces are known */
+        inetStart();
     }
 
     if (document.readyState === 'loading') {

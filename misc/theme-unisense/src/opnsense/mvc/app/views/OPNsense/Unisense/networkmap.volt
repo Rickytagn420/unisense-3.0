@@ -62,4 +62,5 @@
     <div class="usn-loading"><i class="fa fa-spinner fa-pulse fa-fw"></i></div>
 </div>
 
+<script src="{{ cache_safe('/ui/js/unisense/speedgraph.js') }}"></script>
 <script src="{{ cache_safe('/ui/js/unisense/networkmap.js') }}"></script>

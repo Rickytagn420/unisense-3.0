@@ -78,6 +78,21 @@ def main():
                      off: w.querySelector('[data-uss="dns"]').getAttribute('href') }; })()""")
         check(not calm['att'] and calm['dns'] == 'Off' and calm['off'].endswith('#privacy'), f'nothing waiting: all clear; ad blocking off says so and opens Privacy {calm}')
         p2.close()
+        # the Internet card
+        pg.wait_for_selector('.usi .usi-hour', timeout=10000)
+        pg.wait_for_function("document.querySelector('.usi .usi-live.is-on') && /\\d/.test(document.querySelector('.usi [data-usi=rx]').textContent)", timeout=12000)
+        usi = pg.evaluate("""(() => { const w = document.querySelector('.usi'); const q = s => w.querySelector(s);
+            return { grade: q('.usi-grade').textContent, hero: q('.usi-hero').className, rx: q('[data-usi=rx]').textContent,
+                     data: q('[data-usi=data] b').textContent, peak: q('[data-usi=peak] span').textContent, outages: q('[data-usi=outages] b').textContent,
+                     uptime: q('[data-usi=uptime] b').textContent, hours: w.querySelectorAll('.usi-hour').length, down: w.querySelectorAll('.usi-hour.is-down').length,
+                     states: q('[data-usi=states] b').textContent, canvas: q('canvas').width > 0,
+                     links: [...w.querySelectorAll('a')].map(a => a.getAttribute('href')) }; })()""")
+        check(usi['grade'] == 'Excellent' and 'is-excellent' in usi['hero'] and 'b/s' in usi['rx'] and usi['canvas'],
+              f"the Internet card: health and the live speed, on a graph {usi['grade']} {usi['rx']}")
+        check(usi['data'].endswith('GB') and '1-min avg' in usi['peak'] and usi['outages'] == '1' and usi['uptime'] == '12 d 6 h',
+              f'the last 24 hours: data, peak (a minute average), outages, uptime {usi}')
+        check(usi['hours'] == 24 and usi['down'] == 1 and usi['states'] == '1,834' and '/ui/diagnostics/firewall/states' in usi['links'] and '/ui/diagnostics/firewall/log' in usi['links'],
+              'hour by hour (the outage in red); the firewall: connections and blocked, each a link')
         check(pg.evaluate("document.documentElement.getAttribute('data-us-theme')") is None, 'default mode is auto (no attribute)')
         bg_light = pg.evaluate("getComputedStyle(document.body).backgroundColor")
         pg.click('.us-appearance-btn')
@@ -453,6 +468,17 @@ def main():
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
         pg = ctx.new_page(); errs = []; watch(pg, errs)
         pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(1500)
+        pg.wait_for_function("document.querySelector('.usn-inet.is-live')", timeout=12000)
+        strip = pg.evaluate("""(() => { const e = document.querySelector('[data-usn="inet"]'); const f = k => e.querySelector(`[data-usn-i="${k}"] b`).textContent;
+            return { cls: e.className, grade: e.querySelector('[data-usn-i=grade]').textContent, rx: e.querySelector('[data-usn-i=rx]').textContent,
+                     uptime: f('uptime'), states: f('states'), outages: f('outages'), today: f('today'),
+                     reboot: e.querySelector('[data-usn-i=uptime]').title, tiles: document.querySelectorAll('.usn-stat').length,
+                     inStats: !!e.closest('[data-usn="stats"]') }; })()""")
+        check('is-excellent' in strip['cls'] and strip['grade'] == 'Excellent' and 'b/s' in strip['rx'] and strip['inStats'],
+              f"the map's Internet strip: health and live speed {strip}")
+        check(strip['uptime'] == '12 d 6 h' and 'Last reboot' in strip['reboot'] and strip['states'] == '1,834' and strip['outages'] == '1' and strip['today'].endswith('GB'),
+              'with data, uptime and the last reboot, connections and outages')
+        check(strip['tiles'] == 2, 'it takes the place of the Gateways and Traffic tiles')
         hw = pg.evaluate("""(() => {
             const q = s => document.querySelector(s);
             const fw = q('[data-usn-node="fw"]'), gw = q('[data-usn-node="internet"]');
@@ -642,6 +668,13 @@ def main():
         pg = ctx.new_page()
         pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(600)
         check(pg.evaluate("[...document.querySelectorAll('.usn-hw *')].every(e => getComputedStyle(e).animationName === 'none')"), 'reduced motion: the lights hold still')
+        ctx.close()
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.route('**/api/unisense/internet/status', lambda r, _q=None: r.fulfill(status=403, content_type='application/json', body='{"status":403}'))
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000); pg.wait_for_timeout(1200)
+        check(pg.locator('[data-usn="inet"]').is_hidden() and pg.locator('.usn-stat').count() == 4,
+              'no Internet health (an older install, no privilege): the Gateways and Traffic tiles stay')
         ctx.close()
 
         # ------------------------------------------------- phone: the network map's own view

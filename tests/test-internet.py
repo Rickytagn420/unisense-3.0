@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Internet health tests: the default route, WAN byte counters (PPPoE has no
+Address column), the gateway behind the default route, pf's blocked packets and
+states (the core's pfstatistics.py JSON), counters that restart, gaps that are
+not outages, the 24 hours, peak speed, health grades.
+
+    python3 tests/test-internet.py
+"""
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+TMP = tempfile.mkdtemp()
+os.environ['UNISENSE_DB'] = TMP
+spec = importlib.util.spec_from_file_location('internet', ROOT / 'misc/theme-unisense/src/opnsense/scripts/unisense/internet.py')
+inet = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inet)
+
+PASS = FAIL = 0
+
+
+def t(name, cond, detail=''):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print('  ok  ', name)
+    else:
+        FAIL += 1
+        print('  FAIL', name, detail)
+
+
+ROUTE = """   route to: default
+destination: default
+       mask: default
+    gateway: 10.20.0.1
+        fib: 0
+  interface: pppoe0
+      flags: <UP,GATEWAY,DONE,STATIC>
+"""
+t('default route: interface and gateway', inet.parse_route(ROUTE) == ('pppoe0', '10.20.0.1'))
+t('no default route: nothing', inet.parse_route('route: route has not been found\n') == ('', ''))
+
+NETSTAT = """Name    Mtu Network       Address              Ipkts Ierrs Idrop     Ibytes    Opkts Oerrs     Obytes  Coll
+pppoe0 1492 <Link#7>                         812345     0     0  987654321   412345     0   45678901     0
+pppoe0    - 106.68.245.16 106.68.245.161      7000     -     -     600000     5000     -     400000     -
+"""
+t('PPPoE counters (no Address column) read from the right', inet.parse_netstat(NETSTAT, 'pppoe0') == (987654321, 45678901), inet.parse_netstat(NETSTAT, 'pppoe0'))
+ETH = """Name    Mtu Network       Address              Ipkts Ierrs Idrop     Ibytes    Opkts Oerrs     Obytes  Coll  Drop
+igc0   1500 <Link#1>      7c:2b:e1:00:00:00   100     0     0       5000      200     0       9000     0     0
+"""
+t('Ethernet counters with a MAC and a Drop column', inet.parse_netstat(ETH, 'igc0') == (5000, 9000), inet.parse_netstat(ETH, 'igc0'))
+t('another device or garbage: nothing', inet.parse_netstat(ETH, 'igc1') is None and inet.parse_netstat('', 'igc0') is None)
+
+GWS = {'WAN_PPPOE': {'name': 'WAN_PPPOE', 'address': '10.20.0.1', 'status': 'none', 'loss': '0.0 %', 'delay': '6.1 ms', 'stddev': '0.8 ms'},
+       'WAN_DHCP6': {'name': 'WAN_DHCP6', 'address': 'fe80::1', 'status': 'down', 'loss': '100.0 %', 'delay': '~', 'stddev': '~'}}
+t('the gateway behind the default route', inet.pick_gateway(GWS, '10.20.0.1')['name'] == 'WAN_PPPOE')
+t('no match: the best monitored one', inet.pick_gateway(GWS, '')['name'] == 'WAN_PPPOE')
+t('no gateways: nothing', inet.pick_gateway({}, '') is None and inet.pick_gateway(None, '') is None)
+t('gateway states like the top-bar light', [inet.gw_state({'status': s}) for s in ('none', 'online', 'loss', 'delay', 'delay+loss', 'down', 'force_down')] == [0, 0, 1, 1, 1, 2, 2])
+t('numbers out of "6.1 ms" and "0.0 %"', inet.num('6.1 ms') == 6.1 and inet.num('0.0 %') == 0.0 and inet.num('~') is None)
+
+PF = {'info': {'uptime': 'Enabled for 12 days 06:41:12', 'state-table': {'current-entries': {'total': 1834},
+                                                                         'inserts': {'total': 99999, 'rate': 12.4}}},
+      'memory': {'states': 1000000},
+      'interfaces': {'all': {'in4_block_packets': 999999},
+                     'igc0': {'in4_pass_packets': 5, 'in4_block_packets': 120, 'in6_block_packets': 3, 'out4_block_packets': 1, 'in4_block_bytes': 9000},
+                     'pppoe0': {'in4_block_packets': 400, 'references': 3},
+                     'lo0': {'in4_block_packets': 0}}}
+t('blocked packets: every real interface, not the "all" group', inet.pf_blocked(PF) == 524, inet.pf_blocked(PF))
+t('states, limit, new per second', inet.pf_states(PF) == (1834, 1000000, 12.4))
+t('nothing from pf: zero / unknown', inet.pf_blocked({}) == 0 and inet.pf_states({}) == (None, None, None))
+t('boot time from kern.boottime', inet.boot_time('{ sec = 1765500000, usec = 12345 } Fri Dec 12 08:40:00 2026') == 1765500000)
+
+with tempfile.NamedTemporaryFile('w', suffix='.xml', delete=False) as f:
+    f.write('<?xml version="1.0"?><opnsense><interfaces><wan><if>pppoe0</if><descr>WAN_PPPOE</descr></wan>'
+            '<lan><if>bridge0</if></lan></interfaces></opnsense>')
+t('the interface of a device, from the configuration', inet.wan_key('pppoe0', f.name) == ('wan', 'WAN_PPPOE') and inet.wan_key('bridge0', f.name) == ('lan', 'LAN'))
+
+# ---- samples
+gw = GWS['WAN_PPPOE']
+d = {}
+T0 = 1765500000
+d = inet.add_sample(d, T0, 'pppoe0', (1000, 500), gw, 100, 50)
+t('the first sample: nothing counted yet', d['m'][-1][1:3] == [0, 0] and d['since'] == T0)
+d = inet.add_sample(d, T0 + 60, 'pppoe0', (61000, 3500), gw, 130, 60)
+t('a minute later: bytes and blocks since then', d['m'][-1][1:3] == [60000, 3000] and d['m'][-1][6] == 30, d['m'][-1])
+d = inet.add_sample(d, T0 + 120, 'pppoe0', (2000, 100), gw, 5, 60)
+t('PPPoE reconnected (counters went down): counted from zero, never negative', d['m'][-1][1:3] == [2000, 100] and d['m'][-1][6] == 5, d['m'][-1])
+d = inet.add_sample(d, T0 + 4000, 'pppoe0', (900000, 900000), gw, 10, 60)
+t('after a gap (the box was off): nothing counted across it', d['m'][-1][1:3] == [0, 0])
+down = {'status': 'down', 'loss': '100.0 %', 'delay': '~', 'stddev': '~'}
+for i in range(1, 4):
+    d = inet.add_sample(d, T0 + 4000 + i * 60, 'pppoe0', (900000, 900000), down, 10, 60)
+d = inet.add_sample(d, T0 + 4300, 'pppoe0', (960000, 905000), gw, 10, 60)
+lossy = dict(gw, status='loss', loss='4.0 %', delay='31 ms')
+d = inet.add_sample(d, T0 + 4360, 'pppoe0', (1080000, 911000), lossy, 12, 70)
+d = inet.add_sample(d, T0 + 4420, '', None, None, 12, 70)
+
+s = inet.summarise(d, T0 + 4430)
+day = s['day']
+t('24 h totals', day['rx'] == 60000 + 2000 + 60000 + 120000 and day['tx'] == 3000 + 100 + 5000 + 6000, (day['rx'], day['tx']))
+t('peak: the busiest minute, in bits per second', day['peak_rx']['bps'] == 120000 * 8 // 60 and day['peak_rx']['t'] == T0 + 4360, day['peak_rx'])
+t('outages: down minutes next to each other are one; no route is down too', len(day['outages']) == 2 and
+  day['outages'][0]['from'] == T0 + 4000 and day['outages'][0]['to'] == T0 + 4180, day['outages'])
+t('the gap before them is not an outage', all(o['from'] >= T0 + 4000 for o in day['outages']))
+t('packet loss seen', day['loss_max'] == 100.0 and day['loss_minutes'] >= 4)
+t('blocked in 24 h, most connections', day['blocked'] == 30 + 5 + 2 and day['states_max'] == 70, (day['blocked'], day['states_max']))
+t('24 hourly slots', len(day['hours']) == 24 and sum(h['n'] for h in day['hours']) == len(d['m']) and
+  max(h['state'] for h in day['hours'] if h['state'] is not None) == 2)
+t('health from the last sample when not live: down (no route)', s['health']['grade'] == 'down')
+live = inet.summarise(d, T0 + 4430, {'state': 0, 'delay': 6.1, 'loss': 0.0, 'jitter': 0.8})
+t('live: excellent', live['health']['grade'] == 'excellent')
+t('grades', [inet.grade(0, 6, 0), inet.grade(0, 55, 0), inet.grade(0, 6, 0.5), inet.grade(0, 6, 0, 20), inet.grade(1, 6, 4),
+             inet.grade(2, None, 100)] == ['excellent', 'good', 'good', 'good', 'unstable', 'down'])
+empty = inet.summarise({}, T0)
+t('no history yet: collecting, no health claimed', empty['collecting'] and empty['health']['grade'] is None and empty['day']['rx'] == 0)
+old = {'m': [[T0 - 90000, 5, 5, 1, 0, 0, 0, 1, 60, 0]], 'since': T0 - 90000}
+t('older than 24 h: left out', inet.summarise(old, T0)['day']['rx'] == 0)
+t('the store keeps 24 h', all(r[0] > T0 + 4420 - inet.KEEP for r in inet.add_sample(old, T0 + 4420, 'pppoe0', None, gw, None, None)['m']))
+inet.save(d, os.path.join(TMP, 'x.json'))
+t('saved and read back', inet.load(os.path.join(TMP, 'x.json'))['m'] == json.loads(json.dumps(d['m'])))
+t('a broken store reads as empty', (open(os.path.join(TMP, 'bad.json'), 'w').write('{nope') and inet.load(os.path.join(TMP, 'bad.json')) == {}))
+
+print(f'\n{PASS} passed, {FAIL} failed')
+sys.exit(1 if FAIL else 0)

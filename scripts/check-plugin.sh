@@ -32,7 +32,7 @@ fi
 for f in settheme.php setup_cron.php setup_shield.php setup_privacy.php; do
 	head -n 1 "$TREE/scripts/unisense/$f" | grep -qx '#!/usr/local/bin/php' || { echo "✗ $f shebang"; fail=1; }
 done
-for f in trafficmap.py shield.py privacy.py blockpage.py ports.py; do
+for f in trafficmap.py shield.py privacy.py blockpage.py ports.py internet.py; do
 	head -n 1 "$TREE/scripts/unisense/$f" | grep -qx '#!/usr/local/bin/python3' || { echo "✗ $f shebang"; fail=1; }
 	python3 -m py_compile "$TREE/scripts/unisense/$f" || { echo "✗ $f syntax"; fail=1; }
 done
@@ -51,7 +51,7 @@ for sec in c.sections():
         print('✗ configd action %s: %s is not in the plugin' % (sec, cmd)); ok = False
 if 'message' in c['trafficmap.flows']:
     print('✗ trafficmap.flows must not log a message (it runs every 3 s)'); ok = False
-for sec in ('geoip.update', 'trafficmap.sample', 'shield.update'):
+for sec in ('geoip.update', 'trafficmap.sample', 'shield.update', 'internet.sample'):
     if 'description' not in c[sec]:
         print('✗ %s needs a description to be selectable in cron' % sec); ok = False
 for sec in ('shield.status', 'shield.alerts', 'shield.hits', 'privacy.summary', 'privacy.log', 'shield.requests', 'blockpage.status'):

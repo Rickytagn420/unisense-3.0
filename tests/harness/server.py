@@ -39,6 +39,7 @@ def dashboard_modules(core_www):
 DASHBOARD = {'options': {}, 'widgets': [
     {'id': 'systeminformation', 'x': 0, 'y': 0, 'w': 4},
     {'id': 'unisenseshield', 'x': 0, 'y': 4, 'w': 4},
+    {'id': 'unisenseinternet', 'x': 4, 'y': 4, 'w': 4},
     {'id': 'memory', 'x': 4, 'y': 0, 'w': 2},
     {'id': 'disk', 'x': 6, 'y': 0, 'w': 2},
     {'id': 'cpu', 'x': 8, 'y': 0, 'w': 4},
@@ -219,6 +220,66 @@ PORTS = {   # a four-port box: WAN, the LAN with its VLANs, a homelab port, the 
         {'name': 'igc3', 'mac': '00:0d:b9:aa:00:03', 'up': False, 'speed': '', 'carries': ['igc3']}],
     'macs': {'f0:2f:74:44:55:66': 'igc2'},   # zimaos: learned behind igc2
 }
+def _internet_mod():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('unisense_internet', str(Path(__file__).resolve().parents[2] /
+                                                  'misc/theme-unisense/src/opnsense/scripts/unisense/internet.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+INTERNET = {'store': None}
+
+
+def internet_status():
+    """a day of samples like a real line: busy evenings, a short outage at 03:00, some loss"""
+    inet = _internet_mod()
+    now = int(time.time())
+    if INTERNET['store'] is None:
+        r = random.Random(11)
+        rows = []
+        for i in range(1440, 0, -1):
+            t = now - i * 60
+            hr = time.localtime(t).tm_hour
+            load = 0.25 + (0.75 if 18 <= hr <= 23 else 0.35 if 8 <= hr < 18 else 0.08)
+            rx = int(r.uniform(0.3, 1.0) * load * 60 * 40e6 / 8)
+            tx = int(rx * r.uniform(0.08, 0.2))
+            state, delay, loss = 0, round(r.uniform(5.2, 8.5), 1), 0.0
+            if 1440 - i in range(420, 424):
+                state, delay, loss, rx, tx = 2, None, 100.0, 0, 0
+            elif r.random() < 0.01:
+                state, loss, delay = 1, round(r.uniform(2, 9), 1), round(r.uniform(30, 90), 1)
+            rows.append([t, rx, tx, delay, loss, state, r.randint(20, 400), r.randint(400, 2600), 60, round(r.uniform(0.3, 2.0), 1)])
+        INTERNET['store'] = {'m': rows, 'since': rows[0][0]}
+    out = inet.summarise(INTERNET['store'], now, {'state': 0, 'delay': 6.1, 'loss': 0.0, 'jitter': 0.8})
+    out['wan'] = {'dev': 'igc0', 'if': 'wan', 'name': 'WAN', 'gateway': 'WAN_DHCP', 'address': '100.64.12.1'}
+    out['firewall'] = {'states': 1834, 'limit': 1000000, 'new_per_s': 12.4, 'blocked_24h': out['day']['blocked'],
+                       'pf_since': 'Enabled for 12 days 06:41:12'}
+    out['system'] = {'boot': now - 12 * 86400 - 6 * 3600 - 41 * 60, 'uptime': 12 * 86400 + 6 * 3600 + 41 * 60}
+    return out
+
+
+T_START = time.time()
+
+
+def traffic_counters():
+    """interface counters that grow like a busy line (about 40 / 6 Mb/s on WAN, with a wobble);
+    the counters are the integral of the rate, so they only ever go up"""
+    now = time.time()
+    x = now - T_START
+    grow = lambda t: t - 2.45 * math.cos(t / 7) - 0.345 * math.cos(t / 2.3) + 2.795
+    grow_up = lambda t: t + 1.2 * math.cos(t / 5) - 1.2
+    out = {'interfaces': {}, 'time': now}
+    for k, v in IFACES.items():
+        row = dict(v)
+        if k == 'wan':
+            row['bytes received'] = str(int(v['bytes received']) + int(grow(x) * 40e6 / 8))
+            row['bytes transmitted'] = str(int(v['bytes transmitted']) + int(grow_up(x) * 6e6 / 8))
+        out['interfaces'][k] = row
+    return out
+
+
 NAME_RE = re.compile(r'^[^\x00-\x1f\x7f<>]{0,64}$')
 ICON_RE = re.compile(r'^(|auto|laptop|desktop|mobile|tablet|tv|game|server|nas|printer|camera|ap|switch|router|iot|speaker|watch|car|other)$')
 NOT_FOUND = set()   # endpoints that should answer 404 (none by default)
@@ -287,6 +348,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self.profiles_api(path[len('/api/unisense/profiles/'):])
         if path.startswith('/api/unisense/networkmap/'):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
+        if path == '/api/unisense/internet/status':
+            return self._json(internet_status())
+        if path == '/api/diagnostics/traffic/interface':
+            return self._json(traffic_counters())
         if path in NOT_FOUND:
             return self._json({'errorMessage': 'Endpoint not found', 'errorTitle': 'Error'}, 404)
         if path in ('/api/core/dashboard/get_dashboard', '/api/core/dashboard/get_defaults'):

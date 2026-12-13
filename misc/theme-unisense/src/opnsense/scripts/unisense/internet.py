@@ -1,0 +1,354 @@
+#!/usr/local/bin/python3
+"""
+    UniSense Internet health (configd: "unisense internet sample" / "unisense internet status")
+
+    internet.py sample    cron, every minute: one sample of the Internet connection
+    internet.py status    JSON for the dashboard card and the Network Map strip
+
+    A sample is what happened in the last minute on the interface of the default
+    route (for PPPoE that is pppoe0): bytes down and up (from its counters), the
+    gateway's latency, jitter and loss (dpinger, through the core's
+    gateway_status.php), how many packets the firewall blocked (pf's interface
+    counters, through the core's pfstatistics.py) and the open connections
+    (states). 24 hours of samples are kept in /var/db/unisense/internet.json.
+
+    Counters go back to zero when PPPoE reconnects, the firewall reloads or
+    reboots: a sample whose counter went down counts from zero, never as a
+    huge negative or positive jump. Minutes without a sample (the box was off)
+    are gaps, not outages.
+
+    Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+DB_DIR = os.environ.get('UNISENSE_DB', '/var/db/unisense')
+STORE = os.path.join(DB_DIR, 'internet.json')
+CONFIG = os.environ.get('UNISENSE_CONFIG', '/conf/config.xml')
+GW_STATUS = '/usr/local/opnsense/scripts/routes/gateway_status.php'
+PF_STATS = '/usr/local/opnsense/scripts/filter/pfstatistics.py'
+KEEP = 24 * 3600 + 120
+GAP = 150                      # seconds between samples that still count as one stretch
+
+
+def run(cmd, timeout=15):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def run_json(cmd, timeout=15):
+    try:
+        return json.loads(run(cmd, timeout) or 'null')
+    except ValueError:
+        return None
+
+
+# ----------------------------------------------------------------- sources
+def parse_route(text):
+    """route -n get default -> (interface, gateway)"""
+    dev = gw = ''
+    for line in text.splitlines():
+        k, _, v = line.strip().partition(':')
+        if k == 'interface':
+            dev = v.strip()
+        elif k == 'gateway':
+            gw = v.strip()
+    return dev, gw
+
+
+def default_route():
+    dev, gw = parse_route(run(['/sbin/route', '-n', 'get', 'default']))
+    if not dev:
+        dev, gw = parse_route(run(['/sbin/route', '-n', 'get', '-inet6', 'default']))
+    return dev, gw
+
+
+def parse_netstat(text, dev):
+    """netstat -ibn -I dev: the <Link#> row's byte counters, read from the right
+    (the Address column is empty for PPPoE, so counting from the left is wrong)"""
+    lines = [x for x in text.splitlines() if x.strip()]
+    if not lines:
+        return None
+    head = lines[0].split()
+    try:
+        ib, ob = len(head) - head.index('Ibytes'), len(head) - head.index('Obytes')
+    except ValueError:
+        return None
+    for line in lines[1:]:
+        parts = line.split()
+        if parts and parts[0].rstrip('*') == dev and len(parts) > 2 and parts[2].startswith('<Link'):
+            try:
+                return int(parts[-ib]), int(parts[-ob])
+            except (ValueError, IndexError):
+                return None
+    return None
+
+
+def counters(dev):
+    return parse_netstat(run(['/usr/bin/netstat', '-ibn', '-I', dev]), dev) if dev else None
+
+
+def num(v):
+    m = re.match(r'\s*(-?[\d.]+)', str(v))
+    return float(m.group(1)) if m else None
+
+
+def gw_state(g):
+    """the same rule as the top-bar light: 0 up, 1 losing packets or slow, 2 down"""
+    st = str(g.get('status', '')).lower()
+    if st in ('down', 'force_down'):
+        return 2
+    if st in ('none', 'online', ''):
+        return 0
+    return 1
+
+
+def pick_gateway(gws, gw_addr):
+    """the gateway behind the default route; else the best monitored one"""
+    if not isinstance(gws, dict) or not gws:
+        return None
+    rows = [dict(v, name=k) for k, v in gws.items() if isinstance(v, dict)]
+    for g in rows:
+        if gw_addr and str(g.get('address', '')) == gw_addr:
+            return g
+    rows.sort(key=lambda g: (gw_state(g), num(g.get('delay')) is None, ':' in str(g.get('address', '')), num(g.get('delay')) or 0))
+    return rows[0] if rows else None
+
+
+def pf_stats():
+    """pf's info, memory limits and interface counters, as the core's pfstatistics.py
+    reads them (one section at a time: the full run also walks every rule)"""
+    out = {}
+    for sec in ('info', 'memory', 'interfaces'):
+        part = run_json([PF_STATS, sec])
+        if isinstance(part, dict) and isinstance(part.get(sec), dict):
+            out[sec] = part[sec]
+    return out
+
+
+def pf_blocked(stats):
+    """blocked packets, all real interfaces together (groups such as 'all' are left out)"""
+    total = 0
+    for name, c in ((stats or {}).get('interfaces') or {}).items():
+        if not re.search(r'\d$', name) or not isinstance(c, dict):
+            continue
+        for k, v in c.items():
+            if k.endswith('_block_packets') and isinstance(v, int):
+                total += v
+    return total
+
+
+def pf_states(stats):
+    info = (stats or {}).get('info') or {}
+    st = info.get('state-table') or {}
+    cur = (st.get('current-entries') or {}).get('total')
+    ins = (st.get('inserts') or {}).get('rate')
+    limit = ((stats or {}).get('memory') or {}).get('states')
+    return cur, limit, ins
+
+
+def boot_time(text=None):
+    text = run(['/sbin/sysctl', '-n', 'kern.boottime']) if text is None else text
+    m = re.search(r'sec = (\d+)', text or '')
+    return int(m.group(1)) if m else None
+
+
+def wan_key(dev, path=CONFIG):
+    """the interface (wan, opt1...) and its name for a device, from the configuration"""
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return '', ''
+    ifs = root.find('interfaces')
+    for node in list(ifs) if ifs is not None else []:
+        if (node.findtext('if') or '') == dev:
+            return node.tag, (node.findtext('descr') or node.tag.upper())
+    return '', ''
+
+
+# ------------------------------------------------------------------ store
+def load(path=STORE):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(d, path=STORE):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.internet.')
+    with os.fdopen(fd, 'w') as f:
+        json.dump(d, f, separators=(',', ':'))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def delta(now, before):
+    """a counter's growth; a counter that went down started again from zero"""
+    if now is None or before is None:
+        return 0
+    return now - before if now >= before else now
+
+
+def add_sample(d, now, dev, ctr, gw, blocked, states):
+    """one sample into the store; returns the store"""
+    prev = d.get('prev') or {}
+    rows = d.get('m') or []
+    rx = tx = blk = 0
+    fresh = prev.get('t') and 0 < now - prev['t'] <= GAP
+    if ctr and fresh and prev.get('dev') == dev:
+        rx, tx = delta(ctr[0], prev.get('rx')), delta(ctr[1], prev.get('tx'))
+    if fresh and blocked is not None:
+        blk = delta(blocked, prev.get('blk'))
+    state = 2 if not dev else (gw_state(gw) if gw else 0)
+    secs = now - prev['t'] if fresh else 60
+    rows.append([int(now), rx, tx, num(gw.get('delay')) if gw else None, num(gw.get('loss')) if gw else None,
+                 state, blk, states, int(secs), num(gw.get('stddev')) if gw else None])
+    rows = [r for r in rows if r[0] > now - KEEP]
+    d['m'] = rows
+    d['prev'] = {'t': int(now), 'dev': dev, 'rx': ctr[0] if ctr else None, 'tx': ctr[1] if ctr else None, 'blk': blocked}
+    d.setdefault('since', int(now))
+    if not rows or len(rows) == 1:
+        d['since'] = int(now)
+    return d
+
+
+def cmd_sample():
+    os.makedirs(DB_DIR, exist_ok=True)
+    with open(os.path.join(DB_DIR, '.internet.lock'), 'w') as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return
+        dev, gw_addr = default_route()
+        gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr)
+        stats = pf_stats()
+        d = load()
+        cur, _limit, _ins = pf_states(stats)
+        add_sample(d, time.time(), dev, counters(dev), gw, pf_blocked(stats), cur)
+        save(d)
+
+
+# ----------------------------------------------------------------- status
+HEALTH = ('excellent', 'good', 'unstable', 'down')
+
+
+def grade(state, delay, loss, jitter=None):
+    """excellent / good / unstable / down: down and unstable as the gateway says
+    (so it agrees with the top-bar light); a healthy line is excellent when fast
+    and clean"""
+    if state == 2:
+        return 'down'
+    if state == 1:
+        return 'unstable'
+    if (loss or 0) >= 1 or (delay is not None and delay >= 100):
+        return 'good'
+    if (loss or 0) > 0 or (delay is not None and delay >= 40) or (jitter is not None and jitter >= 15):
+        return 'good'
+    return 'excellent'
+
+
+def summarise(d, now, live=None):
+    rows = [r for r in (d.get('m') or []) if r[0] > now - 86400]
+    out = {'ok': True, 'now': int(now), 'since': d.get('since'), 'samples': len(rows), 'collecting': len(rows) < 5}
+    rx = sum(r[1] for r in rows)
+    tx = sum(r[2] for r in rows)
+    peak_rx = max(rows, key=lambda r: r[1] / max(r[8] if len(r) > 8 else 60, 1), default=None)
+    peak_tx = max(rows, key=lambda r: r[2] / max(r[8] if len(r) > 8 else 60, 1), default=None)
+    rate = lambda r, i: round(r[i] * 8 / max(r[8] if len(r) > 8 else 60, 1)) if r else 0
+    delays = [r[3] for r in rows if r[3] is not None and r[5] != 2]
+    losses = [r[4] for r in rows if r[4] is not None]
+    lossy = [r for r in rows if (r[4] or 0) > 0]
+    # outages: down samples next to each other; a gap between samples is not an outage
+    outages, cur = [], None
+    for r in rows:
+        if r[5] == 2:
+            if cur and r[0] - cur['to'] <= GAP:
+                cur['to'] = r[0]
+            else:
+                cur = {'from': r[0] - (r[8] if len(r) > 8 else 60), 'to': r[0]}
+                outages.append(cur)
+        else:
+            cur = None
+    hours = []
+    start = int(now // 3600 * 3600) - 23 * 3600
+    for h in range(24):
+        a, b = start + h * 3600, start + (h + 1) * 3600
+        hr = [r for r in rows if a < r[0] <= b]
+        hours.append({'t': a, 'n': len(hr), 'rx': sum(r[1] for r in hr), 'tx': sum(r[2] for r in hr),
+                      'state': max((r[5] for r in hr), default=None),
+                      'loss': max(((r[4] or 0) for r in hr), default=0)})
+    out['day'] = {
+        'rx': rx, 'tx': tx,
+        'peak_rx': {'bps': rate(peak_rx, 1), 't': peak_rx[0] if peak_rx else None},
+        'peak_tx': {'bps': rate(peak_tx, 2), 't': peak_tx[0] if peak_tx else None},
+        'delay_avg': round(sum(delays) / len(delays), 1) if delays else None,
+        'loss_avg': round(sum(losses) / len(losses), 2) if losses else None,
+        'loss_max': max(losses) if losses else None,
+        'loss_minutes': len(lossy),
+        'outages': outages[-10:], 'outage_secs': sum(o['to'] - o['from'] for o in outages),
+        'blocked': sum((r[6] or 0) for r in rows),
+        'states_max': max((r[7] for r in rows if r[7] is not None), default=None),
+        'hours': hours,
+    }
+    last = rows[-1] if rows else None
+    if live:
+        st, delay, loss, jitter = live['state'], live['delay'], live['loss'], live.get('jitter')
+    elif last:
+        st, delay, loss, jitter = last[5], last[3], last[4], (last[9] if len(last) > 9 else None)
+    else:
+        st, delay, loss, jitter = None, None, None, None
+    health = grade(st, delay, loss, jitter) if st is not None else None
+    # how long it has been like this
+    since = None
+    for r in reversed(rows):
+        if grade(r[5], r[3], r[4], r[9] if len(r) > 9 else None) != health:
+            break
+        since = r[0]
+    out['health'] = {'grade': health, 'state': st, 'delay': delay, 'loss': loss, 'jitter': jitter, 'since': since}
+    return out
+
+
+def cmd_status():
+    now = time.time()
+    dev, gw_addr = default_route()
+    gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr)
+    stats = pf_stats()
+    d = load()
+    live = {'state': 2 if not dev else (gw_state(gw) if gw else 0),
+            'delay': num(gw.get('delay')) if gw else None, 'loss': num(gw.get('loss')) if gw else None,
+            'jitter': num(gw.get('stddev')) if gw else None}
+    out = summarise(d, now, live)
+    key, name = wan_key(dev)
+    out['wan'] = {'dev': dev, 'if': key, 'name': name, 'gateway': gw.get('name') if gw else '',
+                  'address': gw.get('address') if gw else gw_addr}
+    cur, limit, ins = pf_states(stats)
+    out['firewall'] = {'states': cur, 'limit': limit, 'new_per_s': ins, 'blocked_24h': out['day']['blocked'],
+                       'pf_since': ((stats.get('info') or {}).get('uptime') or '')}
+    bt = boot_time()
+    out['system'] = {'boot': bt, 'uptime': int(now - bt) if bt else None}
+    if not os.path.exists(STORE):
+        out['note'] = 'collecting: the first samples arrive within a minute (needs the UniSense cron job)'
+    json.dump(out, sys.stdout, separators=(',', ':'))
+
+
+if __name__ == '__main__':
+    cmd = sys.argv[1] if len(sys.argv) > 1 else 'status'
+    if cmd == 'sample':
+        cmd_sample()
+    elif cmd == 'status':
+        cmd_status()
+    else:
+        print('usage: internet.py sample|status', file=sys.stderr)
+        sys.exit(2)

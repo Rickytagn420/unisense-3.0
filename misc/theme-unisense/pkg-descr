@@ -33,6 +33,12 @@ or email.
 Plugin Changelog
 ================
 
+1.17
+
+* Dashboard: a new Internet card: health, live speed graph, the last 24 hours
+  (data, peak, latency, loss, outages), the firewall, uptime
+* Network Map: an Internet strip at the top with the same
+
 1.16
 
 * Dashboard: a new Shield card: what needs you, today, ads and trackers,

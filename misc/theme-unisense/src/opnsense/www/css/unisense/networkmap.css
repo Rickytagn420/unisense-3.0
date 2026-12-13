@@ -117,10 +117,12 @@
 /* ----------------------------------------------------------------- stats */
 .usn-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: minmax(170px, 1fr) minmax(170px, 1fr) minmax(0, 3.4fr);
   gap: 12px;
   margin-bottom: 20px;
 }
+.usn-stats-tiles { display: contents; }
+.usn-stats:has(.usn-inet[hidden]) { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .usn-stat {
   display: flex;
   align-items: flex-start;
@@ -1146,4 +1148,123 @@
 .usn-pop-btn[disabled] { opacity: .45; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .usn-link *, .usn-swatch { animation: none !important; transition: none !important; }
+}
+
+
+/* ------------------------------------------------------------------ the Internet strip */
+.usn-inet {
+  --usn-i: var(--usn-ok);
+  --usg-dl: var(--usn-accent);
+  --usg-ul: var(--usn-ok);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(170px, 1.05fr) minmax(170px, 1.2fr) minmax(0, 2.3fr);
+  align-items: stretch;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 14px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--usn-i) 26%, var(--usn-line));
+  border-radius: var(--usn-radius);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--usn-i) 14%, transparent), transparent 55%),
+    var(--usn-surface);
+  box-shadow: var(--usn-shadow);
+  transition: border-color .5s ease, background .5s ease;
+}
+.usn-inet[hidden] { display: none; }
+.usn-inet.is-unstable { --usn-i: var(--usn-warn-text); }
+.usn-inet.is-down { --usn-i: var(--usn-crit-text); }
+.usn-inet.is-unknown { --usn-i: var(--usn-text-3); }
+.usn-inet a { color: inherit; text-decoration: none; }
+.usn-inet-health { display: flex; align-items: center; gap: 12px; min-width: 0; padding-left: 4px; }
+.usn-inet-orb {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--usn-i);
+  color: #ffffff;
+  font-size: 19px;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--usn-i) 18%, transparent), 0 6px 16px -6px var(--usn-i);
+  transition: background .5s ease;
+}
+.usn-inet-orb::before, .usn-inet-orb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--usn-i);
+  border-radius: 50%;
+  opacity: 0;
+  animation: usn-orb 3s cubic-bezier(.2, .6, .3, 1) infinite;
+}
+.usn-inet-orb::after { animation-delay: 1.5s; }
+.usn-inet.is-down .usn-inet-orb::before, .usn-inet.is-down .usn-inet-orb::after { animation-duration: 1.2s; }
+.usn-inet.is-unknown .usn-inet-orb::before, .usn-inet.is-unknown .usn-inet-orb::after { animation: none; }
+@keyframes usn-orb { 0% { opacity: .55; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
+.usn-inet-word { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.usn-inet-word small { color: var(--usn-text-3); font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.usn-inet-word b { color: var(--usn-heading); font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
+.usn-inet-word em { overflow: hidden; color: var(--usn-text-2); font-size: 12px; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+
+.usn-inet-live { position: relative; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; padding-left: 14px; border-left: 1px solid var(--usn-line-2); }
+.usn-inet-rates { display: flex; gap: 16px; }
+.usn-inet-rates span { display: inline-flex; align-items: baseline; gap: 5px; }
+.usn-inet-rates b { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; }
+.usn-inet-rates .fa { font-size: 11px; }
+.usn-inet-rates .is-dl, .usn-inet-rates .is-dl b { color: var(--usn-accent); }
+.usn-inet-rates .is-ul, .usn-inet-rates .is-ul b { color: var(--usn-ok-text); }
+.usn-inet-spark { display: block; width: 100%; height: 40px; margin-top: 4px; }
+.usn-inet:not(.is-live) .usn-inet-rates b { color: var(--usn-text-3); }
+
+.usn-inet-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; min-width: 0; padding-left: 14px; border-left: 1px solid var(--usn-line-2); }
+.usn-fact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 9px;
+  transition: background-color .15s ease, transform .15s ease;
+}
+.usn-fact:hover, .usn-fact:focus-visible { background: var(--usn-hover); transform: translateY(-1px); }
+.usn-fact > .fa {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--usn-surface-3);
+  color: var(--usn-text-2);
+  font-size: 11.5px;
+}
+.usn-fact > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.usn-fact small { overflow: hidden; color: var(--usn-text-3); font-size: 10.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.usn-fact b { overflow: hidden; color: var(--usn-heading); font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.usn-fact.is-ok > .fa { background: var(--usn-ok-soft); color: var(--usn-ok-text); }
+.usn-fact.is-crit > .fa { background: var(--usn-crit-soft); color: var(--usn-crit-text); }
+.usn-fact.is-crit b { color: var(--usn-crit-text); }
+
+@media (max-width: 1400px) {
+  .usn-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .usn-inet { grid-column: 1 / -1; }
+}
+@media (max-width: 767px) {
+  .usn-inet { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .usn-inet-facts { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--usn-line-2); }
+  .usn-inet-live { padding-left: 10px; }
+  .usn-inet-orb { width: 38px; height: 38px; font-size: 16px; }
+  .usn-inet-word b { font-size: 16px; }
+  .usn-inet-rates { flex-direction: column; gap: 0; }
+  .usn-inet-rates b { font-size: 14px; }
+  .usn-inet-spark { height: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usn-inet-orb::before, .usn-inet-orb::after { animation: none; }
 }
