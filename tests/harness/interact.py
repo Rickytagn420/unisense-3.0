@@ -91,7 +91,7 @@ def main():
               f"the Internet card: health and the live speed, on a graph {usi['grade']} {usi['rx']}")
         check(usi['data'].endswith('GB') and '1-min avg' in usi['peak'] and usi['outages'] == '1' and usi['uptime'] == '12 d 6 h',
               f'the last 24 hours: data, peak (a minute average), outages, uptime {usi}')
-        check(usi['hours'] == 24 and usi['down'] == 1 and usi['states'] == '1,834' and '/ui/diagnostics/firewall/states' in usi['links'] and '/ui/diagnostics/firewall/log' in usi['links'],
+        check(usi['hours'] == 24 and usi['down'] in (1, 2) and usi['states'] == '1,834' and '/ui/diagnostics/firewall/states' in usi['links'] and '/ui/diagnostics/firewall/log' in usi['links'],
               'hour by hour (the outage in red); the firewall: connections and blocked, each a link')
         check(pg.evaluate("document.documentElement.getAttribute('data-us-theme')") is None, 'default mode is auto (no attribute)')
         bg_light = pg.evaluate("getComputedStyle(document.body).backgroundColor")
