@@ -60,6 +60,11 @@ GWS = {'WAN_PPPOE': {'name': 'WAN_PPPOE', 'address': '10.20.0.1', 'status': 'non
        'WAN_DHCP6': {'name': 'WAN_DHCP6', 'address': 'fe80::1', 'status': 'down', 'loss': '100.0 %', 'delay': '~', 'stddev': '~'}}
 t('the gateway behind the default route', inet.pick_gateway(GWS, '10.20.0.1')['name'] == 'WAN_PPPOE')
 t('no match: the best monitored one', inet.pick_gateway(GWS, '')['name'] == 'WAN_PPPOE')
+OFF = {'WAN_PPPOE': {'address': '58.1.2.3', 'status': 'none', 'loss': '~', 'delay': '~', 'stddev': '~'},
+       'WAN_DHCP6': {'address': 'fe80::1', 'status': 'none', 'loss': '0.0 %', 'delay': '9 ms', 'stddev': '1 ms'}}
+t('the matched gateway is kept even when not monitored', inet.pick_gateway(OFF, '58.1.2.3')['name'] == 'WAN_PPPOE' and not inet.monitored(inet.pick_gateway(OFF, '58.1.2.3')))
+t('no match on an IPv4 route: an IPv4 gateway, not the IPv6 one', inet.pick_gateway(OFF, '10.9.9.9')['name'] == 'WAN_PPPOE')
+t('no match, no route: the monitored one first', inet.pick_gateway(OFF, '')['name'] == 'WAN_DHCP6')
 t('no gateways: nothing', inet.pick_gateway({}, '') is None and inet.pick_gateway(None, '') is None)
 t('gateway states like the top-bar light', [inet.gw_state({'status': s}) for s in ('none', 'online', 'loss', 'delay', 'delay+loss', 'down', 'force_down')] == [0, 0, 1, 1, 1, 2, 2])
 t('numbers out of "6.1 ms" and "0.0 %"', inet.num('6.1 ms') == 6.1 and inet.num('0.0 %') == 0.0 and inet.num('~') is None)
@@ -116,7 +121,7 @@ t('health from the last sample when not live: down (no route)', s['health']['gra
 live = inet.summarise(d, T0 + 4430, {'state': 0, 'delay': 6.1, 'loss': 0.0, 'jitter': 0.8})
 t('live: excellent', live['health']['grade'] == 'excellent')
 t('grades', [inet.grade(0, 6, 0), inet.grade(0, 55, 0), inet.grade(0, 6, 0.5), inet.grade(0, 6, 0, 20), inet.grade(1, 6, 4),
-             inet.grade(2, None, 100)] == ['excellent', 'good', 'good', 'good', 'unstable', 'down'])
+             inet.grade(2, None, 100), inet.grade(0, None, None)] == ['excellent', 'good', 'good', 'good', 'unstable', 'down', 'online'])
 empty = inet.summarise({}, T0)
 t('no history yet: collecting, no health claimed', empty['collecting'] and empty['health']['grade'] is None and empty['day']['rx'] == 0)
 old = {'m': [[T0 - 90000, 5, 5, 1, 0, 0, 0, 1, 60, 0]], 'since': T0 - 90000}

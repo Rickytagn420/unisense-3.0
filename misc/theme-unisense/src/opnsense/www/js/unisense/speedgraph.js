@@ -5,7 +5,7 @@
  * Shared by the dashboard's Internet card and the Network Map's Internet strip.
  *
  *   UniSenseSpeed.poll(key, onRate)   reads /api/diagnostics/traffic/interface every
- *                                     2 s and reports the WAN's rates (bits/s); a counter
+ *                                     second and reports the WAN's rates (bits/s); a counter
  *                                     that went down (PPPoE reconnected) is skipped
  *   new UniSenseSpeed.Graph(canvas)   a smooth, scrolling download/upload graph drawn
  *                                     on a canvas: monotone curves (no overshoot below
@@ -60,7 +60,7 @@
     /* ------------------------------------------------------------ poller */
     function poll(key, onRate, every) {
         var prev = null, timer = null, stopped = false, inflight = false;
-        every = every || 2000;
+        every = every || 1000;
         var tick = function () {
             if (stopped) {
                 return;
@@ -169,10 +169,10 @@
         this.c = canvas;
         this.o = opts || {};
         this.window = this.o.window || 90000;
-        this.lag = this.o.lag || 2200;            // a new point slides in from the right edge
+        this.lag = this.o.lag || 1300;            // a new point slides in from the right edge
         this.pts = [];
-        this.max = 1e6;
-        this.target = 1e6;
+        this.max = this.o.max || 1e6;
+        this.target = this.o.max || 1e6;
         this.hover = null;
         this.visible = true;
         this.raf = 0;
@@ -223,7 +223,7 @@
         this.pts.forEach(function (p) {
             top = Math.max(top, p.rx, p.tx);
         });
-        this.target = niceMax(top * 1.15);
+        this.target = this.o.max || niceMax(top * 1.15);
         if (reduceMotion() || !this.raf) {
             if (reduceMotion()) {
                 this.max = this.target;
@@ -315,9 +315,44 @@
                 return [xs(p.t), bottom - Math.min(1, p[key] / max) * plotH];
             });
         }.bind(this);
+        /* spikes (default): the true samples joined by straight lines, sharp peaks and drops;
+           smooth: monotone curves; bars: one column per sample */
+        var mode = this.o.style || 'spikes';
+        var trace = function (pts, move) {
+            if (mode === 'smooth') {
+                monotone(ctx, pts, move);
+                return;
+            }
+            pts.forEach(function (p, i) {
+                if (i === 0 && move) {
+                    ctx.moveTo(p[0], p[1]);
+                } else {
+                    ctx.lineTo(p[0], p[1]);
+                }
+            });
+        };
         var paint = function (key, color, fillA) {
             var pts = series(key);
             if (pts.length < 2) {
+                return;
+            }
+            if (mode === 'bars') {
+                var bw = Math.max(2, Math.abs(pts[pts.length - 1][0] - pts[pts.length - 2][0]) - 2);
+                ctx.fillStyle = hexA(color, key === 'rx' ? 0.85 : 0.9);
+                pts.forEach(function (p) {
+                    var bh = bottom - p[1];
+                    var x = key === 'rx' ? p[0] - bw : p[0] - bw * 0.55;
+                    var ww = key === 'rx' ? bw : bw * 0.55;
+                    if (bh > 0.5) {
+                        ctx.beginPath();
+                        if (ctx.roundRect) {
+                            ctx.roundRect(x, p[1], ww, bh, [2, 2, 0, 0]);
+                        } else {
+                            ctx.rect(x, p[1], ww, bh);
+                        }
+                        ctx.fill();
+                    }
+                });
                 return;
             }
             var g = ctx.createLinearGradient(0, top, 0, bottom);
@@ -325,16 +360,17 @@
             g.addColorStop(1, hexA(color, 0));
             ctx.beginPath();
             ctx.moveTo(pts[0][0], bottom);
-            monotone(ctx, pts, false);
+            trace(pts, false);
             ctx.lineTo(pts[pts.length - 1][0], bottom);
             ctx.closePath();
             ctx.fillStyle = g;
             ctx.fill();
             ctx.beginPath();
-            monotone(ctx, pts, true);
+            trace(pts, true);
             ctx.strokeStyle = color;
-            ctx.lineWidth = 2.2;
-            ctx.lineJoin = 'round';
+            ctx.lineWidth = mode === 'smooth' ? 2.2 : 1.8;
+            ctx.lineJoin = mode === 'smooth' ? 'round' : 'miter';
+            ctx.miterLimit = 3;
             ctx.lineCap = 'round';
             ctx.stroke();
             /* a soft dot at the head */
@@ -350,8 +386,25 @@
         ctx.beginPath();
         ctx.rect(0, 0, w, h);
         ctx.clip();
-        paint('tx', col.ul, 0.16);
-        paint('rx', col.dl, 0.3);
+        var only = this.o.series;
+        var shows = function (k) {
+            return !only || only.indexOf(k) !== -1;
+        };
+        if (mode === 'bars') {
+            if (shows('rx')) {
+                paint('rx', col.dl, 0.3);
+            }
+            if (shows('tx')) {
+                paint('tx', col.ul, 0.16);
+            }
+        } else {
+            if (shows('tx')) {
+                paint('tx', col.ul, 0.16);
+            }
+            if (shows('rx')) {
+                paint('rx', col.dl, 0.3);
+            }
+        }
         ctx.restore();
         /* hover: the nearest point */
         if (this.hover !== null && this.pts.length) {
@@ -386,6 +439,11 @@
                 }
             }
         }
+    };
+
+    Graph.prototype.setStyle = function (style) {
+        this.o.style = style;
+        this.draw();
     };
 
     Graph.prototype.destroy = function () {

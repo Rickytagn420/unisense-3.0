@@ -93,6 +93,34 @@ def main():
               f'the last 24 hours: data, peak (a minute average), outages, uptime {usi}')
         check(usi['hours'] == 24 and usi['down'] in (1, 2) and usi['states'] == '1,834' and '/ui/diagnostics/firewall/states' in usi['links'] and '/ui/diagnostics/firewall/log' in usi['links'],
               'hour by hour (the outage in red); the firewall: connections and blocked, each a link')
+        # the System section
+        pg.wait_for_function("/\\d/.test(document.querySelector('.usi [data-usd=cpu]').textContent) && /\\d/.test(document.querySelector('.usi [data-usd=mem]').textContent)", timeout=12000)
+        sysd = pg.evaluate("""(() => { const w = document.querySelector('.usi'); const q = s => w.querySelector(s);
+            return { title: w.closest('.grid-stack-item').textContent.includes('UniSense Dashboard'),
+                     cpu: q('[data-usd=cpu]').textContent, mem: q('[data-usd=mem]').textContent, memSub: q('[data-usd=mem-sub]').textContent,
+                     disk: q('[data-usd=disk]').textContent, sensors: w.querySelectorAll('.usd-sensor').length, hot: w.querySelectorAll('.usd-sensor.is-hot').length,
+                     temp: q('[data-usd=temp]').textContent, uptime: q('[data-usd=uptime]').textContent, load: q('[data-usd=load]').textContent,
+                     swap: q('[data-usd=swap-sub]').textContent }; })()""")
+        check(sysd['title'] and sysd['cpu'].endswith('%') and sysd['mem'].endswith('%') and 'ARC' in sysd['memSub'] and sysd['disk'] == '3%',
+              f'the card is now "UniSense Dashboard" with a System section: live CPU, memory (with ARC), disk {sysd}')
+        check(sysd['sensors'] == 5 and sysd['hot'] == 1 and sysd['temp'] == '81°C' and sysd['uptime'] == 'up 12 days' and '0.16' in sysd['load'] and sysd['swap'].startswith('Swap 0%'),
+              'temperatures (the hottest CPU core in the corner), uptime, load and swap')
+        # the gear: choose the sections and the graph style
+        pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
+        pg.evaluate("""(() => { const sel = [...document.querySelectorAll('.widget-options select')];
+            [...sel[0].options].forEach(o => o.selected = o.value === 'internet'); sel[1].value = 'bars'; })()""")
+        pg.locator('.modal-footer button').first.click(); pg.wait_for_timeout(600)
+        opt = pg.evaluate("""(() => ({ sys: document.querySelector('[data-usd-sec=system]').hidden, fw: document.querySelector('[data-usd-sec=firewall]').hidden,
+            inet: document.querySelector('[data-usd-sec=internet]').hidden }))()""")
+        check(opt['sys'] and opt['fw'] and not opt['inet'], f'the gear chooses what the card shows {opt}')
+        pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
+        pg.evaluate("""(() => { const sel = [...document.querySelectorAll('.widget-options select')];
+            [...sel[0].options].forEach(o => o.selected = true); sel[1].value = 'spikes'; })()""")
+        pg.locator('.modal-footer button').first.click(); pg.wait_for_timeout(600)
+        check(not pg.evaluate("document.querySelector('[data-usd-sec=system]').hidden"), 'and puts them back')
+        if pg.locator('#edit-grid.active').count():
+            pg.click('#edit-grid'); pg.wait_for_timeout(300)
         check(pg.evaluate("document.documentElement.getAttribute('data-us-theme')") is None, 'default mode is auto (no attribute)')
         bg_light = pg.evaluate("getComputedStyle(document.body).backgroundColor")
         pg.click('.us-appearance-btn')

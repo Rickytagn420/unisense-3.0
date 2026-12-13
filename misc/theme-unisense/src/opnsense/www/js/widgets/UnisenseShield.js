@@ -10,8 +10,8 @@
  */
 
 export default class UnisenseShield extends BaseWidget {
-    constructor() {
-        super();
+    constructor(config) {
+        super(config);
         this.tickTimeout = 30;
     }
 

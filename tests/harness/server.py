@@ -102,6 +102,7 @@ MOCKS = {
          'total_bytes': 115964116992, 'used_pct': 3, 'used': '3.0G', 'blocks': '108G', 'available': '105G'},
         {'device': 'tmpfs', 'type': 'tmpfs', 'mountpoint': '/var/log', 'used_bytes': 134217728,
          'total_bytes': 1073741824, 'used_pct': 12, 'used': '128M', 'blocks': '1.0G', 'available': '896M'}]},
+    '/api/diagnostics/system/system_swap': {'swap': [{'device': '/dev/gpt/swapfs', 'total': '8388608', 'used': '0'}]},
     '/api/diagnostics/cpu_usage/getcputype': 'Intel(R) N100 (4 cores, 4 threads)',
     '/api/diagnostics/traffic/interface': {'interfaces': IFACES, 'time': 0},
     '/api/diagnostics/interface/get_interface_names': {'lan': 'LAN', 'wan': 'WAN', 'opt1': 'IOT', 'opt2': 'GUEST'},
@@ -261,21 +262,25 @@ def internet_status():
 
 
 T_START = time.time()
+WAN_CTR = {'t': None, 'rx': 0.0, 'tx': 0.0}
 
 
 def traffic_counters():
-    """interface counters that grow like a busy line (about 40 / 6 Mb/s on WAN, with a wobble);
-    the counters are the integral of the rate, so they only ever go up"""
+    """interface counters that grow like a real line: bursty, about 40 / 6 Mb/s on WAN, never
+    going down"""
     now = time.time()
-    x = now - T_START
-    grow = lambda t: t - 2.45 * math.cos(t / 7) - 0.345 * math.cos(t / 2.3) + 2.795
-    grow_up = lambda t: t + 1.2 * math.cos(t / 5) - 1.2
+    if WAN_CTR['t'] is not None:
+        dt = max(0.0, now - WAN_CTR['t'])
+        burst = random.choice((0.3, 0.6, 1.0, 1.0, 1.4, 2.2))
+        WAN_CTR['rx'] += dt * 40e6 / 8 * burst * random.uniform(0.7, 1.3)
+        WAN_CTR['tx'] += dt * 6e6 / 8 * random.uniform(0.4, 1.8)
+    WAN_CTR['t'] = now
     out = {'interfaces': {}, 'time': now}
     for k, v in IFACES.items():
         row = dict(v)
         if k == 'wan':
-            row['bytes received'] = str(int(v['bytes received']) + int(grow(x) * 40e6 / 8))
-            row['bytes transmitted'] = str(int(v['bytes transmitted']) + int(grow_up(x) * 6e6 / 8))
+            row['bytes received'] = str(int(v['bytes received']) + int(WAN_CTR['rx']))
+            row['bytes transmitted'] = str(int(v['bytes transmitted']) + int(WAN_CTR['tx']))
         out['interfaces'][k] = row
     return out
 

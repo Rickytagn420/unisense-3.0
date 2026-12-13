@@ -865,3 +865,46 @@ div {
 @media (prefers-reduced-motion: reduce) {
   .usi-orb::before, .usi-orb::after, .usi-live-dot, .usi-hour i { animation: none !important; }
 }
+
+// UniSense Dashboard: sections (chosen with the card's gear) and the System section
+.usd-sec { display: flex; flex-direction: column; gap: 12px; }
+.usd-sec[hidden] { display: none; }
+.usd-sec + .usd-sec { padding-top: 12px; border-top: 1px solid var(--us-line-2, var(--us-line)); }
+.usd-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  > span:first-child { display: inline-flex; align-items: center; gap: 7px; margin-right: auto; color: var(--us-text-2); font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+  > span:first-child .fa { color: var(--us-accent); } }
+.usd-chip { padding: 3px 9px; border-radius: 999px; background: var(--us-surface-2); color: var(--us-text-2); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.usd-chip[hidden] { display: none; }
+a.usd-chip:hover { color: var(--us-accent); }
+.usd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.usd-tile {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--us-surface-2);
+  transition: background-color .15s ease, transform .15s ease;
+  &:hover, &:focus-visible { background: var(--us-surface-3); transform: translateY(-1px); }
+  > b { color: var(--us-heading); font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.1; }
+  > b small { margin-left: 1px; color: var(--us-text-3); font-size: 13px; font-weight: 600; }
+  > span { overflow: hidden; color: var(--us-text-2); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+}
+.usd-top { display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  small { color: var(--us-text-3); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; } }
+.usd-temp { padding: 1px 7px; border-radius: 999px; background: var(--us-ok-soft); color: var(--us-ok-text); font-size: 11px; font-weight: 700; }
+.usd-temp[hidden] { display: none; }
+.usd-temp.is-warm { background: var(--us-warn-soft); color: var(--us-warn-text); }
+.usd-temp.is-hot { background: var(--us-crit-soft); color: var(--us-crit-text); }
+.usd-spark { display: block; width: 100%; height: 34px; --usg-dl: var(--us-accent); }
+.usd-cpu.is-hot { --usg-dl: var(--us-crit); }
+.usd-bar { position: relative; display: flex; height: 8px; margin: 6px 0 4px; overflow: hidden; border-radius: 4px; background: var(--us-surface-3);
+  > i { display: block; height: 100%; background: var(--us-accent); transition: width .8s cubic-bezier(.2, .8, .2, 1); }
+  > i.is-arc { background: color-mix(in srgb, var(--us-accent) 40%, transparent); }
+  > i.is-hot { background: var(--us-crit); } }
+.usd-sensors { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+.usd-sensor { display: grid; grid-template-columns: minmax(0, 1fr) 46px 32px; align-items: center; gap: 6px; font-size: 11.5px;
+  em { overflow: hidden; color: var(--us-text-2); font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+  b { color: var(--us-heading); font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+  .usd-tbar { display: block; height: 5px; overflow: hidden; border-radius: 3px; background: var(--us-surface-3); }
+  .usd-tbar > i { display: block; height: 100%; border-radius: 3px; background: var(--us-ok); transition: width .8s ease; }
+  &.is-warm .usd-tbar > i { background: var(--us-warn); }
+  &.is-hot .usd-tbar > i { background: var(--us-crit); }
+  &.is-hot b { color: var(--us-crit-text); } }
+.usd-none { color: var(--us-text-3); font-size: 12px; }
+.usi-hero.is-online { --usi-c: var(--us-ok); }

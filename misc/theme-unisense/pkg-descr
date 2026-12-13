@@ -33,6 +33,14 @@ or email.
 Plugin Changelog
 ================
 
+1.18
+
+* Dashboard: the Internet card becomes the UniSense Dashboard, with a System
+  section (CPU, memory, disk, temperatures, swap, load) and a gear to choose
+  sections and the graph style
+* Live graphs show the true samples (spikes), every second
+* Internet: gateways without monitoring show Online instead of a grade
+
 1.17
 
 * Dashboard: a new Internet card: health, live speed graph, the last 24 hours

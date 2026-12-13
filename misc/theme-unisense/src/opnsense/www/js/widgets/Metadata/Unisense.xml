@@ -60,9 +60,33 @@
         <endpoints>
             <endpoint>/api/unisense/internet/status</endpoint>
             <endpoint>/api/diagnostics/traffic/interface</endpoint>
+            <endpoint>/api/diagnostics/system/system_resources</endpoint>
+            <endpoint>/api/diagnostics/cpu_usage/stream</endpoint>
         </endpoints>
         <translations>
-            <title>UniSense Internet</title>
+            <title>UniSense Dashboard</title>
+            <g_online>Online</g_online>
+            <notMonitored>gateway monitoring is off</notMonitored>
+            <turnOnMonitor>turn on gateway monitoring</turnOnMonitor>
+            <sections>Show</sections>
+            <secInternet>Internet</secInternet>
+            <secSystem>System: CPU, memory, disk, temperatures</secSystem>
+            <secFirewall>Firewall</secFirewall>
+            <graphStyle>Speed graph</graphStyle>
+            <styleSpikes>Spikes</styleSpikes>
+            <styleBars>Bars</styleBars>
+            <styleSmooth>Smooth</styleSmooth>
+            <system>System</system>
+            <cpu>CPU</cpu>
+            <memory>Memory</memory>
+            <disk>Disk</disk>
+            <temps>Temperatures</temps>
+            <noSensors>No sensors</noSensors>
+            <swap>Swap</swap>
+            <user>user</user>
+            <sys>system</sys>
+            <intr>interrupt</intr>
+            <loadAvg>load</loadAvg>
             <g_excellent>Excellent</g_excellent>
             <g_good>Good</g_good>
             <g_unstable>Unstable</g_unstable>

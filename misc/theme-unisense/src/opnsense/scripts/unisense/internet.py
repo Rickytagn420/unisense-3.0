@@ -112,15 +112,25 @@ def gw_state(g):
     return 1
 
 
-def pick_gateway(gws, gw_addr):
-    """the gateway behind the default route; else the best monitored one"""
+def monitored(g):
+    """dpinger answers for it (a gateway with monitoring off reports "~")"""
+    return bool(g) and num(g.get('delay')) is not None
+
+
+def pick_gateway(gws, gw_addr, dev=''):
+    """the gateway behind the default route (same address); else the best one: not down,
+    monitored, IPv4 when the default route is IPv4"""
     if not isinstance(gws, dict) or not gws:
         return None
     rows = [dict(v, name=k) for k, v in gws.items() if isinstance(v, dict)]
     for g in rows:
         if gw_addr and str(g.get('address', '')) == gw_addr:
             return g
-    rows.sort(key=lambda g: (gw_state(g), num(g.get('delay')) is None, ':' in str(g.get('address', '')), num(g.get('delay')) or 0))
+    v4 = [g for g in rows if ':' not in str(g.get('address', ''))]
+    rows.sort(key=lambda g: (gw_state(g) == 2, not monitored(g), ':' in str(g.get('address', '')),
+                             gw_state(g), num(g.get('delay')) or 0))
+    if gw_addr and ':' not in gw_addr and v4:
+        rows.sort(key=lambda g: ':' in str(g.get('address', '')))
     return rows[0] if rows else None
 
 
@@ -232,7 +242,7 @@ def cmd_sample():
         except OSError:
             return
         dev, gw_addr = default_route()
-        gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr)
+        gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr, dev)
         stats = pf_stats()
         d = load()
         cur, _limit, _ins = pf_states(stats)
@@ -241,7 +251,7 @@ def cmd_sample():
 
 
 # ----------------------------------------------------------------- status
-HEALTH = ('excellent', 'good', 'unstable', 'down')
+HEALTH = ('excellent', 'good', 'online', 'unstable', 'down')
 
 
 def grade(state, delay, loss, jitter=None):
@@ -252,6 +262,8 @@ def grade(state, delay, loss, jitter=None):
         return 'down'
     if state == 1:
         return 'unstable'
+    if delay is None and loss is None:
+        return 'online'                 # up, but the gateway is not monitored: no grade
     if (loss or 0) >= 1 or (delay is not None and delay >= 100):
         return 'good'
     if (loss or 0) > 0 or (delay is not None and delay >= 40) or (jitter is not None and jitter >= 15):
@@ -323,7 +335,7 @@ def summarise(d, now, live=None):
 def cmd_status():
     now = time.time()
     dev, gw_addr = default_route()
-    gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr)
+    gw = pick_gateway(run_json(['/usr/local/bin/php', GW_STATUS]), gw_addr, dev)
     stats = pf_stats()
     d = load()
     live = {'state': 2 if not dev else (gw_state(gw) if gw else 0),
@@ -332,7 +344,8 @@ def cmd_status():
     out = summarise(d, now, live)
     key, name = wan_key(dev)
     out['wan'] = {'dev': dev, 'if': key, 'name': name, 'gateway': gw.get('name') if gw else '',
-                  'address': gw.get('address') if gw else gw_addr}
+                  'address': gw.get('address') if gw else gw_addr, 'monitored': monitored(gw),
+                  'status': (gw.get('status_translated') or gw.get('status')) if gw else ''}
     cur, limit, ins = pf_states(stats)
     out['firewall'] = {'states': cur, 'limit': limit, 'new_per_s': ins, 'blocked_24h': out['day']['blocked'],
                        'pf_since': ((stats.get('info') or {}).get('uptime') or '')}
