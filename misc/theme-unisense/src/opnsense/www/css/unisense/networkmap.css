@@ -229,7 +229,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  width: 224px;
+  width: 236px;
   height: 66px;
   min-height: 0;
   padding: 0 10px 0 7px;
@@ -1294,8 +1294,9 @@
   gap: 5px;
   min-width: 0;
   margin-top: 7px;
-  font-size: 10px;
+  font-size: 9.5px;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
   line-height: 1;
 }
 .usn-nodes .usn-tile-use { position: absolute; left: 7px; right: 7px; bottom: 6px; margin: 0; }
@@ -1312,7 +1313,7 @@
   background: var(--usn-surface-2, var(--usn-surface-3));
   white-space: nowrap;
 }
-.usn-use em { margin-right: 1px; color: var(--usn-text-3); font-size: 9px; font-style: normal; font-weight: 700; text-transform: uppercase; }
+.usn-use em { margin-right: 1px; color: var(--usn-text-3); font-size: 8.5px; font-style: normal; font-weight: 700; text-transform: uppercase; }
 .usn-use-dl { color: var(--usn-accent); font-weight: 650; }
 .usn-use-ul { color: var(--usn-ok-text, var(--usn-ok)); font-weight: 650; }
 .usn-tile.is-offline .usn-use { background: transparent; }

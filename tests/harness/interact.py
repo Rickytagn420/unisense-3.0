@@ -359,8 +359,11 @@ def main():
             const r = t.getBoundingClientRect(), c = t.closest('.usn-tile').getBoundingClientRect();
             return { n: document.querySelectorAll('.usn-tile .usn-tile-use').length, text: t.innerText.replace(/\\s+/g, ' '),
                      inside: r.bottom <= c.bottom && r.left >= c.left && r.right <= c.right,
-                     clipped: [...t.querySelectorAll('.usn-use')].some(x => x.scrollWidth > x.clientWidth + 1), title: t.querySelector('.is-all').title }; })()""")
-        check(use['n'] == tiles and '24 H' in use['text'].upper() and 'ALL' in use['text'].upper() and '↓' in use['text'] and use['inside'] and not use['clipped']
+                     clipped: [...document.querySelectorAll('.usn-tile .usn-use')].some(x => x.scrollWidth > x.clientWidth + 1),
+                     wide: (() => { const x = t.querySelector('.is-all'); x.style.fontFamily = 'Verdana, DejaVu Sans, sans-serif';
+                         const w = x.scrollWidth > x.clientWidth + 1; x.style.fontFamily = ''; return w; })(),
+                     title: t.querySelector('.is-all').title }; })()""")
+        check(use['n'] == tiles and '24 H' in use['text'].upper() and 'ALL' in use['text'].upper() and '↓' in use['text'] and use['inside'] and not use['clipped'] and not use['wide']
               and 'since' in use['title'], f"every device shows its Internet data, 24 hours and all time, inside its card {use}")
         check(pg.locator('#usn img').count() == 0 and 'onerror' in pg.inner_text('#usn'), 'hostnames are escaped (no HTML injection)')
         check(pg.locator('[data-mac="00:0d:b9:aa:00:01"]').count() == 0, "the firewall's own interfaces are not listed")

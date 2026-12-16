@@ -1275,7 +1275,7 @@
      * each under a small heading. Drawn on a plain canvas that pans (drag) and zooms (wheel,
      * pinch, buttons), so a big network still has room; phones get a vertical tree instead.
      */
-    var NODE_W = 224, NODE_H = 66, COL = 300, ROW = 86, HEAD = 0.62, PAD = 28;
+    var NODE_W = 236, NODE_H = 66, COL = 312, ROW = 86, HEAD = 0.62, PAD = 28;
     /* the two drawn devices: a label on top, the drawing under it */
     var HW_HEAD = 54, GW_W = 196, GW_H = HW_HEAD + 80, FW_W = 240, FW_H = HW_HEAD + 90;
     var LANE_GAP = 9;          /* px between the cables running under the firewall */
