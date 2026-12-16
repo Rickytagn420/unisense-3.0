@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.20.1
+
+* Traffic Map: dotted connection lines
+* Dashboard: the card shows the installed UniSense version right after an update
+
 1.20
 
 * Network Map: Internet data per device, the last 24 hours and all time

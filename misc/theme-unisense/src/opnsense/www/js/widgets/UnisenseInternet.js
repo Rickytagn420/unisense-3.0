@@ -463,7 +463,7 @@ export default class UnisenseInternet extends BaseWidget {
         }
         const st = U.state() || {};
         const v = U.view();
-        ver.text(st.current || '–');
+        ver.text((window.UniSense && window.UniSense.version) || st.current || '–');
         box.removeClass('is-new is-busy is-ok is-bad');
         btn.prop('hidden', true).removeClass('is-confirm');
         if (v.mode === 'available' || v.mode === 'confirm') {

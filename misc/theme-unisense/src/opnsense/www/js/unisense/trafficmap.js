@@ -700,11 +700,13 @@
             c.save();
             clipToMap(c);
             c.strokeStyle = S.colors.dl;
+            /* dotted lines: round caps on zero-length dashes draw a row of dots */
             c.lineCap = 'round';
+            c.setLineDash([0, 5.5]);
             Object.keys(groups).forEach(function (key) {
                 var parts = key.split('|');
-                c.lineWidth = +parts[0];
-                c.globalAlpha = +parts[1];
+                c.lineWidth = +parts[0] + 1.3;
+                c.globalAlpha = Math.min(0.9, +parts[1] * 2.2);
                 c.beginPath();
                 groups[key].forEach(function (k) {
                     c.moveTo(k.x0, k.y0);
@@ -712,6 +714,7 @@
                 });
                 c.stroke();
             });
+            c.setLineDash([]);
             c.restore();
         }
         var h = homeXY();

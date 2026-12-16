@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.20.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.20.1';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1355,7 +1355,8 @@
             if (!force) {
                 try {
                     var c = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-                    if (c && c.s && Date.now() - c.t < 3 * 3600 * 1000 && !c.s.running) {
+                    /* a copy from before an update (another version installed since) is stale */
+                    if (c && c.s && Date.now() - c.t < 3 * 3600 * 1000 && !c.s.running && c.s.current === VERSION) {
                         state = c.s;
                         emit();
                         return Promise.resolve(state);
@@ -2041,6 +2042,7 @@
             }
         },
         shieldBadge: shieldBadge,
+        version: VERSION,
         update: Updater
     };
 })();

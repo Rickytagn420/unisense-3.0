@@ -223,6 +223,19 @@ def main():
         ctx.close()
         urllib_post('/__update')
 
+        # after an update the tab may still hold the old version's answer: it is thrown away
+        ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
+        ctx.add_init_script("""try { sessionStorage.setItem('unisense-update', JSON.stringify({ t: Date.now(), s: { ok: true, current: '1.0.0',
+            latest: '1.0.0', available: false, auto: true } })); } catch (e) {}""")
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/dashboard.html')
+        pg.wait_for_function("/\\d/.test((document.querySelector('.usi [data-usd=uni-ver]') || {}).textContent || '')", timeout=15000)
+        pg.wait_for_timeout(1500)
+        vv = pg.evaluate("[document.querySelector('.usi [data-usd=uni-ver]').textContent, window.UniSense.version, document.querySelector('.usi [data-usd=uni-sub]').textContent]")
+        check(vv[0] == vv[1] and vv[0] != '1.0.0' and 'available' in vv[2], f'a saved answer from before an update is not shown: the card has the installed version {vv}')
+        ctx.close()
+        urllib_post('/__update')
+
         # Network Map strip: all time and latency
         ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
         pg = ctx.new_page(); errs = []; watch(pg, errs)
