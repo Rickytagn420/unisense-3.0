@@ -261,6 +261,8 @@ curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://raw.githubuserconten
 
 ## Network Map
 
+Every device card shows its **Internet data**: the last 24 hours and all time, download and upload. UniSense counts it per device from the firewall's connection table (read every minute, matched to devices by MAC address); traffic between your own devices isn't counted.
+
 **Lobby → Network Map** shows your network the way a controller does: a live topology, read left to right.
 
 - **The chain:** the Internet (your WAN, its public address, the gateway's status and latency), then the firewall, shown as what it is to your devices: the gateway of your networks (10.10.0.1/24, with total traffic), then the devices. Every device has its own wire, with live download and upload under it. Networks with no devices (an empty bridge port) aren't drawn; with devices on more than one network (VLANs) they come in groups, each under a small heading with its subnet, count and traffic. Turn off **Group by network** for one list instead: every device straight from the firewall, its network named on its card.
@@ -296,6 +298,8 @@ Access is a normal privilege, **Lobby: Network Map**, so you can grant it to oth
 ---
 
 ## Traffic Map
+
+The map is a fine grid of dots: countries with traffic light up in the accent colour (home in green, blocked in red), and it is never taller than 640 pixels, however big the screen.
 
 **Lobby → Traffic Map** shows which countries your network is talking to, live.
 

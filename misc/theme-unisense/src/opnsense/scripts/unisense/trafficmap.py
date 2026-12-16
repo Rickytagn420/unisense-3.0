@@ -50,6 +50,8 @@ ZONE_TAB = os.environ.get('UNISENSE_ZONE_TAB', '/usr/share/zoneinfo/zone.tab')
 HISTORY_FILE = os.environ.get('UNISENSE_HISTORY', os.path.join(DB_DIR, 'trafficmap-history.json'))
 HISTORY_FLUSH = int(os.environ.get('UNISENSE_HISTORY_FLUSH', '60'))  # seconds between writes
 HISTORY_KEEP = 90 * 86400   # forget countries not seen for 90 days
+DEVICES_FILE = os.environ.get('UNISENSE_DEVICES', os.path.join(DB_DIR, 'devices-usage.json'))
+DEVICES_KEEP = 180 * 86400  # forget devices not seen for 180 days
 
 # record layouts (big-endian, so byte order == numeric order)
 GEO4 = struct.Struct('>II2s')            # start, end, country
@@ -480,6 +482,7 @@ def snapshot():
     dt = now - prev_ts if prev_ts else 0
     valid = 0.5 < dt < 120
     pending = prev.get('p', {})          # history not yet written to disk
+    dpend = prev.get('d', {})            # per LAN address, not yet written to disk
     flushed = prev.get('f', 0)
 
     countries = {}
@@ -500,6 +503,13 @@ def snapshot():
                 dup = gout * 8.0 / dt
         else:
             gin, gout, new = down, up, 1
+        if gin or gout:
+            ip = split_addr(key.split('|')[1])[0]
+            dv = dpend.get(ip)
+            if dv is None:
+                dv = dpend[ip] = [0, 0]
+            dv[0] += gin
+            dv[1] += gout
         if look.ready and (gin or gout or new):
             h = pending.get(cc)
             if h is None:
@@ -534,12 +544,92 @@ def snapshot():
     if now - flushed >= HISTORY_FLUSH:
         if merge_history(pending, seen if look.ready else [], now):
             pending, flushed = {}, now
+            if merge_devices(dpend, now):
+                dpend = {}
     try:
         write_atomic(CACHE_FILE, json.dumps({'ts': now, 'c': {k: v[:2] for k, v in conns.items()},
-                                             'p': pending, 'f': flushed, 's': seen}))
+                                             'p': pending, 'd': dpend, 'f': flushed, 's': seen}))
     except OSError:
         pass
     return now, dt, valid, countries, totals, own, look
+
+
+# ---------------------------------------------------- data per device
+def neighbours():
+    """LAN address -> MAC, from the ARP and NDP tables"""
+    out = {}
+    for cmd, rx in ((['/usr/sbin/arp', '-an'], r'\(([0-9.]+)\) at ([0-9a-f:]{17})'),
+                    (['/usr/sbin/ndp', '-an'], r'^([0-9a-f:]+)(?:%\S+)?\s+([0-9a-f:]{17})\s')):
+        try:
+            text = subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        for line in text.split('\n'):
+            m = re.search(rx, line.strip().lower())
+            if m:
+                out[m.group(1)] = m.group(2)
+    return out
+
+
+def load_devices():
+    d = load_json(DEVICES_FILE, {})
+    if not isinstance(d, dict) or not isinstance(d.get('m'), dict):
+        d = {'since': 0, 'm': {}}
+    return d
+
+
+def add_device_bytes(d, pend, now, macs):
+    """pend {ip: [down, up]} into hourly buckets and an all-time total per MAC
+    (an address without a known MAC is kept under 'ip:<address>')"""
+    if not d.get('since'):
+        d['since'] = int(now)
+    hour = int(now // 3600 * 3600)
+    for ip, (down, up) in pend.items():
+        if not (down or up):
+            continue
+        key = macs.get(ip.lower()) or 'ip:' + ip
+        e = d['m'].get(key)
+        if e is None:
+            e = d['m'][key] = {'t': [0, 0], 'h': [], 'f': int(now), 'l': int(now), 'ip': ip}
+        e['t'][0] += int(down)
+        e['t'][1] += int(up)
+        e['l'] = int(now)
+        e['ip'] = ip
+        if e['h'] and e['h'][-1][0] == hour:
+            e['h'][-1][1] += int(down)
+            e['h'][-1][2] += int(up)
+        else:
+            e['h'].append([hour, int(down), int(up)])
+        e['h'] = [b for b in e['h'] if b[0] > now - 25 * 3600]
+    d['m'] = {k: e for k, e in d['m'].items() if now - e.get('l', 0) < DEVICES_KEEP}
+    return d
+
+
+def merge_devices(pend, now):
+    if not pend:
+        return True
+    d = add_device_bytes(load_devices(), pend, now, neighbours())
+    try:
+        os.makedirs(os.path.dirname(DEVICES_FILE), exist_ok=True)
+        write_atomic(DEVICES_FILE, json.dumps(d, separators=(',', ':')))
+        return True
+    except OSError:
+        return False
+
+
+def device_usage(d, now):
+    """what the Network Map shows: the last 24 hours and all time, per MAC"""
+    out = {}
+    for key, e in (d.get('m') or {}).items():
+        day = [b for b in e.get('h', []) if b[0] > now - 24 * 3600 - 3600 and b[0] + 3600 > now - 24 * 3600]
+        out[key] = {'day': [sum(b[1] for b in day), sum(b[2] for b in day)], 'all': list(e.get('t', [0, 0])),
+                    'first': e.get('f'), 'last': e.get('l'), 'ip': e.get('ip', '')}
+    return {'ok': True, 'now': int(now), 'since': d.get('since') or None, 'devices': out}
+
+
+def cmd_devices():
+    print(json.dumps(device_usage(load_devices(), time.time()), separators=(',', ':')))
+    return 0
 
 
 def merge_history(pending, seen, now):
@@ -772,6 +862,8 @@ if __name__ == '__main__':
         sys.exit(cmd_reset())
     elif cmd == 'conns':
         sys.exit(cmd_conns(sys.argv[2] if len(sys.argv) > 2 else ''))
+    elif cmd == 'devices':
+        sys.exit(cmd_devices())
     elif cmd == 'status':
         sys.exit(cmd_status())
     print('usage: trafficmap.py update [--force] | flows | conns CC | sample | history | reset | status')

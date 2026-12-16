@@ -146,6 +146,23 @@
         return (i === 0 ? Math.round(bits) : bits.toFixed(bits >= 100 ? 0 : 1)) + units[i];
     }
 
+    /* bytes, short: 812K, 4.3M, 1.2G, 2.1T */
+    function fmtBytesShort(b) {
+        b = +b || 0;
+        var units = ['B', 'K', 'M', 'G', 'T'];
+        var i = 0;
+        while (b >= 1000 && i < units.length - 1) {
+            b /= 1000;
+            i++;
+        }
+        return (i === 0 ? Math.round(b) : b.toFixed(b >= 10 ? 0 : 1)) + units[i];
+    }
+
+    /* bytes, long: 812 B, 4.3 MB, 1.2 GB */
+    function fmtBytesLong(b) {
+        return fmtBytesShort(b).replace(/^([\d.]+)([KMGT]?)B?$/, function (m, n, u) { return n + ' ' + u + 'B'; });
+    }
+
     /*
      * Write markup only when it changed: periodic refreshes then cost nothing
      * when the network is unchanged, and hover/focus stay where they are.
@@ -305,8 +322,14 @@
             fetchJson('/api/unisense/networkmap/search_device'),
             S.system ? Promise.resolve(S.system) : fetchJson('/api/diagnostics/system/system_information'),
             fetchJson('/api/unisense/profiles/blocked'),
-            fetchJson('/api/unisense/networkmap/ports')
+            fetchJson('/api/unisense/networkmap/ports'),
+            fetchJson('/api/unisense/networkmap/usage', 30000)
         ]).then(function (res) {
+            /* Internet data per device (24 hours, all time); kept when one poll fails */
+            if (res[10] && res[10].ok && res[10].devices) {
+                S.usage = res[10].devices;
+                S.usageSince = res[10].since || 0;
+            }
             var ifRows = rows(res[0]);
             if (!res[0] || (!ifRows.length && !rows(res[2]).length)) {
                 S.failed = !S.loaded;
@@ -1200,6 +1223,22 @@
             '<i class="fa ' + (blocked ? 'fa-lock' : 'fa-lock-open') + '" aria-hidden="true"></i></button>';
     }
 
+    /* the row at the bottom of a device: Internet data in the last 24 hours and all time */
+    function useHtml(mac) {
+        if (!S.usage) {
+            return '';
+        }
+        var u = S.usage[mac] || { day: [0, 0], all: [0, 0] };
+        var cell = function (cls, name, v, tip) {
+            return '<span class="usn-use ' + cls + '" title="' + esc(tip) + '"><em>' + esc(name) + '</em>' +
+                '<span class="usn-use-dl">↓' + esc(fmtBytesShort(v[0])) + '</span><span class="usn-use-ul">↑' + esc(fmtBytesShort(v[1])) + '</span></span>';
+        };
+        var since = u.first || S.usageSince;
+        return cell('is-day', t('use24', '24 h'), u.day || [0, 0], t('use24Tip', 'Internet data, the last 24 hours') + ': ↓ ' + fmtBytesLong((u.day || [])[0]) + '  ↑ ' + fmtBytesLong((u.day || [])[1])) +
+            cell('is-all', t('useAll', 'All'), u.all || [0, 0], t('useAllTip', 'Internet data since') + ' ' +
+                (since ? new Date(since * 1000).toLocaleDateString() : '') + ': ↓ ' + fmtBytesLong((u.all || [])[0]) + '  ↑ ' + fmtBytesLong((u.all || [])[1]));
+    }
+
     function tile(d, up, pos, fold) {
         var k = iconKey(d);
         var blocked = !!S.blocked[d.mac];
@@ -1224,6 +1263,7 @@
             '</span>' +
             '<span class="usn-tile-meta">' + (blocked ? esc(d.ips[0] || d.mac) : (meta || esc(d.mac))) + '</span></span>' +
             '<span class="usn-tile-rate"></span>' + lockButton(d, blocked) + (fold || '') +
+            (S.usage ? '<span class="usn-tile-use">' + useHtml(d.mac) + '</span>' : '') +
             '</div>';
     }
 
@@ -1235,7 +1275,7 @@
      * each under a small heading. Drawn on a plain canvas that pans (drag) and zooms (wheel,
      * pinch, buttons), so a big network still has room; phones get a vertical tree instead.
      */
-    var NODE_W = 204, NODE_H = 46, COL = 280, ROW = 66, HEAD = 0.62, PAD = 28;
+    var NODE_W = 224, NODE_H = 66, COL = 300, ROW = 86, HEAD = 0.62, PAD = 28;
     /* the two drawn devices: a label on top, the drawing under it */
     var HW_HEAD = 54, GW_W = 196, GW_H = HW_HEAD + 80, FW_W = 240, FW_H = HW_HEAD + 90;
     var LANE_GAP = 9;          /* px between the cables running under the firewall */
@@ -2729,6 +2769,11 @@
                 [t('ip', 'IP address'), d.ips.length ? d.ips.map(esc).join('<br>') : '&mdash;'],
                 [t('mac', 'MAC address'), '<code>' + esc(mac) + '</code>'],
                 [t('vendor', 'Vendor'), esc(d.vendor) || '&mdash;'],
+                [t('data24', 'Data, 24 h'), S.usage ? '↓ ' + esc(fmtBytesLong(((S.usage[mac] || {}).day || [0])[0])) + ' · ↑ ' +
+                    esc(fmtBytesLong(((S.usage[mac] || {}).day || [0, 0])[1])) : '&mdash;'],
+                [t('dataAll', 'Data, all time'), S.usage ? '↓ ' + esc(fmtBytesLong(((S.usage[mac] || {}).all || [0])[0])) + ' · ↑ ' +
+                    esc(fmtBytesLong(((S.usage[mac] || {}).all || [0, 0])[1])) +
+                    ((S.usage[mac] || {}).first ? ' <small>' + esc(t('since', 'since') + ' ' + new Date(S.usage[mac].first * 1000).toLocaleDateString()) + '</small>' : '') : '&mdash;'],
                 [t('hostname', 'Hostname'), esc(d.hostname) || '&mdash;'],
                 [t('network', 'Network'), esc(net ? net.name : d.ifname) || '&mdash;'],
                 [t('via', 'Connected via'), up && S.devices[up] ? '<a href="#" data-usn-goto="' + esc(up) + '">' + esc(label(S.devices[up])) + '</a>' :

@@ -289,7 +289,17 @@
             /* a wide box shows more than one world: faded copies left and right, so the
                map fills the width and lines across the Pacific reach the other side */
             var landId = 'utm-land-' + Math.random().toString(36).slice(2, 8);
-            svg.innerHTML = '<g class="utm-wrap" aria-hidden="true"><use href="#' + landId + '" x="' + (-S.world.w) + '"></use>' +
+            /* the land is a fine grid of dots over a faint fill: one pattern per kind
+               (no traffic, five levels of traffic, home, blocked), picked by CSS */
+            var kinds = ['0', '1', '2', '3', '4', '5', 'home', 'blocked'];
+            var defs = '<defs>' + kinds.map(function (k) {
+                return '<pattern id="' + landId + '-p' + k + '" class="utm-pat is-' + k + '" width="4.2" height="4.2" patternUnits="userSpaceOnUse">' +
+                    '<rect class="utm-pat-bg" width="4.2" height="4.2"></rect><circle class="utm-pat-dot" cx="2.1" cy="2.1" r="1.22"></circle></pattern>';
+            }).join('') + '</defs>';
+            kinds.forEach(function (k) {
+                svg.style.setProperty('--utm-p' + k, 'url(#' + landId + '-p' + k + ')');
+            });
+            svg.innerHTML = defs + '<g class="utm-wrap" aria-hidden="true"><use href="#' + landId + '" x="' + (-S.world.w) + '"></use>' +
                 '<use href="#' + landId + '" x="' + S.world.w + '"></use></g>' +
                 '<g class="utm-countries" id="' + landId + '">' + paths.join('') + '</g><g class="utm-dots">' + dots.join('') + '</g>';
             S.pathEls = {};

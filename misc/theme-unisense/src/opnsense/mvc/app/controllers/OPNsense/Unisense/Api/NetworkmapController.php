@@ -57,6 +57,15 @@ class NetworkmapController extends ApiMutableModelControllerBase
         return is_array($out) ? $out : ['ports' => [], 'macs' => []];
     }
 
+    /**
+     * Internet data per device: the last 24 hours and all time, by MAC
+     */
+    public function usageAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap usage')), true);
+        return is_array($out) ? $out : ['ok' => false, 'devices' => []];
+    }
+
     public function getDeviceAction($uuid = null)
     {
         return $this->getBase('device', 'devices.device', $uuid);

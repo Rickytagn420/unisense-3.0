@@ -325,7 +325,7 @@ ${d%/}"
 
 validate_tree() {
 	for f in www/themes/unisense/build/css/main.css www/themes/unisense/build/js/theme.js \
-	    www/themes/unisense/build/images/default-logo.svg www/themes/unisense/build/images/favicon.png \
+	    www/themes/unisense/build/images/default-logo.svg www/themes/unisense/build/images/default-logo-light.svg www/themes/unisense/build/images/favicon.png \
 	    www/themes/unisense/VERSION www/js/unisense/networkmap.js www/css/unisense/networkmap.css \
 	    mvc/app/models/OPNsense/Unisense/NetworkMap.xml mvc/app/views/OPNsense/Unisense/networkmap.volt \
 	    scripts/unisense/settheme.php scripts/unisense/setup_cron.php scripts/unisense/trafficmap.py \

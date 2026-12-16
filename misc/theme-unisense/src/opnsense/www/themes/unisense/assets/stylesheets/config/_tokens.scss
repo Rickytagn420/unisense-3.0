@@ -170,9 +170,27 @@
     :root:not([data-us-theme="light"]) { @include us-tokens-dark; }
   }
   :root[data-us-theme="dark"] { @include us-tokens-dark; }
-  // dark rail: also in dark during dark mode
+  // dark rail (sign-in page): also in dark during dark mode
   :root[data-us-theme="dark"] { --us-rail: #0f1113; --us-rail-2: #16181b; }
   @media (prefers-color-scheme: dark) {
     :root:not([data-us-theme="light"]) { --us-rail: #0f1113; --us-rail-2: #16181b; }
+  }
+  // the sidebar: light and frosted in light mode, graphite in dark (macOS style)
+  :root {
+    --us-side: #f3f3f6; --us-side-2: #ffffff; --us-side-hover: rgba(0, 0, 0, .055); --us-side-press: rgba(0, 0, 0, .09);
+    --us-side-text: #1d1d1f; --us-side-text-2: #6e6e73; --us-side-text-hi: #000000; --us-side-line: rgba(0, 0, 0, .085);
+    --us-side-active: var(--us-accent); --us-side-active-text: #ffffff; --us-side-shadow: 0 8px 28px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .1);
+  }
+  :root[data-us-theme="dark"] {
+    --us-side: #1c1c1e; --us-side-2: #2c2c2e; --us-side-hover: rgba(255, 255, 255, .07); --us-side-press: rgba(255, 255, 255, .11);
+    --us-side-text: #e5e5ea; --us-side-text-2: #98989d; --us-side-text-hi: #ffffff; --us-side-line: rgba(255, 255, 255, .08);
+    --us-side-active: var(--us-accent); --us-side-active-text: #ffffff; --us-side-shadow: 0 10px 32px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-us-theme="light"]) {
+    --us-side: #1c1c1e; --us-side-2: #2c2c2e; --us-side-hover: rgba(255, 255, 255, .07); --us-side-press: rgba(255, 255, 255, .11);
+    --us-side-text: #e5e5ea; --us-side-text-2: #98989d; --us-side-text-hi: #ffffff; --us-side-line: rgba(255, 255, 255, .08);
+    --us-side-active: var(--us-accent); --us-side-active-text: #ffffff; --us-side-shadow: 0 10px 32px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .1);
+    }
   }
 }

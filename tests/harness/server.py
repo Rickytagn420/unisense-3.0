@@ -265,6 +265,20 @@ def internet_status():
     return out
 
 
+def device_usage():
+    """Internet data per device, as trafficmap.py devices answers"""
+    now = int(time.time())
+    arp = MOCKS['/api/diagnostics/interface/get_arp']
+    out = {}
+    for i, a in enumerate(arp):
+        if a.get('expired') or a['ip'].startswith('100.') or a['mac'].startswith('00:0d:b9'):
+            continue
+        day = [(i + 1) * 731_000_000 % 9_000_000_000, (i + 1) * 61_000_000 % 900_000_000]
+        out[a['mac']] = {'day': day, 'all': [day[0] * (40 + i * 7), day[1] * (35 + i * 5)], 'first': now - (60 + i) * 86400,
+                         'last': now, 'ip': a['ip']}
+    return {'ok': True, 'now': now, 'since': now - 90 * 86400, 'devices': out}
+
+
 # UniSense updates: a newer release is out; "run" goes through running to done
 UPDATE = {'phase': 'idle', 't': 0}
 
@@ -381,6 +395,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.shield_api(path[len('/api/unisense/shield/'):])
         if path.startswith('/api/unisense/profiles/'):
             return self.profiles_api(path[len('/api/unisense/profiles/'):])
+        if path == '/api/unisense/networkmap/usage':
+            return self._json(device_usage())
         if path.startswith('/api/unisense/networkmap/'):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
         if path == '/api/unisense/internet/status':

@@ -256,11 +256,13 @@ def main():
 
     print('history (all countries ever seen)')
     hist = work / 'hist.json'
+    devs = work / 'devices.json'
     henv = dict(env, UNISENSE_FLOW_CACHE=str(work / 'cache-h.json'), UNISENSE_HISTORY=str(hist),
-                UNISENSE_HISTORY_FLUSH='0')
+                UNISENSE_HISTORY_FLUSH='0', UNISENSE_DEVICES=str(devs))
     sfile.write_text(states(1))
     base = {x['cc']: x for x in json.loads(run(['flows'], dict(henv, UNISENSE_FLOW_CACHE=str(work / 'cache-x.json'),
-                                                                UNISENSE_HISTORY=str(work / 'hist-x.json'))).stdout)['countries']}
+                                                                UNISENSE_HISTORY=str(work / 'hist-x.json'),
+                                                                UNISENSE_DEVICES=str(work / 'devices-x.json'))).stdout)['countries']}
     r = run(['sample'], henv)
     t('sample runs quietly', r.returncode == 0 and r.stdout == '', r.stdout + r.stderr)
     h = json.loads(hist.read_text())
@@ -276,6 +278,14 @@ def main():
     run(['sample'], henv)
     us4 = json.loads(hist.read_text())['c']['US']
     t('a replaced state (counters went back) counts as a new connection', us4[2] == 6 and us4[0] == us3[0] + base['US']['bytes_in'], us4)
+    print('data per device')
+    du = json.loads(run(['devices'], henv).stdout)
+    hc = json.loads(hist.read_text())['c']
+    t('every byte of the history is also counted per device (Internet traffic, by LAN address)',
+      du['ok'] and sum(x['all'][0] for x in du['devices'].values()) == sum(e[0] for e in hc.values())
+      and sum(x['all'][1] for x in du['devices'].values()) == sum(e[1] for e in hc.values()),
+      (sum(x['all'][0] for x in du['devices'].values()), sum(e[0] for e in hc.values()), hc))
+    t('the last 24 hours = all time on the first day', all(x['day'] == x['all'] for x in du['devices'].values()) and du['since'], du)
     lazy = dict(henv, UNISENSE_HISTORY_FLUSH='3600')
     sfile.write_text(states(2))
     run(['sample'], lazy)
@@ -290,6 +300,21 @@ def main():
     r = run(['reset'], lazy)
     hv = json.loads(run(['history'], lazy).stdout)
     t('reset starts afresh', json.loads(r.stdout)['ok'] and not hist.exists() and hv['countries'] == [], hv)
+
+    print('data per device: buckets, MACs, 24 hours')
+    T0 = 1_800_000_000
+    d = tm.add_device_bytes({'since': 0, 'm': {}}, {'10.10.0.20': [1000, 100], '10.10.0.99': [5, 5], '10.10.0.7': [0, 0]}, T0,
+                            {'10.10.0.20': 'aa:bb:cc:dd:ee:01'})
+    t('by MAC when the address is known, by address otherwise; idle ones skipped',
+      sorted(d['m']) == ['aa:bb:cc:dd:ee:01', 'ip:10.10.0.99'] and d['m']['aa:bb:cc:dd:ee:01']['t'] == [1000, 100], sorted(d['m']))
+    d = tm.add_device_bytes(d, {'10.10.0.21': [500, 50]}, T0 + 60, {'10.10.0.21': 'aa:bb:cc:dd:ee:01'})
+    t('a new address for the same MAC (DHCP) adds to the same device, same hour bucket',
+      d['m']['aa:bb:cc:dd:ee:01']['t'] == [1500, 150] and len(d['m']['aa:bb:cc:dd:ee:01']['h']) <= 2, d['m']['aa:bb:cc:dd:ee:01'])
+    d = tm.add_device_bytes(d, {'10.10.0.21': [7, 7]}, T0 + 30 * 3600, {'10.10.0.21': 'aa:bb:cc:dd:ee:01'})
+    u = tm.device_usage(d, T0 + 30 * 3600)['devices']['aa:bb:cc:dd:ee:01']
+    t('a day later: 24 hours forgets the old hours, all time keeps them', u['day'] == [7, 7] and u['all'] == [1507, 157], u)
+    d = tm.add_device_bytes(d, {'10.10.0.21': [1, 1]}, T0 + 200 * 86400, {})
+    t('devices not seen for 180 days are forgotten', 'ip:10.10.0.99' not in d['m'], sorted(d['m']))
 
     print('robustness')
     sfile.write_text('garbage line\n  age broken\nall tcp 1.2.3.4\n')

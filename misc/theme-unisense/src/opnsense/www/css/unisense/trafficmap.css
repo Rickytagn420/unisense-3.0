@@ -272,8 +272,13 @@
   position: relative;
   width: 100%;
   aspect-ratio: 1000 / 449;     /* replaced by the map's own size from worldmap.json */
-  max-height: 72vh;
-  background: var(--utm-surface);
+  max-height: min(70vh, 640px);
+  background:
+    radial-gradient(60% 80% at 50% 45%, color-mix(in srgb, var(--utm-accent) 5%, transparent), transparent 70%),
+    var(--utm-surface);
+  /* the edges fade out: the copies of the world on wide screens melt into the card */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent);
 }
 .utm-svg,
 .utm-canvas {
@@ -285,30 +290,46 @@
 .utm-canvas { pointer-events: none; }
 /* the copies of the world on wide screens: drawn outside the map's own box, faded, not clickable */
 .utm-svg { overflow: visible; }
-.utm-wrap { opacity: .55; pointer-events: none; }
-.utm-wrap use { fill: var(--utm-land); stroke: var(--utm-border); stroke-width: .5; stroke-linejoin: round; }
+.utm-wrap { opacity: .5; pointer-events: none; }
+.utm-wrap use { fill: var(--utm-p0, var(--utm-land)); }
 /* the map, the arcs and the particles each sit on their own layer: a canvas
    frame never repaints the map, and nothing inside affects the page layout */
 .utm-mapbox { contain: layout paint; }
 .utm-svg { will-change: transform; }
 
 .utm-svg path {
-  fill: var(--utm-land);
-  stroke: var(--utm-border);
-  stroke-width: .5;
+  fill: var(--utm-p0, var(--utm-land));
+  stroke: transparent;
+  stroke-width: .6;
   stroke-linejoin: round;
   cursor: default;
+  transition: stroke .15s linear;
 }
-.utm-svg path[data-l="1"] { fill: color-mix(in srgb, var(--utm-accent) 18%, var(--utm-land)); }
-.utm-svg path[data-l="2"] { fill: color-mix(in srgb, var(--utm-accent) 32%, var(--utm-land)); }
-.utm-svg path[data-l="3"] { fill: color-mix(in srgb, var(--utm-accent) 48%, var(--utm-land)); }
-.utm-svg path[data-l="4"] { fill: color-mix(in srgb, var(--utm-accent) 66%, var(--utm-land)); }
-.utm-svg path[data-l="5"] { fill: color-mix(in srgb, var(--utm-accent) 85%, var(--utm-land)); }
-.utm-svg path.is-home { fill: color-mix(in srgb, var(--utm-ok) 35%, var(--utm-land)); }
-.utm-svg path.is-hover {
-  stroke: var(--utm-heading);
-  stroke-width: 1;
-}
+.utm-svg path[data-l="1"] { fill: var(--utm-p1); }
+.utm-svg path[data-l="2"] { fill: var(--utm-p2); }
+.utm-svg path[data-l="3"] { fill: var(--utm-p3); }
+.utm-svg path[data-l="4"] { fill: var(--utm-p4); }
+.utm-svg path[data-l="5"] { fill: var(--utm-p5); }
+.utm-svg path.is-home { fill: var(--utm-phome); }
+.utm-svg path.is-blocked { fill: var(--utm-pblocked); }
+.utm-svg path.is-hover { stroke: var(--utm-accent); stroke-width: .9; }
+
+/* the dot patterns: the dot and the faint fill under it */
+.utm-pat-bg { fill: var(--utm-land); opacity: .38; }
+.utm-pat-dot { fill: color-mix(in srgb, var(--utm-text-3) 46%, var(--utm-surface)); }
+.utm-pat.is-1 .utm-pat-dot { fill: color-mix(in srgb, var(--utm-accent) 42%, var(--utm-surface)); }
+.utm-pat.is-2 .utm-pat-dot { fill: color-mix(in srgb, var(--utm-accent) 58%, var(--utm-surface)); }
+.utm-pat.is-3 .utm-pat-dot { fill: color-mix(in srgb, var(--utm-accent) 74%, var(--utm-surface)); }
+.utm-pat.is-4 .utm-pat-dot { fill: color-mix(in srgb, var(--utm-accent) 88%, var(--utm-surface)); }
+.utm-pat.is-5 .utm-pat-dot { fill: var(--utm-accent); }
+.utm-pat.is-1 .utm-pat-bg, .utm-pat.is-2 .utm-pat-bg { fill: var(--utm-accent); opacity: .07; }
+.utm-pat.is-3 .utm-pat-bg, .utm-pat.is-4 .utm-pat-bg, .utm-pat.is-5 .utm-pat-bg { fill: var(--utm-accent); opacity: .13; }
+.utm-pat.is-home .utm-pat-dot { fill: var(--utm-ok); }
+.utm-pat.is-home .utm-pat-bg { fill: var(--utm-ok); opacity: .14; }
+.utm-pat.is-blocked .utm-pat-dot { fill: var(--utm-crit-text); }
+.utm-pat.is-blocked .utm-pat-bg { fill: var(--utm-crit-text); opacity: .1; }
+/* the busiest countries glow a little */
+.utm-countries path[data-l="5"], .utm-countries path[data-l="4"] { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--utm-accent) 35%, transparent)); }
 .utm-svg path[data-l]:not([data-l="0"]) { cursor: pointer; }
 
 .utm-dot {
@@ -574,10 +595,7 @@
 .utm-conns-btn { margin-top: 10px; }
 
 /* ---------------------------------------------- Shield: blocked / flagged */
-.utm-svg path.is-blocked {
-  fill: color-mix(in srgb, var(--us-crit, #f0383b) 30%, var(--utm-land)) !important;
-  stroke: color-mix(in srgb, var(--us-crit, #f0383b) 60%, var(--utm-border));
-}
+.utm-svg path.is-blocked { fill: var(--utm-pblocked) !important; }
 .utm-dot.is-blocked { fill: var(--us-crit, #f0383b); opacity: 1; }
 .utm-blocked-tag,
 .utm-flag-tag {

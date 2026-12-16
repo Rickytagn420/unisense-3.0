@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.20
+
+* Network Map: Internet data per device, the last 24 hours and all time
+* Traffic Map: a dotted world map, at most 640 pixels tall
+* A macOS-style sidebar: light or graphite, a coloured tile per section
+
 1.19
 
 * Dashboard: the UniSense Dashboard card adds all-time download and upload

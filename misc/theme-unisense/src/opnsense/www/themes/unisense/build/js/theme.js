@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.19.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.20.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -985,13 +985,34 @@
     }
 
     /* inside a colour switch: recolour synchronously so the new snapshot is right */
+    /* the sidebar is light in light mode: the logo with dark lettering there
+       (the sign-in page keeps its dark panel and the white logo) */
+    function syncLogo() {
+        if (!document.body || document.body.classList.contains('page-login')) {
+            return;
+        }
+        var light = effectiveMode() === 'light';
+        document.querySelectorAll('img.brand-logo').forEach(function (img) {
+            var src = img.getAttribute('src') || '';
+            if (!/\/themes\/unisense\/build\/images\/default-logo(-light)?\.svg/.test(src)) {
+                return;
+            }
+            var want = src.replace(/default-logo(-light)?\.svg/, light ? 'default-logo-light.svg' : 'default-logo.svg');
+            if (want !== src) {
+                img.setAttribute('src', want);
+            }
+        });
+    }
+
     function modeChangedNow() {
+        syncLogo();
         paletteCache = {};
         refreshCharts();
         updateMenuState();
     }
 
     function modeChanged() {
+        syncLogo();
         paletteCache = {};
         /* wait one frame so the new custom properties are computed */
         var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
@@ -1958,6 +1979,9 @@
     }
 
     function onReady() {
+        try {
+            syncLogo();
+        } catch (e) { /* cosmetic only */ }
         installChartPlugin();
         try {
             patchGauges();

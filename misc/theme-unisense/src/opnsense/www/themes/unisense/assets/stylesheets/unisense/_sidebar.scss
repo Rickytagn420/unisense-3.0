@@ -1,7 +1,9 @@
 // ===========================================================================
-// UniSense — navigation rail (#navigation, core base_menu_system.volt)
+// UniSense — the sidebar (#navigation, core base_menu_system.volt)
 //
-// Expanded:  fixed-width dark rail, rounded items, accent marker on the page.
+// macOS style: a light, frosted sidebar in light mode and graphite in dark;
+// each section's icon on its own coloured rounded square; the current page an
+// accent pill with white text; quiet sub-pages, no guide lines.
 // Collapsed: core opnsense_theme.js adds .col-sidebar-left and drives hover
 //            fly-outs with fixed pixel geometry (70px rail, 168px fly-outs,
 //            415px hover width). Those numbers are kept as-is.
@@ -15,13 +17,15 @@ $us-fly-item-h:  30px;      // fly-out menu item
   margin-top: var(--us-top-h);
   height: calc(100% - var(--us-top-h)) !important;
   border-right: 0;
-  background: var(--us-rail);
-  color: var(--us-rail-text);
+  background: var(--us-side);
+  box-shadow: inset -1px 0 0 var(--us-side-line);
+  color: var(--us-side-text);
   overscroll-behavior: contain;
-  scrollbar-color: rgba(255, 255, 255, .16) transparent;
+  scrollbar-color: var(--us-side-line) transparent;
+  -webkit-font-smoothing: antialiased;
 
-  &::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); background-clip: content-box; }
-  &::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .24); background-clip: content-box; }
+  &::-webkit-scrollbar-thumb { background: var(--us-side-line); background-clip: content-box; }
+  &::-webkit-scrollbar-thumb:hover { background: var(--us-side-press); background-clip: content-box; }
 }
 
 #navigation .page-side-nav {
@@ -39,110 +43,123 @@ $us-fly-item-h:  30px;      // fly-out menu item
 
 // ---------------------------------------------------------------- items
 //
-// Tree: level 1 (icon + label + chevron), level 2 (small icon + label, a
-// chevron when it has a sub-menu), level 3 (label only) — each level indented
-// under the text of its parent, with a guide line per open sub-menu.
+// Tree: level 1 (coloured icon tile + label + chevron), level 2 (small grey
+// icon + label, a chevron when it has a sub-menu), level 3 (label only) — each
+// level lined up under the text of its parent.
 // Collapsible containers carry no margin or padding (spacing comes from the
 // items' own padding): Bootstrap's height animation would otherwise end a few
 // pixels off and visibly snap.
 
-$us-l1-pad:   12px;   // level-1 left padding
-$us-l2-text:  42px;   // where level-2 icons start (under the level-1 label)
-$us-l3-text:  66px;   // where level-3 text starts (under the level-2 label)
+$us-l2-text:  46px;   // where level-2 icons start (under the level-1 label)
+$us-l3-text:  70px;   // where level-3 text starts (under the level-2 label)
 
 #mainmenu .list-group-item {
   position: relative;
   margin: 0;
-  padding: 8px 12px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: var(--us-radius-sm);
+  border-radius: 8px;
   background: transparent;
-  color: var(--us-rail-text);
-  font-size: 14px;
+  color: var(--us-side-text);
+  font-size: 13.5px;
+  letter-spacing: -.005em;
   line-height: 20px;
   white-space: nowrap;
   text-decoration: none;
+  transition: background-color .12s linear, color .12s linear;
 
   &:hover {
-    background: var(--us-rail-hover);
-    color: var(--us-rail-text-hi);
+    background: var(--us-side-hover);
+    color: var(--us-side-text-hi);
   }
+  &:active { background: var(--us-side-press); }
 
   // keyboard focus only: a mouse click must not leave a ring behind
   &:focus { outline: 0; box-shadow: none; }
   &:focus-visible {
-    background: var(--us-rail-hover);
-    color: var(--us-rail-text-hi);
-    outline: 2px solid var(--us-accent);
+    background: var(--us-side-hover);
+    color: var(--us-side-text-hi);
+    outline: 2px solid color-mix(in srgb, var(--us-accent) 70%, transparent);
     outline-offset: -2px;
   }
 
-  // accent marker, shown on the current page only
-  &::before {
-    top: 8px;
-    bottom: 8px;
-    left: 0;
-    width: 0;
-    height: auto;
-    min-height: 0;
-    border-radius: 0 3px 3px 0;
-    background: var(--us-accent);
-  }
+  // core's marker bar: not used (the current page is a filled pill)
+  &::before { display: none; }
 
   .caret { display: none; }
 }
-#mainmenu > div + div { margin-top: 2px; }
+#mainmenu > div + div { margin-top: 1px; }
 
 // chevron on every item that opens a sub-menu (rotates on the GPU)
 #navigation:not(.col-sidebar-left) #mainmenu a.list-group-item[data-toggle="collapse"]::after {
   content: "";
   position: absolute;
   top: 50%;
-  right: 12px;
+  right: 13px;
   width: 6px;
   height: 6px;
   margin-top: -4px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  opacity: .45;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  border-radius: 0 0 1px 0;
+  opacity: .35;
   transform: rotate(-45deg);
-  transition: transform .18s cubic-bezier(.2, 0, 0, 1), opacity .1s linear;
+  transition: transform .22s cubic-bezier(.2, 0, 0, 1), opacity .12s linear;
 }
-#navigation:not(.col-sidebar-left) #mainmenu a.list-group-item[data-toggle="collapse"][aria-expanded="true"]::after {
-  opacity: .8;
+#navigation:not(.col-sidebar-left) #mainmenu a.list-group-item[data-toggle="collapse"][aria-expanded="true"]::after,
+#navigation:not(.col-sidebar-left) #mainmenu a.list-group-item[data-toggle="collapse"]:not([aria-expanded="false"]):has(+ .collapse.in)::after {
+  opacity: .55;
   transform: rotate(45deg);
 }
 
-// top level
+// top level: the icon on a coloured rounded square (System Settings style)
 #mainmenu > div > a.list-group-item {
+  display: flex;
+  align-items: center;
+  --us-tile: #8e8e93;
+  padding: 5px 28px 5px 8px;
   font-weight: 500;
 
   > .__iconspacer {
-    width: 22px;
-    margin-right: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    margin-right: 10px;
     padding: 0;
-    color: var(--us-rail-text-2);
-    font-size: 15px;
+    border-radius: 7px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--us-tile) 78%, var(--us-on-accent)), var(--us-tile));
+    box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .12), 0 1px 1.5px rgba(0, 0, 0, .12);
+    color: var(--us-on-accent);
+    font-size: 13px;
+    line-height: 1;
     text-align: center;
   }
 
-  &:hover > .__iconspacer { color: var(--us-rail-text-hi); }
-
   &[aria-expanded="true"],
-  &.active-menu-title {
-    color: var(--us-rail-text-hi);
-    > .__iconspacer { color: var(--us-accent); }
-  }
+  &.active-menu-title { color: var(--us-side-text-hi); }
 }
+// one colour per section; plugins' sections keep the grey
+#mainmenu > div > a[href="#Lobby"]      { --us-tile: #007aff; }
+#mainmenu > div > a[href="#Reporting"]  { --us-tile: #af52de; }
+#mainmenu > div > a[href="#System"]     { --us-tile: #636366; }
+#mainmenu > div > a[href="#Interfaces"] { --us-tile: #30b0c7; }
+#mainmenu > div > a[href="#Firewall"]   { --us-tile: #ff3b30; }
+#mainmenu > div > a[href="#VPN"]        { --us-tile: #5856d6; }
+#mainmenu > div > a[href="#Services"]   { --us-tile: #34c759; }
+#mainmenu > div > a[href="#Power"]      { --us-tile: #ff9500; }
+#mainmenu > div > a[href="#Help"]       { --us-tile: #ff2d55; }
 
 // second level: core renders "label | icon" as a table; show it as
 // "icon label" in a row instead. Selectors match by structure, not by the
 // .collapse class: Bootstrap swaps it for .collapsing while animating, and a
 // style change between the two states made the panel snap at the end.
 #mainmenu > div > div > a.list-group-item {
-  padding: 7px 28px 7px $us-l2-text;
-  color: var(--us-rail-text-2);
-  font-size: 13.5px;
+  padding: 5px 28px 5px $us-l2-text;
+  color: var(--us-side-text);
+  font-size: 13px;
 
   > div,
   > div > div {
@@ -169,54 +186,50 @@ $us-l3-text:  66px;   // where level-3 text starts (under the level-2 label)
 
     > span {
       width: auto;
-      color: var(--us-rail-text-2);
-      font-size: 12px;
-      opacity: .85;
+      color: var(--us-side-text-2);
+      font-size: 11.5px;
     }
   }
 
-  &:hover { color: var(--us-rail-text-hi); }
-  &:hover > div > div > div:last-child > span { color: var(--us-rail-text-hi); opacity: 1; }
+  &:hover { color: var(--us-side-text-hi); }
   &[aria-expanded="true"],
-  &.active-menu-title { color: var(--us-rail-text-hi); }
+  &.active-menu-title { color: var(--us-side-text-hi); }
 }
 
 // third level (core inline <style> forces padding-left: 54px !important)
 #mainmenu a.list-group-item.menu-level-3-item {
-  padding: 6px 12px 6px $us-l3-text !important;
-  color: var(--us-rail-text-2);
-  font-size: 13px;
+  padding: 5px 12px 5px $us-l3-text !important;
+  color: var(--us-side-text-2);
+  font-size: 12.5px;
   line-height: 18px;
   white-space: normal;
   overflow-wrap: break-word;
 
-  &:hover { color: var(--us-rail-text-hi); }
+  &:hover { color: var(--us-side-text-hi); }
 }
 
-// the current page
+// the current page: an accent pill, white text and icon
 #mainmenu .list-group-item.active,
 #mainmenu .active-menu .list-group-item.active,
 #mainmenu .active-menu-title.active {
-  background: var(--us-rail-active);
-  color: var(--us-rail-text-hi);
+  background: var(--us-side-active);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--us-side-active) 35%, transparent);
+  color: var(--us-side-active-text) !important;
   font-weight: 500;
 
-  &::before { width: 3px; }
-  &:hover { background: var(--us-rail-active); }
+  &:hover { background: var(--us-side-active); }
+  > div > div > div:last-child > span { color: var(--us-side-active-text); }
+  .us-alert-badge { background: var(--us-on-accent); color: var(--us-crit); }
 }
 
 // core decorates every item of the open section; keep that neutral
 #mainmenu .active-menu a,
 #mainmenu .active-menu-title {
   background-color: transparent;
-  &::before { background: var(--us-accent); }
 }
-#mainmenu .active-menu a:not(.active)::before,
-#mainmenu .active-menu-title:not(.active)::before { width: 0; }
-#mainmenu .active-menu a:not(.active):hover { background: var(--us-rail-hover); }
+#mainmenu .active-menu a:not(.active):hover { background: var(--us-side-hover); }
 
-// open sub-menus (expanded rail only): padding instead of margins, and a guide
-// line under the parent's icon/label
+// open sub-menus (expanded sidebar only): padding instead of margins, no guide lines
 #navigation:not(.col-sidebar-left) #mainmenu > div > div,
 #navigation:not(.col-sidebar-left) #mainmenu > div > div > div {
   position: relative;
@@ -224,26 +237,16 @@ $us-l3-text:  66px;   // where level-3 text starts (under the level-2 label)
   // .height(), which adds padding on top — the panel then overshoots and snaps
   margin: 0;
   padding: 0;
-
-  &::after {
-    content: "";
-    position: absolute;
-    top: 4px;
-    bottom: 4px;
-    width: 1px;
-    background: var(--us-rail-line);
-    pointer-events: none;
-  }
 }
-#navigation:not(.col-sidebar-left) #mainmenu > div > div::after { left: 22px; }
-#navigation:not(.col-sidebar-left) #mainmenu > div > div > div::after { left: $us-l2-text + 8px; }
+// a little air after an open section
+#navigation:not(.col-sidebar-left) #mainmenu > div > div.in { padding-bottom: 4px; }
 
 // ------------------------------------------------------- collapsed rail
 #navigation.col-sidebar-left {
   > div.row > nav.page-side-nav {
     padding: 6px 0 24px;
     border-right: 0;
-    background: var(--us-rail);
+    background: var(--us-side);
   }
 
   > div > nav > #mainmenu > div > a.list-group-item {
@@ -267,11 +270,12 @@ $us-l3-text:  66px;   // where level-3 text starts (under the level-2 label)
     > span.fa-solid,
     > span.glyphicon,
     > span.__iconspacer {
-      width: auto;
-      height: auto;
+      width: 32px;
+      height: 32px;
       margin: 0;
       padding: 0;
-      font-size: 18px;
+      border-radius: 9px;
+      font-size: 15px;
     }
 
     > span:last-child {
@@ -284,17 +288,17 @@ $us-l3-text:  66px;   // where level-3 text starts (under the level-2 label)
 
     &::before { display: none; }
 
-    &[aria-expanded="true"] { background: var(--us-rail-hover); }
+    &[aria-expanded="true"] { background: var(--us-side-hover); }
   }
 
   // fly-out panels
   > div > nav > #mainmenu > div > div.collapse.in,
   > div > nav > #mainmenu > div > div.collapse.in > div.collapse.in {
     padding: 4px;
-    border: 1px solid var(--us-rail-line);
-    border-radius: var(--us-radius-sm);
-    background: var(--us-rail-2);
-    box-shadow: var(--us-shadow-pop);
+    border: 0;
+    border-radius: 12px;
+    background: var(--us-side-2);
+    box-shadow: var(--us-side-shadow);
   }
 
   > div > nav > #mainmenu > div > div.collapse.in {
@@ -312,12 +316,12 @@ $us-l3-text:  66px;   // where level-3 text starts (under the level-2 label)
     padding: 5px 10px !important;
     border-radius: var(--us-radius-xs);
     background-color: transparent !important;
-    color: var(--us-rail-text);
+    color: var(--us-side-text);
     font-size: 13px !important;
     line-height: 20px;
 
-    &:hover, &:focus { background-color: var(--us-rail-hover) !important; color: var(--us-rail-text-hi); }
-    &.active { background-color: var(--us-rail-active) !important; color: var(--us-rail-text-hi); }
+    &:hover, &:focus { background-color: var(--us-side-hover) !important; color: var(--us-side-text-hi); }
+    &.active { background-color: var(--us-side-active) !important; color: var(--us-side-active-text); }
     &::before { display: none; }
   }
 }
@@ -353,11 +357,11 @@ $us-l3-text:  66px;   // where level-3 text starts (under the level-2 label)
 #mainmenu a.list-group-item[data-toggle="collapse"] { position: relative; }
 .us-alert-dot {
   position: absolute;
-  top: 8px;
-  left: 30px;
+  top: 3px;
+  left: 28px;
   width: 8px;
   height: 8px;
-  border: 2px solid var(--us-rail);
+  border: 2px solid var(--us-side);
   border-radius: 50%;
   background: var(--us-crit);
   box-sizing: content-box;

@@ -34,7 +34,7 @@ $us-lg: 1200px;
     &::before, &::after { display: none; }
   }
 
-  // brand block — dark in both modes, continues the navigation rail
+  // brand block — continues the sidebar, in its colours
   .navbar-header {
     display: flex;
     align-items: center;
@@ -42,7 +42,8 @@ $us-lg: 1200px;
     height: 100%;
     margin: 0 !important;
     padding: 0 12px 0 16px;
-    background: var(--us-rail);
+    background: var(--us-side);
+    box-shadow: inset -1px 0 0 var(--us-side-line);
     float: none;
 
     &::before, &::after { display: none; }
@@ -72,8 +73,8 @@ $us-lg: 1200px;
     border-radius: var(--us-radius-sm);
     background: transparent;
 
-    .icon-bar { background-color: var(--us-rail-text); width: 20px; }
-    &:hover, &:focus { background: var(--us-rail-hover); }
+    .icon-bar { background-color: var(--us-side-text); width: 20px; }
+    &:hover, &:focus { background: var(--us-side-hover); }
   }
 
   // sidebar collapse button (shown by core opnsense_theme.js on wide screens)
@@ -208,8 +209,8 @@ $us-lg: 1200px;
 // phones: the whole bar is dark, brand + toggler only (core hides the rest)
 @media (max-width: ($us-sm - 1)) {
   .page-head {
-    background: var(--us-rail);
-    box-shadow: inset 0 -1px 0 var(--us-rail-line);
+    background: var(--us-side);
+    box-shadow: inset 0 -1px 0 var(--us-side-line);
 
     .navbar-header {
       flex: 1 1 auto;
@@ -397,7 +398,7 @@ main.page-content.col-lg-12 {
 .navbar-header .us-net-item {
   margin-left: auto;
   + .us-appearance { margin-left: 2px; }
-  .us-net:hover { background: var(--us-rail-hover); }
+  .us-net:hover { background: var(--us-side-hover); }
 }
 
 // --------------------------------------------- appearance menu (theme.js)
@@ -548,7 +549,7 @@ main.page-content.col-lg-12 {
 // phones: the control lives in the dark bar, next to the menu toggler
 .navbar-header .us-appearance {
   margin-left: auto;
-  .us-appearance-btn { color: var(--us-rail-text); &:hover, &[aria-expanded="true"] { background: var(--us-rail-hover); color: #fff; } }
+  .us-appearance-btn { color: var(--us-side-text); &:hover, &[aria-expanded="true"] { background: var(--us-side-hover); color: var(--us-side-text-hi); } }
   + .navbar-toggle { margin-left: 4px; }
 }
 

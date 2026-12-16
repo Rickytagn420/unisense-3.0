@@ -267,6 +267,25 @@ def main():
         ctx.close()
 
         # ------------------------------------------------- keep menus open
+        print('sidebar: macOS style')
+        for scheme, light in (('light', True), ('dark', False)):
+            ctx = b.new_context(viewport={'width': 1440, 'height': 900}, color_scheme=scheme)
+            pg = ctx.new_page(); errs = []; watch(pg, errs)
+            pg.goto(f'{base}/networkmap.html'); pg.wait_for_timeout(1200)
+            sb = pg.evaluate("""(() => { const lum = (c) => { const m = c.match(/[\\d.]+/g).map(Number); return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
+                const nav = getComputedStyle(document.querySelector('#navigation')).backgroundColor;
+                const tiles = [...document.querySelectorAll('#mainmenu > div > a.list-group-item > .__iconspacer')].map(i => getComputedStyle(i));
+                const act = document.querySelector('#mainmenu .list-group-item.active');
+                return { nav: lum(nav), tiles: tiles.length, grad: tiles.every(t => t.backgroundImage.includes('gradient') && t.borderRadius === '7px'),
+                         colours: new Set(tiles.map(t => t.backgroundImage)).size, act: act && getComputedStyle(act).backgroundColor,
+                         accent: getComputedStyle(document.documentElement).getPropertyValue('--us-accent').trim(),
+                         logo: document.querySelector('img.brand-logo').getAttribute('src') }; })()""")
+            check((sb['nav'] > 200) == light and sb['tiles'] >= 8 and sb['grad'] and sb['colours'] >= 8 and sb['act']
+                  and sb['logo'].endswith('default-logo-light.svg' if light else 'default-logo.svg'),
+                  f"{scheme}: {'a light' if light else 'a graphite'} sidebar, a coloured tile per section, the page an accent pill, the logo to match {sb}")
+            check(not errs, 'no console errors: ' + '; '.join(errs))
+            ctx.close()
+
         print('keep all menu sections open')
         ctx = b.new_context(viewport={'width': 1440, 'height': 900})
         pg = ctx.new_page(); errs = []; watch(pg, errs)
@@ -335,6 +354,14 @@ def main():
         pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-tile', timeout=15000)
         tiles = pg.locator('.usn-tile').count()
         check(tiles == 11, f'all devices shown ({tiles})')
+        pg.wait_for_selector('.usn-tile-use .usn-use', timeout=10000)
+        use = pg.evaluate("""(() => { const t = document.querySelector('.usn-tile[data-mac="a4:83:e7:11:22:33"] .usn-tile-use');
+            const r = t.getBoundingClientRect(), c = t.closest('.usn-tile').getBoundingClientRect();
+            return { n: document.querySelectorAll('.usn-tile .usn-tile-use').length, text: t.innerText.replace(/\\s+/g, ' '),
+                     inside: r.bottom <= c.bottom && r.left >= c.left && r.right <= c.right,
+                     clipped: [...t.querySelectorAll('.usn-use')].some(x => x.scrollWidth > x.clientWidth + 1), title: t.querySelector('.is-all').title }; })()""")
+        check(use['n'] == tiles and '24 H' in use['text'].upper() and 'ALL' in use['text'].upper() and '↓' in use['text'] and use['inside'] and not use['clipped']
+              and 'since' in use['title'], f"every device shows its Internet data, 24 hours and all time, inside its card {use}")
         check(pg.locator('#usn img').count() == 0 and 'onerror' in pg.inner_text('#usn'), 'hostnames are escaped (no HTML injection)')
         check(pg.locator('[data-mac="00:0d:b9:aa:00:01"]').count() == 0, "the firewall's own interfaces are not listed")
         check(pg.locator('[data-mac="de:ad:be:ef:00:07"]').count() == 0, 'expired ARP entries are ignored')
@@ -392,7 +419,11 @@ def main():
               f"a wire for every device, each with a download and an upload lane ({geo['links']})")
         check(geo['apRight'], 'devices connected through the access point hang off it, to its right')
         check(geo['wifi'] and geo['net'] and geo['legend'] == 3, 'wires drawn by kind: Wi-Fi under the access point, dotted when not known; a key')
-        check('radial-gradient' in geo['grid'] and geo['inView'], 'a dotted canvas; the first view shows everything')
+        fv = pg.evaluate("""(() => { const v = window.UniSenseNetworkMap.state.view, c = document.querySelector('[data-usn="topo"]').getBoundingClientRect();
+            const g = document.querySelector('.usn-hw-gw, [data-usn-node="internet"], .usn-n-internet'); const r = g && g.getBoundingClientRect();
+            return { k: v.k, gw: !!r && r.top >= c.top && r.left >= c.left }; })()""")
+        check('radial-gradient' in geo['grid'] and (geo['inView'] or (fv['k'] == 0.6 and fv['gw'])),
+              f'a dotted canvas; the first view shows everything, or (a big network) starts readable from the top {fv}')
         clear = pg.evaluate("""(() => { const z = document.querySelector('[data-usn="zoom"]').getBoundingClientRect();
             const f = document.querySelector('.page-foot'); const c = document.querySelector('[data-usn="topo"]').getBoundingClientRect();
             const fixed = f && /fixed|sticky/.test(getComputedStyle(f).position);
@@ -852,6 +883,13 @@ def main():
         pg.goto(f'{base}/trafficmap.html'); pg.wait_for_timeout(5000)
         check(pg.locator('.utm-row').count() == 16, f'top countries listed ({pg.locator(".utm-row").count()})')
         check(pg.locator('.utm-svg path[data-cc]').count() > 200, 'world map drawn')
+        look = pg.evaluate("""(() => { const box = document.querySelector('.utm-mapbox').getBoundingClientRect();
+            const us = getComputedStyle(document.querySelector('.utm-countries path[data-cc="US"]')).fill;
+            const none = getComputedStyle(document.querySelector('.utm-countries path[data-l="0"]')).fill;
+            return { us, none, pats: document.querySelectorAll('.utm-svg pattern').length, h: box.height,
+                     mask: getComputedStyle(document.querySelector('.utm-mapbox')).maskImage || getComputedStyle(document.querySelector('.utm-mapbox')).webkitMaskImage }; })()""")
+        check(look['pats'] == 8 and look['us'].startswith('url(') and look['none'].startswith('url(') and look['us'] != look['none']
+              and 'gradient' in look['mask'] and look['h'] <= 640, f"a dotted world: dot patterns per level, faded edges, at most 640px tall {look}")
         check(pg.locator('.utm-svg path[data-cc="US"]').get_attribute('data-l') not in (None, '0'), 'countries with traffic are shaded')
         check(pg.locator('.utm-svg path.is-home[data-cc="AU"]').count() == 1, 'home country marked')
         check(pg.evaluate("Object.keys(window.UniSenseTrafficMap.state.flows).length") >= 10, 'arcs to the busiest countries')
