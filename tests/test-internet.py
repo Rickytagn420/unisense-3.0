@@ -118,6 +118,34 @@ t('blocked in 24 h, most connections', day['blocked'] == 30 + 5 + 2 and day['sta
 t('24 hourly slots', len(day['hours']) == 24 and sum(h['n'] for h in day['hours']) == len(d['m']) and
   max(h['state'] for h in day['hours'] if h['state'] is not None) == 2)
 t('health from the last sample when not live: down (no route)', s['health']['grade'] == 'down')
+# the all-time total: every minute's bytes, kept across counter restarts and past 24 h
+t('total: grows by each minute (restart counted from zero)', d['total']['rx'] == sum(r[1] for r in d['m']) and d['total']['tx'] == sum(r[2] for r in d['m']),
+  json.dumps(d.get('total')))
+t('total: started by UniSense when there is no history', d['total']['source'] == 'unisense' and d['total']['since'] == T0)
+kept = inet.add_sample({'total': {'rx': 10 ** 12, 'tx': 5, 'since': T0 - 9 * 86400, 'source': 'history'}, 'm': [],
+                        'prev': {'t': T0 - 60, 'dev': 'pppoe0', 'rx': 0, 'tx': 0}}, T0, 'pppoe0', (700, 300), gw, None, None)
+t('total: outlives the 24-hour window', kept['total'] == {'rx': 10 ** 12 + 700, 'tx': 305, 'since': T0 - 9 * 86400, 'source': 'history'})
+RRD = """                 inpass          outpass          inblock         outblock          inpass6         outpass6
+
+1000: nan nan nan nan nan nan
+1060: 0.0000000000e+00 0.0000000000e+00 nan nan nan nan
+1120: 1.0000000000e+03 5.0000000000e+02 1.0000000000e+01 0.0000000000e+00 2.0000000000e+02 nan
+1180: 1.0000000000e+03 5.0000000000e+02 nan nan 0.0000000000e+00 1.0000000000e+02
+"""
+t('history: in = down, out = up, rate x step, nan skipped', inet.parse_rrd_fetch(RRD) == (int((1210 + 1000) * 60), int((500 + 600) * 60), 1060, 1180))
+t('history: empty or no data', inet.parse_rrd_fetch('') is None and inet.parse_rrd_fetch('  inpass\n\n1: nan\n2: nan\n') is None)
+seeded = inet.seed_total({}, 'wan', T0, history=lambda k, n: (5 * 10 ** 9, 10 ** 9, T0 - 200 * 86400) if k == 'wan' else None)
+t('seed: from the history, once', seeded['total'] == {'rx': 5 * 10 ** 9, 'tx': 10 ** 9, 'since': T0 - 200 * 86400, 'source': 'history'})
+t('seed: never twice', inet.seed_total(seeded, 'wan', T0 + 99, history=lambda k, n: (1, 1, 1))['total']['rx'] == 5 * 10 ** 9)
+t('seed: no history, start now', inet.seed_total({}, 'wan', T0, history=lambda k, n: None)['total'] == {'rx': 0, 'tx': 0, 'since': T0, 'source': 'unisense'})
+old24 = {'m': [[T0 - 3000, 500, 50, 1, 0, 0, 0, 1, 60, 0], [T0 - 2940, 700, 70, 1, 0, 0, 0, 1, 60, 0]]}
+t('seed: no history, the day already counted is the start', inet.seed_total(old24, 'wan', T0, history=lambda k, n: None)['total'] ==
+  {'rx': 1200, 'tx': 120, 'since': T0 - 3060, 'source': 'unisense'})
+late = {'m': [[T0 - 7200, 1000, 100, 1, 0, 0, 0, 1, 60, 0], [T0 - 60, 30, 3, 1, 0, 0, 0, 1, 60, 0]]}
+t('seed: history up to its last day, then this store\'s own minutes', inet.seed_total(late, 'wan', T0, history=lambda k, n: (10 ** 9, 10 ** 8, T0 - 90 * 86400, T0 - 3600))['total'] ==
+  {'rx': 10 ** 9 + 30, 'tx': 10 ** 8 + 3, 'since': T0 - 90 * 86400, 'source': 'history'})
+t('seed: a failing history is no history', inet.seed_total({}, 'wan', T0, history=lambda k, n: 1 / 0)['total']['source'] == 'unisense')
+t('history: no rrd file', inet.rrd_history('nope', T0) is None and inet.rrd_history('', T0) is None)
 live = inet.summarise(d, T0 + 4430, {'state': 0, 'delay': 6.1, 'loss': 0.0, 'jitter': 0.8})
 t('live: excellent', live['health']['grade'] == 'excellent')
 t('grades', [inet.grade(0, 6, 0), inet.grade(0, 55, 0), inet.grade(0, 6, 0.5), inet.grade(0, 6, 0, 20), inet.grade(1, 6, 4),

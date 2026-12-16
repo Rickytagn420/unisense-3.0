@@ -10,7 +10,10 @@
     gateway's latency, jitter and loss (dpinger, through the core's
     gateway_status.php), how many packets the firewall blocked (pf's interface
     counters, through the core's pfstatistics.py) and the open connections
-    (states). 24 hours of samples are kept in /var/db/unisense/internet.json.
+    (states). 24 hours of samples are kept in /var/db/unisense/internet.json,
+    with a running all-time total of the bytes down and up. The total starts
+    from Reporting › Health's traffic history (the RRD of the WAN) when that
+    exists, once, and from then on grows by each minute's bytes.
 
     Counters go back to zero when PPPoE reconnects, the firewall reloads or
     reboots: a sample whose counter went down counts from zero, never as a
@@ -34,6 +37,8 @@ STORE = os.path.join(DB_DIR, 'internet.json')
 CONFIG = os.environ.get('UNISENSE_CONFIG', '/conf/config.xml')
 GW_STATUS = '/usr/local/opnsense/scripts/routes/gateway_status.php'
 PF_STATS = '/usr/local/opnsense/scripts/filter/pfstatistics.py'
+RRD_DIR = os.environ.get('UNISENSE_RRD', '/var/db/rrd')
+RRDTOOL = '/usr/local/bin/rrdtool'
 KEEP = 24 * 3600 + 120
 GAP = 150                      # seconds between samples that still count as one stretch
 
@@ -228,9 +233,98 @@ def add_sample(d, now, dev, ctr, gw, blocked, states):
     rows = [r for r in rows if r[0] > now - KEEP]
     d['m'] = rows
     d['prev'] = {'t': int(now), 'dev': dev, 'rx': ctr[0] if ctr else None, 'tx': ctr[1] if ctr else None, 'blk': blocked}
+    tot = d.get('total')
+    if not isinstance(tot, dict):
+        tot = d['total'] = {'rx': 0, 'tx': 0, 'since': int(now), 'source': 'unisense'}
+    tot['rx'] = int(tot.get('rx') or 0) + rx
+    tot['tx'] = int(tot.get('tx') or 0) + tx
     d.setdefault('since', int(now))
     if not rows or len(rows) == 1:
         d['since'] = int(now)
+    return d
+
+
+def parse_rrd_fetch(text):
+    """rrdtool fetch output -> (rx bytes, tx bytes, first timestamp with data, end of the last row with data);
+    rates are bytes per second, so each row counts rate x its step; 'in' data
+    sources (pass and block, v4 and v6) are down, 'out' are up"""
+    names, rows = [], []
+    for line in (text or '').splitlines():
+        if ':' in line:
+            ts, vals = line.split(':', 1)
+            try:
+                rows.append((int(ts.strip()), vals.split()))
+            except ValueError:
+                continue
+        elif line.strip() and not names:
+            names = line.split()
+    if not names or len(rows) < 2:
+        return None
+    rx = tx = 0.0
+    first = last = None
+    for i in range(1, len(rows)):
+        step = rows[i][0] - rows[i - 1][0]
+        if step <= 0:
+            continue
+        for name, v in zip(names, rows[i][1]):
+            try:
+                v = float(v)
+            except ValueError:
+                continue
+            if v != v or v < 0:          # nan, or a broken counter
+                continue
+            if name.startswith('in'):
+                rx += v * step
+            elif name.startswith('out'):
+                tx += v * step
+            else:
+                continue
+            if first is None and v > 0:
+                first = rows[i][0] - step
+            last = rows[i][0]
+    if first is None:
+        return None
+    return int(rx), int(tx), first, last
+
+
+def rrd_history(key, now):
+    """the WAN's traffic so far, from Reporting › Health (None when there is none).
+    The core keeps /var/db/rrd/<interface>-traffic.rrd: COUNTER data sources inpass,
+    outpass, inblock, outblock and the same with 6, a minute step, and AVERAGE
+    archives of 1 minute (20 h), 5 minutes (2.5 days), 1 hour (77 days) and 1 day
+    (6 years). The longest fetch is daily: it ends at the last finished day."""
+    path = os.path.join(RRD_DIR, '%s-traffic.rrd' % key) if key else ''
+    if not path or not os.path.exists(path) or not os.path.exists(RRDTOOL):
+        return None
+    end = int(now) // 60 * 60
+    best = None
+    # the long archives are coarse: ask for each span and keep the one that sees furthest back
+    for span, res in ((2280 * 86400, 86400), (70 * 86400, 3600)):
+        got = parse_rrd_fetch(run([RRDTOOL, 'fetch', path, 'AVERAGE', '-r', str(res), '-s', str(end - span), '-e', str(end)], 30))
+        if got and (best is None or got[2] < best[2]):
+            best = got
+    return best
+
+
+def seed_total(d, key, now, history=rrd_history):
+    """once: start the all-time total from the box's own traffic history"""
+    if isinstance(d.get('total'), dict):
+        return d
+    got = None
+    try:
+        got = history(key, now)
+    except Exception:
+        got = None
+    rows = d.get('m') or []
+    if got:
+        # the history ends at its last finished row; this store's own minutes carry on from there
+        end = got[3] if len(got) > 3 and got[3] else now
+        later = [r for r in rows if r[0] > end]
+        d['total'] = {'rx': got[0] + sum(r[1] for r in later), 'tx': got[1] + sum(r[2] for r in later), 'since': got[2], 'source': 'history'}
+    else:
+        # what this store already counted (up to 24 hours), so all time is never less than the day
+        d['total'] = {'rx': sum(r[1] for r in rows), 'tx': sum(r[2] for r in rows),
+                      'since': int(rows[0][0] - (rows[0][8] if len(rows[0]) > 8 else 60)) if rows else int(now), 'source': 'unisense'}
     return d
 
 
@@ -246,6 +340,8 @@ def cmd_sample():
         stats = pf_stats()
         d = load()
         cur, _limit, _ins = pf_states(stats)
+        if not isinstance(d.get('total'), dict):
+            seed_total(d, wan_key(dev)[0], time.time())
         add_sample(d, time.time(), dev, counters(dev), gw, pf_blocked(stats), cur)
         save(d)
 
@@ -349,6 +445,9 @@ def cmd_status():
     cur, limit, ins = pf_states(stats)
     out['firewall'] = {'states': cur, 'limit': limit, 'new_per_s': ins, 'blocked_24h': out['day']['blocked'],
                        'pf_since': ((stats.get('info') or {}).get('uptime') or '')}
+    tot = d.get('total') if isinstance(d.get('total'), dict) else None
+    out['total'] = {'rx': int(tot.get('rx') or 0), 'tx': int(tot.get('tx') or 0), 'since': tot.get('since'),
+                    'source': tot.get('source') or 'unisense'} if tot else None
     bt = boot_time()
     out['system'] = {'boot': bt, 'uptime': int(now - bt) if bt else None}
     if not os.path.exists(STORE):

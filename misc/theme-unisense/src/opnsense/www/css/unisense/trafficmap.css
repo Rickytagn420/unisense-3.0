@@ -272,7 +272,7 @@
   position: relative;
   width: 100%;
   aspect-ratio: 1000 / 449;     /* replaced by the map's own size from worldmap.json */
-  max-height: 64vh;
+  max-height: 72vh;
   background: var(--utm-surface);
 }
 .utm-svg,
@@ -283,6 +283,10 @@
   height: 100%;
 }
 .utm-canvas { pointer-events: none; }
+/* the copies of the world on wide screens: drawn outside the map's own box, faded, not clickable */
+.utm-svg { overflow: visible; }
+.utm-wrap { opacity: .55; pointer-events: none; }
+.utm-wrap use { fill: var(--utm-land); stroke: var(--utm-border); stroke-width: .5; stroke-linejoin: round; }
 /* the map, the arcs and the particles each sit on their own layer: a canvas
    frame never repaints the map, and nothing inside affects the page layout */
 .utm-mapbox { contain: layout paint; }

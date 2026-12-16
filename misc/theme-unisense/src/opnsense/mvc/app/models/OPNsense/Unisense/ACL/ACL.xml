@@ -14,6 +14,12 @@
             <pattern>api/unisense/internet/*</pattern>
         </patterns>
     </page-unisense-internet>
+    <page-unisense-update>
+        <name>Lobby: UniSense updates</name>
+        <patterns>
+            <pattern>api/unisense/update/*</pattern>
+        </patterns>
+    </page-unisense-update>
     <page-unisense-trafficmap>
         <name>Lobby: Traffic Map</name>
         <patterns>

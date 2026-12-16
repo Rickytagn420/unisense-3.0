@@ -39,7 +39,8 @@ def dashboard_modules(core_www):
 DASHBOARD = {'options': {}, 'widgets': [
     {'id': 'systeminformation', 'x': 0, 'y': 0, 'w': 4},
     {'id': 'unisenseshield', 'x': 0, 'y': 4, 'w': 4},
-    {'id': 'unisenseinternet', 'x': 4, 'y': 4, 'w': 4},
+    # saved by 1.18: its default sections (1.19 must still show its new ones)
+    {'id': 'unisenseinternet', 'x': 4, 'y': 4, 'w': 4, 'widget': {'sections': ['internet', 'system', 'firewall'], 'graph': 'spikes'}},
     {'id': 'memory', 'x': 4, 'y': 0, 'w': 2},
     {'id': 'disk', 'x': 6, 'y': 0, 'w': 2},
     {'id': 'cpu', 'x': 8, 'y': 0, 'w': 4},
@@ -102,6 +103,7 @@ MOCKS = {
          'total_bytes': 115964116992, 'used_pct': 3, 'used': '3.0G', 'blocks': '108G', 'available': '105G'},
         {'device': 'tmpfs', 'type': 'tmpfs', 'mountpoint': '/var/log', 'used_bytes': 134217728,
          'total_bytes': 1073741824, 'used_pct': 12, 'used': '128M', 'blocks': '1.0G', 'available': '896M'}]},
+    '/api/diagnostics/system/system_mbuf': {'mbuf-statistics': {'mbuf-current': '12300', 'cluster-total': '8120', 'cluster-max': '1009226'}},
     '/api/diagnostics/system/system_swap': {'swap': [{'device': '/dev/gpt/swapfs', 'total': '8388608', 'used': '0'}]},
     '/api/diagnostics/cpu_usage/getcputype': 'Intel(R) N100 (4 cores, 4 threads)',
     '/api/diagnostics/traffic/interface': {'interfaces': IFACES, 'time': 0},
@@ -258,7 +260,35 @@ def internet_status():
     out['firewall'] = {'states': 1834, 'limit': 1000000, 'new_per_s': 12.4, 'blocked_24h': out['day']['blocked'],
                        'pf_since': 'Enabled for 12 days 06:41:12'}
     out['system'] = {'boot': now - 12 * 86400 - 6 * 3600 - 41 * 60, 'uptime': 12 * 86400 + 6 * 3600 + 41 * 60}
+    out['total'] = {'rx': 4_812_345_678_901 + out['day']['rx'], 'tx': 612_345_678_901 + out['day']['tx'],
+                    'since': int(now) - 214 * 86400, 'source': 'history'}
     return out
+
+
+# UniSense updates: a newer release is out; "run" goes through running to done
+UPDATE = {'phase': 'idle', 't': 0}
+
+
+def update_api(name, body):
+    ver = (Path(__file__).resolve().parents[2] / 'misc/theme-unisense/src/opnsense/www/themes/unisense/VERSION').read_text().strip()
+    a, b, c = (int(x) for x in ver.split('.'))
+    nxt = '%d.%d.0' % (a, b + 1)
+    if name == 'auto':
+        UPDATE['auto'] = b'auto=1' in (body or b'')
+    if name == 'run':
+        UPDATE.update(phase='running', t=time.time())
+        return {'ok': True, 'started': True, 'version': nxt}
+    st = {'ok': True, 'current': ver, 'latest': nxt, 'available': UPDATE['phase'] == 'idle',
+          'url': 'https://github.com/ox1d3x3/unisense/releases/tag/v' + nxt, 'checked': int(time.time()) - 3600,
+          'error': None, 'running': False, 'last': None, 'auto': UPDATE.get('auto', True)}
+    if UPDATE['phase'] == 'running':
+        if time.time() - UPDATE['t'] < 3:
+            st.update(running=True, log=['Downloading the installer of release ' + nxt, 'Checksum OK', '==> Installing the theme'])
+        else:
+            UPDATE['phase'] = 'done'
+    if UPDATE['phase'] == 'done':
+        st.update(current=nxt, available=False, last={'version': nxt, 'from': ver, 'ok': True, 'done': int(time.time()), 'error': None})
+    return st
 
 
 T_START = time.time()
@@ -355,6 +385,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.labels_api(path[len('/api/unisense/networkmap/'):])
         if path == '/api/unisense/internet/status':
             return self._json(internet_status())
+        if path.startswith('/api/unisense/update/'):
+            return self._json(update_api(path.rsplit('/', 1)[-1], getattr(self, 'body', b'')))
         if path == '/api/diagnostics/traffic/interface':
             return self._json(traffic_counters())
         if path in NOT_FOUND:
@@ -957,6 +989,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.body = self.rfile.read(length) if length else b''
         if self.path == '/__slow':           # tests: answer saves like a busy firewall (2.5 s)
             Handler.SLOW['on'] = self.body == b'1'
+            return self._json({'ok': True})
+        if self.path == '/__update':         # tests: back to "an update is available"
+            UPDATE.update(phase='idle', t=0, auto=True)
             return self._json({'ok': True})
         if self.path == '/__many':           # tests: 60 alerts instead of 2
             Handler.SLOW['many'] = self.body == b'1'

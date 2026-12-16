@@ -130,6 +130,45 @@
             <ofLimit>of the limit</ofLimit>
             <ago>ago</ago>
             <now>now</now>
+            <allTime>All time</allTime>
+            <allTimeHistory>Since %s, from Reporting › Health history</allTimeHistory>
+            <allTimeOwn>Since %s, counted by UniSense</allTimeOwn>
+            <allTimeSoon>starts with the next sample</allTimeSoon>
+            <secInfo>About this firewall: versions, updates, clock</secInfo>
+            <secInterfaces>Interfaces</secInterfaces>
+            <secGateways>Gateways</secGateways>
+            <secServices>Services</secServices>
+            <about>About this firewall</about>
+            <hostName>Name</hostName>
+            <updates>Updates</updates>
+            <configChanged>Last configuration change</configChanged>
+            <clock>Date and time</clock>
+            <available>available</available>
+            <confirmUpdate>Click again to update</confirmUpdate>
+            <updateTo>Update to</updateTo>
+            <updating>Updating…</updating>
+            <updatedTo>Updated to</updatedTo>
+            <reload>Reload the page</reload>
+            <updateFailed>Update failed</updateFailed>
+            <cantCheck>could not check for updates</cantCheck>
+            <upToDate>up to date</upToDate>
+            <interfaces>Interfaces</interfaces>
+            <gateways>Gateways</gateways>
+            <services>Services</services>
+            <up_>up</up_>
+            <noAccess>not available</noAccess>
+            <noIfs>No interfaces</noIfs>
+            <errors>errors</errors>
+            <inErr>in</inErr>
+            <outErr>out</outErr>
+            <noGws>No gateways set up</noGws>
+            <default>default</default>
+            <latencyShort>latency</latencyShort>
+            <stopped>stopped</stopped>
+            <running>running</running>
+            <noSvcs>No services</noSvcs>
+            <mbufs>mbufs used</mbufs>
+            <clusters>clusters</clusters>
         </translations>
     </unisenseinternet>
 </metadata>

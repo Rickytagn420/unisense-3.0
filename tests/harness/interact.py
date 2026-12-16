@@ -105,6 +105,9 @@ def main():
               f'the card is now "UniSense Dashboard" with a System section: live CPU, memory (with ARC), disk {sysd}')
         check(sysd['sensors'] == 5 and sysd['hot'] == 1 and sysd['temp'] == '81°C' and sysd['uptime'] == 'up 12 days' and '0.16' in sysd['load'] and sysd['swap'].startswith('Swap 0%'),
               'temperatures (the hottest CPU core in the corner), uptime, load and swap')
+        mig = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => !x.hidden).map(x => x.dataset.usdSec)")
+        check(mig == ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'firewall'],
+              f'a card saved by 1.18 shows the new sections after the update {mig}')
         # the gear: choose the sections and the graph style
         pg.click('#edit-grid'); pg.wait_for_timeout(300)
         pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
@@ -163,6 +166,73 @@ def main():
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hour', timeout=15000)
         pg.wait_for_function("document.querySelector('.usi .usi-live.is-on')", timeout=12000)
         check(pg.evaluate("window.UniSenseSpeed.v") == 2 and not errs, f'an old graph script in the browser cache: the card loads the current one {errs}')
+        ctx.close()
+
+        # ---------------------------------------- UniSense Dashboard, batch 2
+        print('UniSense Dashboard: all-time totals, new sections, updates')
+        urllib_post = lambda path: __import__('urllib.request').request.urlopen(__import__('urllib.request').request.Request(
+            base.replace('/pages', '') + path, data=b'1', method='POST')).read()
+        urllib_post('/__update')
+        ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hour', timeout=15000)
+        pg.wait_for_function("document.querySelectorAll('.usi .usd-if').length && document.querySelectorAll('.usi .usd-gw').length"
+                             " && document.querySelector('.usi [data-usd=svcs] .usd-svc') && /%/.test(document.querySelector('.usi [data-usi=mbuf] b').textContent)"
+                             " && /\\d/.test(document.querySelector('.usi [data-usd=uni-ver]').textContent)", timeout=15000)
+        d2 = pg.evaluate("""(() => { const w = document.querySelector('.usi'); const q = (s) => w.querySelector(s);
+            const tip = q('.usi-tip');
+            return { dot: !!q('.usi-live-dot'), tipShown: getComputedStyle(tip).display !== 'none', tipHidden: tip.hidden,
+                     all: q('[data-usi=alltime] b').textContent, allSub: q('[data-usi=alltime] span').textContent, allTitle: q('[data-usi=alltime]').title,
+                     os: q('[data-usd=os]').textContent, host: q('[data-usd=host]').textContent, config: q('[data-usd=config]').textContent,
+                     ifs: [...w.querySelectorAll('.usd-if')].map(a => [a.dataset.if, a.className.includes('is-up'), a.querySelector('.usd-speed').textContent]),
+                     ifCount: q('[data-usd=if-count]').textContent, wanErr: q('[data-ife=wan]') && !q('[data-ife=wan]').hidden,
+                     gws: [...w.querySelectorAll('.usd-gw')].map(a => [a.querySelector('.usd-name b').textContent.trim(), a.className.split(' ').pop()]),
+                     svc: [...w.querySelectorAll('.usd-svc')].map(a => [a.textContent.trim(), a.classList.contains('is-down')]),
+                     svcCount: q('[data-usd=svc-count]').textContent, mbuf: q('[data-usi=mbuf] b').textContent,
+                     uni: q('[data-usd=uni]').className, btn: q('[data-usd=uni-go]').textContent, dotBtn: document.querySelector('.us-appearance-btn').className }; })()""")
+        check(not d2['dot'] and d2['tipHidden'] and not d2['tipShown'], f"no live dot on the card; the empty hover tip is not drawn {d2['dot']} {d2['tipShown']}")
+        check('TB' in d2['all'] and 'since' in d2['allSub'] and 'Reporting' in d2['allTitle'], f"all-time totals beside the 24 hours, with since when ({d2['all']} / {d2['allSub']})")
+        check(d2['os'] == '26.7.4-amd64' and d2['host'] == 'opnsense.home.arpa' and '2026' in d2['config'], f"about this firewall: name, version, last change ({d2['os']}, {d2['config']})")
+        ifs = {k: (up, sp) for k, up, sp in d2['ifs']}
+        check('lo0' not in ifs and ifs.get('lan') == (True, '2.5 Gbps') and ifs.get('wan') == (True, '1 Gbps') and ifs.get('opt2') == (False, 'no cable')
+              and d2['ifCount'] == '3 / 4 up' and d2['wanErr'], f"interfaces: up or down, link speed, errors, no loopback {d2['ifs']} {d2['ifCount']}")
+        pg.wait_for_function("/[1-9]/.test(document.querySelector('.usi [data-ifr=wan] .is-dl').textContent)", timeout=10000)
+        check(True, 'interfaces: live in and out per interface')
+        check(d2['gws'] == [['WAN_DHCP default', 'is-up'], ['WAN_DHCP6', 'is-down'], ['WG_VPN', 'is-warn']], f"gateways: all of them, the default marked, offline red {d2['gws']}")
+        check(d2['svc'][0] == ['Secure Shell Daemon', True] and not any(x[1] for x in d2['svc'][1:]) and d2['svcCount'] == '1 stopped',
+              f"services: the stopped one first and highlighted {d2['svc'][:2]} {d2['svcCount']}")
+        check(d2['mbuf'] == '0.8%', f"firewall: mbufs used {d2['mbuf']}")
+        check('is-new' in d2['uni'] and d2['btn'].startswith('Update to ') and 'has-update' in d2['dotBtn'],
+              f"an update is out: on the card and a dot on the top-bar button ({d2['btn']})")
+        pg.click('.us-appearance-btn'); pg.wait_for_timeout(300)
+        sw = '.us-appearance-menu [data-us-update-auto]'
+        on0 = pg.get_attribute(sw, 'aria-checked'); pg.click(sw); pg.wait_for_timeout(600)
+        check(on0 == 'true' and pg.get_attribute(sw, 'aria-checked') == 'false', 'the daily update check can be switched off in the top-bar menu')
+        pg.click(sw); pg.wait_for_timeout(600); pg.keyboard.press('Escape')
+        # one click arms, the second starts; running, then done with a reload button
+        pg.click('.usi [data-usd=uni-go]')
+        check('again' in pg.inner_text('.usi [data-usd=uni-go]'), 'first click asks to confirm')
+        pg.click('.usi [data-usd=uni-go]')
+        pg.wait_for_function("document.querySelector('.usi [data-usd=uni]').classList.contains('is-busy')", timeout=5000)
+        check(True, 'the update runs: progress on the card')
+        pg.wait_for_function("document.querySelector('.usi [data-usd=uni]').classList.contains('is-ok')", timeout=15000)
+        pg.click('.us-appearance-btn'); pg.wait_for_timeout(300)
+        check('Updated to' in pg.inner_text('.usi [data-usd=uni]') and pg.locator('.us-appearance-menu [data-us-update-reload]').count() == 1,
+              'done: the card and the top-bar menu say so and offer a reload')
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+        urllib_post('/__update')
+
+        # Network Map strip: all time and latency
+        ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/networkmap.html')
+        pg.wait_for_function("document.querySelector('[data-usn-i=alltime] b') && /TB/.test(document.querySelector('[data-usn-i=alltime] b').textContent)", timeout=15000)
+        st2 = pg.evaluate("""(() => ({ all: document.querySelector('[data-usn-i=alltime]').innerText, title: document.querySelector('[data-usn-i=alltime]').title,
+            lat: document.querySelector('[data-usn-i=latency] b').textContent, n: document.querySelectorAll('.usn-fact').length }))()""")
+        check('↓' in st2['all'] and '↑' in st2['all'] and 'Since' in st2['title'] and st2['lat'].endswith('ms') and st2['n'] == 8,
+              f"Network Map strip: all-time down and up, latency, 8 facts {st2}")
+        check(not errs, 'no console errors: ' + '; '.join(errs))
         ctx.close()
 
         # ------------------------------------------------- Internet light
@@ -757,6 +827,23 @@ def main():
         ctx.close()
 
         # -------------------------------------------------------- traffic map
+        print('traffic map on a wide screen')
+        ctx = b.new_context(viewport={'width': 3440, 'height': 1440})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/trafficmap.html'); pg.wait_for_selector('.utm-svg path[data-cc]', timeout=10000); pg.wait_for_timeout(1500)
+        wide = pg.evaluate("""(() => { const box = document.querySelector('.utm-mapbox').getBoundingClientRect();
+            const uses = [...document.querySelectorAll('.utm-wrap use')].map(u => u.getBoundingClientRect());
+            const land = document.querySelector('.utm-countries').getBoundingClientRect();
+            const left = Math.min(land.left, ...uses.map(r => r.left)), right = Math.max(land.right, ...uses.map(r => r.right));
+            return { copies: uses.length, fills: left <= box.left + 2 && right >= box.right - 2, ratio: box.height / box.width,
+                     click: getComputedStyle(document.querySelector('.utm-wrap')).pointerEvents,
+                     fill: getComputedStyle(document.querySelector('.utm-wrap use')).fill }; })()""")
+        check(wide['copies'] == 2 and wide['fills'] and wide['click'] == 'none' and wide['fill'] != 'rgb(0, 0, 0)',
+              f'a wide screen: the world fills the width (faded copies left and right, not clickable, land coloured) {wide}')
+        check(pg.locator('.utm-countries path[data-cc]').count() > 200, 'one clickable world')
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+
         print('traffic map')
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
         pg = ctx.new_page(); errs = []; watch(pg, errs)

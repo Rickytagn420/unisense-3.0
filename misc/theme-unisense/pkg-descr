@@ -5,7 +5,9 @@ tables and rounded controls.
 It ships light, dark and automatic (follow the operating system) modes and
 six accent colours, switchable from the top bar without a page reload.
 Dashboard widgets, data grids, dialogs, legacy pages and the sign-in page
-are all styled, and the theme makes no external requests.
+are all styled, and the theme makes no external requests from the
+browser. The firewall checks GitHub for a new UniSense release once a day
+(it can be switched off in the top bar's menu).
 
 It also adds Lobby: Network Map, a live topology of the internet, the
 firewall, its networks and every device, with per-device traffic and
@@ -32,6 +34,14 @@ or email.
 
 Plugin Changelog
 ================
+
+1.19
+
+* Dashboard: the UniSense Dashboard card adds all-time download and upload
+  totals, About this firewall, Interfaces, Gateways, Services and mbufs
+* Network Map: the Internet strip shows all-time totals and latency
+* Traffic Map: the world map fills wide screens
+* One-click UniSense updates from the top bar and the dashboard card
 
 1.18.1
 

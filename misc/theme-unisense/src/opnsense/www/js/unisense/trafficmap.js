@@ -286,9 +286,14 @@
             var svg = q('svg');
             svg.setAttribute('viewBox', '0 0 ' + S.world.w + ' ' + S.world.h);
             svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-            svg.innerHTML = '<g class="utm-countries">' + paths.join('') + '</g><g class="utm-dots">' + dots.join('') + '</g>';
+            /* a wide box shows more than one world: faded copies left and right, so the
+               map fills the width and lines across the Pacific reach the other side */
+            var landId = 'utm-land-' + Math.random().toString(36).slice(2, 8);
+            svg.innerHTML = '<g class="utm-wrap" aria-hidden="true"><use href="#' + landId + '" x="' + (-S.world.w) + '"></use>' +
+                '<use href="#' + landId + '" x="' + S.world.w + '"></use></g>' +
+                '<g class="utm-countries" id="' + landId + '">' + paths.join('') + '</g><g class="utm-dots">' + dots.join('') + '</g>';
             S.pathEls = {};
-            svg.querySelectorAll('[data-cc]').forEach(function (el) {
+            svg.querySelectorAll('.utm-countries [data-cc], .utm-dots [data-cc]').forEach(function (el) {
                 var cc = el.getAttribute('data-cc');
                 (S.pathEls[cc] = S.pathEls[cc] || []).push(el);
             });
@@ -649,7 +654,7 @@
 
     function clipToMap(c) {
         c.beginPath();
-        c.rect(view.ox, view.oy, S.world.w * view.s, S.world.h * view.s);
+        c.rect(0, view.oy, view.w, S.world.h * view.s);
         c.clip();
     }
 

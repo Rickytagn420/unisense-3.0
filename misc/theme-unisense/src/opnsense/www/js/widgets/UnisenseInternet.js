@@ -6,7 +6,11 @@
  * jitter and loss), a live speed graph, the last 24 hours (data down and up,
  * the busiest minute, latency, loss, outages, an hour-by-hour strip), the
  * firewall (connections, new per second, blocked) and how long the box has
- * been up; and the system: CPU (live), memory, disk, swap, temperatures, load.
+ * been up; and the system: CPU (live), memory, disk, swap, temperatures, load;
+ * about this firewall (versions, updates, the last configuration change, the
+ * clock and UniSense's own version, with a one-click update); the interfaces
+ * (up or down, address, link speed, live in and out, errors); the gateways
+ * (latency, loss); the services (stopped ones first) and the firewall's mbufs.
  * Sections are chosen with the card's gear (the dashboard's widget options), and
  * so is the graph's style (spikes, bars or smooth).
  * The live graph polls the core's interface counters every 2 s; the Internet
@@ -17,6 +21,10 @@
 const LIB = 2;              /* the speedgraph.js interface this card needs */
 
 export default class UnisenseInternet extends BaseWidget {
+    static get ALL() {
+        return ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'firewall'];
+    }
+
     constructor(config) {
         super(config);
         this.tickTimeout = 30;
@@ -25,7 +33,10 @@ export default class UnisenseInternet extends BaseWidget {
         this.wanKey = '';
         this.shown = { rx: 0, tx: 0 };
         this.configurable = true;
-        this.sections = ['internet', 'system', 'firewall'];
+        this.sections = UnisenseInternet.ALL.slice();
+        this.ifPrev = null;
+        this.ifTimer = null;
+        this.infoAt = 0;
         this.style = 'spikes';
         this.cpuGraph = null;
         this.cpuType = '';
@@ -34,12 +45,16 @@ export default class UnisenseInternet extends BaseWidget {
     async getWidgetOptions() {
         const T = (k, f) => this.t(k, f);
         return {
-            sections: {
+            /* "parts", not 1.18's "sections": the dashboard saved 1.18's default
+               (internet, system, firewall), which would hide every new section */
+            parts: {
                 title: T('sections', 'Show'),
                 type: 'select_multiple',
                 options: [['internet', T('secInternet', 'Internet')], ['system', T('secSystem', 'System: CPU, memory, disk, temperatures')],
+                    ['info', T('secInfo', 'About this firewall: versions, updates, clock')], ['interfaces', T('secInterfaces', 'Interfaces')],
+                    ['gateways', T('secGateways', 'Gateways')], ['services', T('secServices', 'Services')],
                     ['firewall', T('secFirewall', 'Firewall')]].map(([value, label]) => ({ value, label })),
-                default: ['internet', 'system', 'firewall']
+                default: UnisenseInternet.ALL.slice()
             },
             graph: {
                 title: T('graphStyle', 'Speed graph'),
@@ -57,7 +72,7 @@ export default class UnisenseInternet extends BaseWidget {
 
     applyConfig(cfg) {
         const root = $(`#usi-${this.id}`);
-        this.sections = Array.isArray(cfg.sections) && cfg.sections.length ? cfg.sections : ['internet', 'system', 'firewall'];
+        this.sections = UnisenseInternet.pick(cfg, (this.config && this.config.widget) || {});
         this.style = cfg.graph || 'spikes';
         root.find('[data-usd-sec]').each((i, el) => {
             el.hidden = this.sections.indexOf(el.getAttribute('data-usd-sec')) === -1;
@@ -70,6 +85,18 @@ export default class UnisenseInternet extends BaseWidget {
         } else {
             this.closeEventSource();
         }
+        this.startIfRates();
+        this.extrasTick();
+    }
+
+    /* the sections to show; a card saved by 1.18 keeps what it hid, and shows what is new */
+    static pick(cfg, saved) {
+        const all = UnisenseInternet.ALL;
+        if (!(Array.isArray(saved.parts) && saved.parts.length) && Array.isArray(saved.sections) && saved.sections.length) {
+            const hidden = ['internet', 'system', 'firewall'].filter((x) => saved.sections.indexOf(x) === -1);
+            return all.filter((x) => hidden.indexOf(x) === -1);
+        }
+        return Array.isArray(cfg.parts) && cfg.parts.length ? cfg.parts : all.slice();
     }
 
     getGridOptions() {
@@ -93,11 +120,11 @@ export default class UnisenseInternet extends BaseWidget {
             <div class="usi-live">
                 <div class="usi-rate is-dl"><small><i class="fa fa-arrow-down" aria-hidden="true"></i> ${T('down', 'Download')}</small><b data-usi="rx">–</b></div>
                 <div class="usi-rate is-ul"><small><i class="fa fa-arrow-up" aria-hidden="true"></i> ${T('up', 'Upload')}</small><b data-usi="tx">–</b></div>
-                <span class="usi-live-dot" title="${T('live', 'Live')}"></span>
             </div>
             <div class="usi-graph"><canvas aria-label="${T('graph', 'Live Internet speed, the last 90 seconds')}" role="img"></canvas><span class="usi-tip" hidden></span></div>
             <div class="usi-tiles">
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="data"><small>${T('data', 'Data, 24 h')}</small><b>–</b><span></span></a>
+                <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="alltime"><small>${T('allTime', 'All time')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/diagnostics/systemhealth" data-usi="peak"><small>${T('peak', 'Peak')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/routing/configuration" data-usi="latency"><small>${T('latency', 'Latency')}</small><b>–</b><span></span></a>
                 <a class="usi-tile" href="/ui/routing/configuration" data-usi="loss"><small>${T('loss', 'Packet loss')}</small><b>–</b><span></span></a>
@@ -138,6 +165,31 @@ export default class UnisenseInternet extends BaseWidget {
                 </a>
             </div>
           </section>
+          <section class="usd-sec" data-usd-sec="info">
+            <div class="usd-head"><span><i class="fa fa-circle-info" aria-hidden="true"></i>${T('about', 'About this firewall')}</span></div>
+            <div class="usd-info">
+                <div class="usd-kv"><small>${T('hostName', 'Name')}</small><b data-usd="host">–</b></div>
+                <a class="usd-kv" href="/ui/core/firmware"><small>OPNsense</small><b data-usd="os">–</b><span data-usd="base"></span></a>
+                <a class="usd-kv" href="/ui/core/firmware#checkupdate"><small>${T('updates', 'Updates')}</small><b data-usd="updates">–</b></a>
+                <a class="usd-kv" href="/ui/core/backup/history/this"><small>${T('configChanged', 'Last configuration change')}</small><b data-usd="config">–</b></a>
+                <div class="usd-kv"><small>${T('clock', 'Date and time')}</small><b data-usd="clock">–</b></div>
+                <div class="usd-kv usd-uni" data-usd="uni"><small>UniSense</small><b data-usd="uni-ver">–</b><span data-usd="uni-sub"></span>
+                    <button type="button" class="usd-uni-btn" data-usd="uni-go" hidden></button></div>
+            </div>
+          </section>
+          <section class="usd-sec" data-usd-sec="interfaces">
+            <div class="usd-head"><span><i class="fa fa-ethernet" aria-hidden="true"></i>${T('interfaces', 'Interfaces')}</span><span class="usd-chip" data-usd="if-count" hidden></span></div>
+            <div class="usd-list usd-ifs" data-usd="ifs" role="list"></div>
+          </section>
+          <section class="usd-sec" data-usd-sec="gateways">
+            <div class="usd-head"><span><i class="fa fa-route" aria-hidden="true"></i>${T('gateways', 'Gateways')}</span></div>
+            <div class="usd-list usd-gws" data-usd="gws" role="list"></div>
+          </section>
+          <section class="usd-sec" data-usd-sec="services">
+            <div class="usd-head"><span><i class="fa fa-gears" aria-hidden="true"></i>${T('services', 'Services')}</span>
+                <a class="usd-chip" href="/ui/core/service" data-usd="svc-count" hidden></a></div>
+            <div class="usd-svcs" data-usd="svcs"></div>
+          </section>
           <section class="usd-sec" data-usd-sec="firewall">
             <div class="usi-fw">
                 <span class="usi-fw-title"><i class="fa fa-fire-flame-curved" aria-hidden="true"></i>${T('firewall', 'Firewall')}</span>
@@ -145,6 +197,7 @@ export default class UnisenseInternet extends BaseWidget {
                     <a href="/ui/diagnostics/firewall/states" data-usi="states"><b>–</b><small>${T('states', 'connections')}</small><i class="usi-meter"><i></i></i></a>
                     <a href="/ui/diagnostics/firewall/pf_top" data-usi="newps"><b>–</b><small>${T('newps', 'new / s')}</small></a>
                     <a href="/ui/diagnostics/firewall/log" data-usi="blocked"><b>–</b><small>${T('blocked24', 'blocked, 24 h')}</small></a>
+                    <a href="/ui/diagnostics/systemhealth" data-usi="mbuf"><b>–</b><small>${T('mbufs', 'mbufs used')}</small><i class="usi-meter"><i></i></i></a>
                 </div>
             </div>
           </section>
@@ -315,6 +368,284 @@ export default class UnisenseInternet extends BaseWidget {
         }
     }
 
+    /* ---------------------------------------------------------------- extras
+     * About this firewall, interfaces, gateways, services, mbufs: the core's own
+     * endpoints (the ones its System Information, Interfaces, Gateways, Services
+     * and Mbuf widgets use). A section whose endpoint is refused stays empty and
+     * says so; the rest of the card carries on. */
+    has(sec) {
+        return this.sections.indexOf(sec) !== -1;
+    }
+
+    async get(u) {
+        try {
+            return await this.ajaxCall(u);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    esc(v) {
+        return $('<i>').text(v === undefined || v === null ? '' : String(v)).html();
+    }
+
+    async extrasTick() {
+        const root = $(`#usi-${this.id}`);
+        if (!root.length) {
+            return;
+        }
+        const jobs = [];
+        if (this.has('info')) {
+            jobs.push(this.infoTick(root));
+        }
+        if (this.has('interfaces')) {
+            jobs.push(this.ifTick(root));
+        }
+        if (this.has('gateways')) {
+            jobs.push(this.gwTick(root));
+        }
+        if (this.has('services')) {
+            jobs.push(this.svcTick(root));
+        }
+        if (this.has('firewall')) {
+            jobs.push(this.mbufTick(root));
+        }
+        await Promise.all(jobs);
+    }
+
+    async infoTick(root) {
+        const T = (k, f) => this.t(k, f);
+        const now = Date.now();
+        const [info, time] = await Promise.all([
+            now - this.infoAt > 600000 ? this.get('/api/diagnostics/system/system_information') : null,
+            this.get('/api/diagnostics/system/system_time')
+        ]);
+        if (info) {
+            this.infoAt = now;
+            const vers = Array.isArray(info.versions) ? info.versions : [];
+            const os = vers.filter((x) => /^OPNsense/i.test(x))[0] || vers[0] || '';
+            root.find('[data-usd="host"]').text(info.name || '–').attr('title', info.name || '');
+            root.find('[data-usd="os"]').text(os.replace(/^OPNsense\s*/i, '') || '–');
+            root.find('[data-usd="base"]').text(vers.filter((x) => x !== os).join(' · ')).attr('title', vers.join('\n'));
+            const upd = String(info.updates || '');
+            root.find('[data-usd="updates"]').text(upd || '–').attr('title', upd)
+                .toggleClass('is-warn', /available|update[s]? to|reboot/i.test(upd) && !/check for updates/i.test(upd));
+        }
+        if (time) {
+            root.find('[data-usd="config"]').text(time.config || '–').attr('title', time.config || '');
+            root.find('[data-usd="clock"]').text(time.datetime || '–').attr('title', time.datetime || '');
+        }
+        this.paintUpdate(root);
+        if (!info && !time && !this.infoAt) {
+            root.find('[data-usd="host"]').text(T('noAccess', 'not available'));
+        }
+    }
+
+    /* UniSense's own version and the one-click update (shared with the top bar) */
+    paintUpdate(root) {
+        const T = (k, f) => this.t(k, f);
+        const U = window.UniSense && window.UniSense.update;
+        const ver = root.find('[data-usd="uni-ver"]');
+        const sub = root.find('[data-usd="uni-sub"]');
+        const btn = root.find('[data-usd="uni-go"]');
+        const box = root.find('[data-usd="uni"]');
+        if (!U) {
+            ver.text('–');
+            return;
+        }
+        if (!this.updSub) {
+            this.updSub = true;
+            U.on(() => this.paintUpdate(root));
+            btn.on('click', (e) => {
+                e.preventDefault();
+                U.press(e.currentTarget);
+            });
+        }
+        const st = U.state() || {};
+        const v = U.view();
+        ver.text(st.current || '–');
+        box.removeClass('is-new is-busy is-ok is-bad');
+        btn.prop('hidden', true).removeClass('is-confirm');
+        if (v.mode === 'available' || v.mode === 'confirm') {
+            box.addClass('is-new');
+            sub.text(`${v.version} ${T('available', 'available')}`);
+            btn.prop('hidden', false).toggleClass('is-confirm', v.mode === 'confirm')
+                .text(v.mode === 'confirm' ? T('confirmUpdate', 'Click again to update') : `${T('updateTo', 'Update to')} ${v.version}`);
+        } else if (v.mode === 'running') {
+            box.addClass('is-busy');
+            sub.text(v.text || T('updating', 'Updating…'));
+        } else if (v.mode === 'done') {
+            box.addClass('is-ok');
+            sub.text(`${T('updatedTo', 'Updated to')} ${v.version}`);
+            btn.prop('hidden', false).text(T('reload', 'Reload the page')).off('click.reload').one('click.reload', () => window.location.reload());
+        } else if (v.mode === 'failed') {
+            box.addClass('is-bad');
+            sub.text(v.text || T('updateFailed', 'Update failed'));
+        } else {
+            sub.text(st.error ? T('cantCheck', 'could not check for updates') : (st.current ? T('upToDate', 'up to date') : ''));
+        }
+    }
+
+    static speed(media) {
+        const m = String(media || '');
+        if (/no carrier/i.test(m)) {
+            return { text: 'no cable', down: true };
+        }
+        const g = m.match(/(\d+(?:\.\d+)?)\s*G(?:base|bE)/i);
+        if (g) {
+            return { text: `${+g[1]} Gbps` };
+        }
+        const b = m.match(/(\d+)base/i);
+        if (b) {
+            const n = +b[1];
+            return { text: n >= 1000 ? `${n / 1000} Gbps` : `${n} Mbps` };
+        }
+        return { text: m.replace(/\s*<.*$/, '').replace(/^Ethernet\s+/i, '').trim() };
+    }
+
+    async ifTick(root) {
+        const T = (k, f) => this.t(k, f);
+        const d = await this.get('/api/interfaces/overview/interfaces_info');
+        const rows = d && Array.isArray(d.rows) ? d.rows : null;
+        const list = root.find('[data-usd="ifs"]');
+        if (!rows) {
+            list.html(`<span class="usd-none">${T('noAccess', 'not available')}</span>`);
+            return;
+        }
+        const shown = rows.filter((x) => x && x.config && x.enabled !== false && !(x.config.virtual === '1') &&
+            x.identifier !== 'lo0' && !/^lo\d/.test(x.device || ''));
+        const up = shown.filter((x) => x.status === 'up').length;
+        root.find('[data-usd="if-count"]').prop('hidden', !shown.length).text(`${up} / ${shown.length} ${T('up_', 'up')}`);
+        const keep = {};
+        list.children('[data-if]').each((i, el) => {
+            keep[el.getAttribute('data-if')] = el;
+        });
+        const frag = shown.map((x) => {
+            const sp = UnisenseInternet.speed(x.media || x.cell_mode);
+            const isUp = x.status === 'up' && !sp.down;
+            const addr = [x.addr4, x.addr6].filter(Boolean);
+            const html = `<a class="usd-row usd-if ${isUp ? 'is-up' : 'is-down'}" role="listitem" data-if="${this.esc(x.identifier)}" href="/interfaces.php?if=${encodeURIComponent(x.identifier)}">` +
+                `<i class="usd-dot" title="${this.esc(x.status)}"></i>` +
+                `<span class="usd-name"><b>${this.esc(x.description || x.identifier)}</b><small>${this.esc(x.device || '')}${x.vlan_tag ? ' · VLAN ' + this.esc(x.vlan_tag) : ''}</small></span>` +
+                `<span class="usd-addr" title="${this.esc(addr.join('\n'))}">${this.esc(addr[0] || '–')}${addr.length > 1 ? '<small>' + this.esc(addr[1]) + '</small>' : ''}</span>` +
+                `<span class="usd-speed">${this.esc(sp.text || '–')}</span>` +
+                `<span class="usd-rates" data-ifr="${this.esc(x.identifier)}"><em class="is-dl">↓ –</em><em class="is-ul">↑ –</em></span>` +
+                `<span class="usd-err" data-ife="${this.esc(x.identifier)}" hidden></span></a>`;
+            return html;
+        });
+        const prevRates = {};
+        list.find('[data-ifr]').each((i, el) => {
+            prevRates[el.getAttribute('data-ifr')] = el.innerHTML;
+        });
+        list.html(frag.join('') || `<span class="usd-none">${T('noIfs', 'No interfaces')}</span>`);
+        Object.keys(prevRates).forEach((k) => list.find(`[data-ifr="${k}"]`).html(prevRates[k]));
+        this.ifRates();
+    }
+
+    startIfRates() {
+        const want = this.has('interfaces') && this.visible !== false;
+        if (want && !this.ifTimer) {
+            this.ifTimer = setInterval(() => this.ifRates(), 3000);
+        } else if (!want && this.ifTimer) {
+            clearInterval(this.ifTimer);
+            this.ifTimer = null;
+            this.ifPrev = null;
+        }
+    }
+
+    /* live in and out per interface, from the core's interface counters */
+    async ifRates() {
+        const root = $(`#usi-${this.id}`);
+        const d = await this.get('/api/diagnostics/traffic/interface');
+        if (!d || !d.interfaces) {
+            return;
+        }
+        const S = window.UniSenseSpeed;
+        const fmt = (b) => (S ? S.fmtBits(b) : Math.round(b) + ' b/s');
+        const now = Date.now();
+        const prev = this.ifPrev;
+        this.ifPrev = { t: now, v: d.interfaces };
+        Object.keys(d.interfaces).forEach((k) => {
+            const c = d.interfaces[k] || {};
+            const errs = (parseInt(c['input errors'], 10) || 0) + (parseInt(c['output errors'], 10) || 0);
+            root.find(`[data-ife="${k}"]`).prop('hidden', !errs).text(errs ? `${errs.toLocaleString()} ${this.t('errors', 'errors')}` : '')
+                .attr('title', errs ? `${this.t('inErr', 'in')} ${c['input errors']} · ${this.t('outErr', 'out')} ${c['output errors']}` : '');
+            if (!prev || !prev.v[k]) {
+                return;
+            }
+            const dt = Math.max(0.5, (now - prev.t) / 1000);
+            const p = prev.v[k];
+            const rate = (a, b) => {
+                const x = (+a || 0) - (+b || 0);
+                return x >= 0 ? x * 8 / dt : 0;
+            };
+            const rx = rate(c['bytes received'], p['bytes received']);
+            const tx = rate(c['bytes transmitted'], p['bytes transmitted']);
+            root.find(`[data-ifr="${k}"]`).html(`<em class="is-dl">↓ ${fmt(rx)}</em><em class="is-ul">↑ ${fmt(tx)}</em>`);
+        });
+    }
+
+    async gwTick(root) {
+        const T = (k, f) => this.t(k, f);
+        const d = await this.get('/api/routing/settings/search_gateway');
+        const list = root.find('[data-usd="gws"]');
+        const rows = d && Array.isArray(d.rows) ? d.rows : null;
+        if (!rows) {
+            list.html(`<span class="usd-none">${T('noAccess', 'not available')}</span>`);
+            return;
+        }
+        if (!rows.length) {
+            list.html(`<a class="usd-none" href="/ui/routing/configuration">${T('noGws', 'No gateways set up')}</a>`);
+            return;
+        }
+        list.html(rows.map((g) => {
+            const st = String(g.status || '').toLowerCase();
+            const cls = st.includes('offline') || st === 'down' ? 'is-down' : (st.startsWith('online') || st === 'none' ? 'is-up' : 'is-warn');
+            const delay = g.delay && g.delay !== '~' ? g.delay : '–';
+            const loss = g.loss && g.loss !== '~' ? g.loss : '–';
+            return `<a class="usd-row usd-gw ${cls}" role="listitem" href="/ui/routing/configuration" title="${this.esc(g.status)}">` +
+                `<i class="usd-dot"></i><span class="usd-name"><b>${this.esc(g.name)}${g.defaultgw ? ` <em class="usd-tag">${T('default', 'default')}</em>` : ''}</b>` +
+                `<small>${this.esc(g.gateway || g.address || '')}</small></span>` +
+                `<span class="usd-num"><b>${this.esc(delay)}</b><small>${T('latencyShort', 'latency')}</small></span>` +
+                `<span class="usd-num"><b>${this.esc(loss)}</b><small>${T('lossShort', 'loss')}</small></span>` +
+                `<span class="usd-state">${this.esc(g.status || '')}</span></a>`;
+        }).join(''));
+    }
+
+    async svcTick(root) {
+        const T = (k, f) => this.t(k, f);
+        const d = await this.get('/api/core/service/search');
+        const box = root.find('[data-usd="svcs"]');
+        const rows = d && Array.isArray(d.rows) ? d.rows.slice() : null;
+        if (!rows) {
+            box.html(`<span class="usd-none">${T('noAccess', 'not available')}</span>`);
+            return;
+        }
+        const stopped = rows.filter((x) => !x.running);
+        rows.sort((a, b) => (a.running ? 1 : 0) - (b.running ? 1 : 0) || String(a.description).localeCompare(String(b.description)));
+        root.find('[data-usd="svc-count"]').prop('hidden', !rows.length).toggleClass('is-bad', stopped.length > 0)
+            .text(stopped.length ? `${stopped.length} ${T('stopped', 'stopped')}` : `${rows.length} ${T('running', 'running')}`);
+        box.html(rows.map((x) => `<a class="usd-svc ${x.running ? 'is-up' : 'is-down'}" href="/ui/core/service" title="${this.esc(x.description)} (${x.running ? T('running', 'running') : T('stopped', 'stopped')})">` +
+            `<i class="usd-dot"></i>${this.esc(x.description || x.name)}</a>`).join('') || `<span class="usd-none">${T('noSvcs', 'No services')}</span>`);
+    }
+
+    async mbufTick(root) {
+        const d = await this.get('/api/diagnostics/system/system_mbuf');
+        const m = d && d['mbuf-statistics'];
+        const el = root.find('[data-usi="mbuf"]');
+        if (!m) {
+            el.prop('hidden', true);
+            return;
+        }
+        const cur = parseInt(m['cluster-total'], 10) || 0;
+        const max = parseInt(m['cluster-max'], 10) || 0;
+        const pct = max ? cur / max * 100 : 0;
+        el.prop('hidden', false).attr('title', `${cur.toLocaleString()} / ${max.toLocaleString()} ${this.t('clusters', 'clusters')}`);
+        el.find('b').text(max ? `${pct < 1 ? pct.toFixed(1) : Math.round(pct)}%` : '–');
+        el.find('.usi-meter > i').css('width', Math.min(100, Math.max(pct, 1.5)) + '%');
+        el.toggleClass('is-hot', pct >= 80);
+    }
+
     /* the big numbers glide to their new value */
     tween(key, to) {
         const S = window.UniSenseSpeed;
@@ -343,6 +674,7 @@ export default class UnisenseInternet extends BaseWidget {
 
     async onWidgetTick() {
         this.systemTick();
+        this.extrasTick();
         if (this.sections.indexOf('internet') === -1 && this.sections.indexOf('firewall') === -1) {
             return;
         }
@@ -398,6 +730,15 @@ export default class UnisenseInternet extends BaseWidget {
         };
         const clock = (ts) => ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
         set('data', S.fmtBytes(day.rx), `↑ ${S.fmtBytes(day.tx)} ${T('upShort', 'up')}`);
+        const tot = d.total;
+        if (tot) {
+            const day0 = tot.since ? new Date(tot.since * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+            set('alltime', S.fmtBytes(tot.rx), `↑ ${S.fmtBytes(tot.tx)} ${T('upShort', 'up')} · ${T('since', 'since')} ${day0}`);
+            root.find('[data-usi="alltime"]').attr('title', (tot.source === 'history' ?
+                T('allTimeHistory', 'Since %s, from Reporting › Health history') : T('allTimeOwn', 'Since %s, counted by UniSense')).replace('%s', day0));
+        } else {
+            set('alltime', '–', T('allTimeSoon', 'starts with the next sample'));
+        }
         set('peak', S.fmtBits((day.peak_rx || {}).bps), (day.peak_rx || {}).t ? `${T('at', 'at')} ${clock(day.peak_rx.t)} · ${T('minuteAvg', '1-min avg')}` : '');
         if (day.delay_avg !== null && day.delay_avg !== undefined) {
             set('latency', `${day.delay_avg} ms`, h.delay !== null && h.delay !== undefined ? `${T('now', 'now')} ${h.delay} ms · ${T('avg24', 'average, 24 h')}` : T('avg24', 'average, 24 h'));
@@ -446,6 +787,8 @@ export default class UnisenseInternet extends BaseWidget {
         } else if (!visible) {
             this.closeEventSource();
         }
+        this.visible = visible;
+        this.startIfRates();
     }
 
     onWidgetClose() {
@@ -457,6 +800,8 @@ export default class UnisenseInternet extends BaseWidget {
                 g.destroy();
             }
         });
+        clearInterval(this.ifTimer);
+        this.ifTimer = null;
         super.onWidgetClose();
     }
 }

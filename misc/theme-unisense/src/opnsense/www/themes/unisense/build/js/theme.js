@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.18.1';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.19.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1157,7 +1157,8 @@
         });
         html += '</div><div class="us-appearance-title">Menu</div>' +
             '<button type="button" class="us-appearance-switch" role="menuitemcheckbox" data-us-menu="expanded">' +
-            '<span>Keep all sections open</span><i class="us-sw" aria-hidden="true"></i></button>';
+            '<span>Keep all sections open</span><i class="us-sw" aria-hidden="true"></i></button>' +
+            '<div class="us-update" data-us-update hidden></div>';
         menuPanel.innerHTML = html;
 
         wrap.appendChild(menuButton);
@@ -1184,6 +1185,12 @@
                 setAccent(t.getAttribute('data-us-accent'));
             } else if (t.hasAttribute('data-us-menu')) {
                 setMenuExpanded(!menuExpanded());
+            } else if (t.hasAttribute('data-us-update-go')) {
+                window.UniSense.update.press(t);
+            } else if (t.hasAttribute('data-us-update-reload')) {
+                window.location.reload();
+            } else if (t.hasAttribute('data-us-update-auto')) {
+                window.UniSense.update.setAuto(t.getAttribute('aria-checked') !== 'true');
             }
         });
         document.addEventListener('click', closeMenu);
@@ -1254,6 +1261,240 @@
             return;
         }
         updateMenuState();
+    }
+
+    /* ------------------------------------------------ UniSense updates */
+    /*
+     * Is a newer UniSense out? Asks /api/unisense/update/status (the box checks
+     * GitHub once a day) and remembers the answer for this browser tab for a
+     * while. When there is one, the appearance button gets a dot and its menu an
+     * "Update to X" button; the UniSense Dashboard card shows the same. One
+     * click asks to confirm, a second starts the release's own installer on the
+     * box; the progress comes from the same status call.
+     */
+    var Updater = (function () {
+        var KEY = 'unisense-update';
+        var state = null;
+        var subs = [];
+        var timer = null;
+        var target = '';
+        var started = 0;
+        var armed = null;
+
+        function esc(s) {
+            return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+
+        function ajax(type, url, data) {
+            return new Promise(function (resolve, reject) {
+                if (!window.jQuery) {
+                    reject(new Error('no jQuery'));
+                    return;
+                }
+                window.jQuery.ajax({ url: url, type: type, data: data, dataType: 'json', timeout: 40000 })
+                    .done(resolve).fail(function (x) { reject(new Error((x && x.status) || 'failed')); });
+            });
+        }
+
+        function emit() {
+            subs.forEach(function (fn) {
+                try {
+                    fn(state, view());
+                } catch (e) { /* a listener's problem */ }
+            });
+            paintMenu();
+        }
+
+        /* what to show: idle, available, confirm, running, done, failed */
+        function view() {
+            var s = state || {};
+            var last = s.last || {};
+            if (s.running || (target && timer)) {
+                var log = s.log || [];
+                return { mode: 'running', version: target || last.version, text: log.length ? log[log.length - 1] : 'Starting…' };
+            }
+            if (last.version && last.done && last.version === target) {
+                return last.ok ? { mode: 'done', version: last.version } : { mode: 'failed', version: last.version, text: last.error || 'Update failed' };
+            }
+            if (s.available) {
+                return { mode: armed ? 'confirm' : 'available', version: s.latest, url: s.url };
+            }
+            return { mode: 'idle', version: s.current, error: s.error };
+        }
+
+        function remember() {
+            try {
+                sessionStorage.setItem(KEY, JSON.stringify({ t: Date.now(), s: state }));
+            } catch (e) { /* private mode */ }
+        }
+
+        function load(force) {
+            if (!force) {
+                try {
+                    var c = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+                    if (c && c.s && Date.now() - c.t < 3 * 3600 * 1000 && !c.s.running) {
+                        state = c.s;
+                        emit();
+                        return Promise.resolve(state);
+                    }
+                } catch (e) { /* ignore */ }
+            }
+            return ajax('GET', '/api/unisense/update/status').then(function (d) {
+                if (d && d.ok) {
+                    state = d;
+                    remember();
+                    emit();
+                }
+                return state;
+            }).catch(function () {
+                return state;
+            });
+        }
+
+        function poll() {
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+                ajax('GET', '/api/unisense/update/status').then(function (d) {
+                    if (d && d.ok) {
+                        state = d;
+                    }
+                    var last = (state && state.last) || {};
+                    if (state && !state.running && last.version === target && last.done) {
+                        timer = null;
+                        try {
+                            sessionStorage.removeItem(KEY);
+                        } catch (e) { /* ignore */ }
+                        emit();
+                        return;
+                    }
+                    emit();
+                    poll();
+                }).catch(function () {
+                    /* the installer is swapping files: keep asking, for a while */
+                    if (Date.now() - started < 10 * 60 * 1000) {
+                        poll();
+                    } else {
+                        timer = null;
+                        emit();
+                    }
+                });
+            }, 2000);
+        }
+
+        function run(version) {
+            target = version;
+            started = Date.now();
+            armed = null;
+            timer = timer || 1;
+            emit();
+            return ajax('POST', '/api/unisense/update/run', { version: version }).then(function (d) {
+                if (!d || !d.ok) {
+                    timer = null;
+                    state = state || {};
+                    state.last = { version: version, done: 1, ok: false, error: (d && d.error) || 'could not start the update' };
+                    emit();
+                    return d;
+                }
+                poll();
+                return d;
+            }).catch(function (e) {
+                timer = null;
+                state = state || {};
+                state.last = { version: version, done: 1, ok: false, error: 'could not start the update (' + e.message + ')' };
+                emit();
+            });
+        }
+
+        /* first click arms, the second (within 5 s) starts */
+        function press(btn) {
+            var v = view();
+            if (v.mode === 'available') {
+                armed = setTimeout(function () {
+                    armed = null;
+                    emit();
+                }, 5000);
+                emit();
+            } else if (v.mode === 'confirm') {
+                clearTimeout(armed);
+                run(v.version);
+            }
+            if (btn && btn.blur) {
+                btn.blur();
+            }
+        }
+
+        function setAuto(on) {
+            return ajax('POST', '/api/unisense/update/auto', { auto: on ? '1' : '0' }).then(function (d) {
+                if (d && d.ok) {
+                    state = d;
+                    remember();
+                    emit();
+                }
+            }).catch(function () { /* stays as it was */ });
+        }
+
+        function paintMenu() {
+            var box = menuPanel ? menuPanel.querySelector('[data-us-update]') : null;
+            var v = view();
+            var show = v.mode !== 'idle';
+            if (menuButton) {
+                menuButton.classList.toggle('has-update', v.mode === 'available' || v.mode === 'confirm' || v.mode === 'done');
+            }
+            if (!box) {
+                return;
+            }
+            box.hidden = !state;
+            if (!state) {
+                return;
+            }
+            var html = '<div class="us-appearance-title">UniSense</div>';
+            if (!show) {
+                html += '<div class="us-update-row"><span>Version ' + esc(state.current) + '</span><em>' +
+                    (state.error ? 'Could not check for updates' : 'Up to date') + '</em></div>';
+            } else if (v.mode === 'available' || v.mode === 'confirm') {
+                html += '<div class="us-update-row"><span>' + esc(v.version) + ' is available</span>' +
+                    (v.url ? '<a href="' + esc(v.url) + '" target="_blank" rel="noopener">What\'s new</a>' : '') + '</div>' +
+                    '<button type="button" class="us-update-btn' + (v.mode === 'confirm' ? ' is-confirm' : '') + '" data-us-update-go>' +
+                    (v.mode === 'confirm' ? 'Click again to update now' : 'Update to ' + esc(v.version)) + '</button>';
+            } else if (v.mode === 'running') {
+                html += '<div class="us-update-row is-busy"><span>Updating to ' + esc(v.version) + '…</span></div><em class="us-update-log">' + esc(v.text) + '</em>';
+            } else if (v.mode === 'done') {
+                html += '<div class="us-update-row is-ok"><span>Updated to ' + esc(v.version) + '</span></div>' +
+                    '<button type="button" class="us-update-btn" data-us-update-reload>Reload the page</button>';
+            } else {
+                html += '<div class="us-update-row is-bad"><span>Update failed</span></div><em class="us-update-log">' + esc(v.text) + '</em>';
+            }
+            if (v.mode === 'idle' || v.mode === 'available' || v.mode === 'confirm') {
+                html += '<button type="button" class="us-appearance-switch' + (state.auto !== false ? ' is-active' : '') +
+                    '" role="menuitemcheckbox" data-us-update-auto aria-checked="' + (state.auto !== false) +
+                    '"><span>Check for updates daily</span><i class="us-sw" aria-hidden="true"></i></button>';
+            }
+            box.innerHTML = html;
+        }
+
+        return {
+            load: load,
+            run: run,
+            setAuto: setAuto,
+            press: press,
+            view: view,
+            state: function () { return state; },
+            on: function (fn) {
+                subs.push(fn);
+                if (state) {
+                    fn(state, view());
+                }
+            }
+        };
+    })();
+
+    function mountUpdater() {
+        if (!document.querySelector('.page-head') || document.body.classList.contains('page-login')) {
+            return;
+        }
+        Updater.load(false);
     }
 
     /* ------------------------------------------------- collapsed rail */
@@ -1738,6 +1979,9 @@
         try {
             mountNet();
         } catch (e) { /* cosmetic only */ }
+        try {
+            mountUpdater();
+        } catch (e) { /* never in the way */ }
     }
 
     /* the dashboard grid settles while widgets load: animate only afterwards */
@@ -1772,6 +2016,7 @@
                 setAccent(a.toLowerCase());
             }
         },
-        shieldBadge: shieldBadge
+        shieldBadge: shieldBadge,
+        update: Updater
     };
 })();

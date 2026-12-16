@@ -331,7 +331,7 @@ validate_tree() {
 	    scripts/unisense/settheme.php scripts/unisense/setup_cron.php scripts/unisense/trafficmap.py \
 	    service/conf/actions.d/actions_unisense.conf www/js/unisense/trafficmap.js www/js/unisense/worldmap.json \
 	    www/css/unisense/trafficmap.css www/css/unisense/flags/US.svg mvc/app/views/OPNsense/Unisense/trafficmap.volt \
-	    scripts/unisense/heal.sh scripts/unisense/internet.py scripts/unisense/ports.py; do
+	    scripts/unisense/heal.sh scripts/unisense/internet.py scripts/unisense/ports.py scripts/unisense/update.py; do
 		[ -s "$1/$f" ] || die "the download is incomplete ($f is missing)"
 	done
 }

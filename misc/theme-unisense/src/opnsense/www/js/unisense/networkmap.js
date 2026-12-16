@@ -831,7 +831,11 @@
         });
         if (window.ResizeObserver) {         // the page got narrower or wider (sidebar folded)
             new ResizeObserver(function () {
-                if (!S.mobile && S.view && !viewShowsSomething()) {
+                /* the view nobody moved yet follows the canvas (the Internet strip
+                   arrives after the first view and takes some of its height) */
+                if (!S.mobile && S.view && S.view === S.autoView) {
+                    firstView();
+                } else if (!S.mobile && S.view && !viewShowsSomething()) {
                     fitView(false);
                 }
             }).observe(root.querySelector('[data-usn="topo"]'));
@@ -934,7 +938,9 @@
             '<canvas class="usn-inet-spark" aria-hidden="true"></canvas></div>' +
             '<div class="usn-inet-facts">' +
             fact('today', 'fa-cloud-arrow-down', t('data24', 'Data, 24 h'), '/ui/diagnostics/systemhealth') +
+            fact('alltime', 'fa-database', t('allTime', 'All time'), '/ui/diagnostics/systemhealth') +
             fact('peak', 'fa-bolt', t('peak', 'Peak'), '/ui/diagnostics/systemhealth') +
+            fact('latency', 'fa-stopwatch', t('latency', 'Latency'), '/ui/routing/configuration') +
             fact('uptime', 'fa-power-off', t('uptime', 'Uptime'), '/ui/core/dashboard') +
             fact('states', 'fa-arrow-right-arrow-left', t('connections', 'Connections'), '/ui/diagnostics/firewall/states') +
             fact('blocked', 'fa-shield-halved', t('blocked24', 'Blocked, 24 h'), '/ui/diagnostics/firewall/log') +
@@ -1034,8 +1040,8 @@
         var h = d.health || {}, day = d.day || {}, wan = d.wan || {}, fw = d.firewall || {}, sys = d.system || {};
         inet.key = wan.if || '';
         var grade = h.grade || 'unknown';
-        ['excellent', 'good', 'unstable', 'down', 'unknown'].forEach(function (g) { el.classList.toggle('is-' + g, g === grade); });
-        var words = { excellent: t('gExcellent', 'Excellent'), good: t('gGood', 'Good'), unstable: t('gUnstable', 'Unstable'), down: t('gDown', 'Down') };
+        ['excellent', 'good', 'online', 'unstable', 'down', 'unknown'].forEach(function (g) { el.classList.toggle('is-' + g, g === grade); });
+        var words = { excellent: t('gExcellent', 'Excellent'), good: t('gGood', 'Good'), online: t('gOnline', 'Online'), unstable: t('gUnstable', 'Unstable'), down: t('gDown', 'Down') };
         q('grade').textContent = words[grade] || t('checking', 'Checking…');
         var sub = [wan.name || wan.dev || ''];
         if (h.delay !== null && h.delay !== undefined) {
@@ -1045,7 +1051,27 @@
             sub.push(h.loss + '% ' + t('lossShort', 'loss'));
         }
         q('sub').textContent = sub.filter(Boolean).join(' · ');
-        setFact('today', U.fmtBytes(day.rx), '↓ ' + U.fmtBytes(day.rx) + ' · ↑ ' + U.fmtBytes(day.tx));
+        /* down is the figure, up sits by the label: both fit a quarter of the strip */
+        var upBy = function (k, name, tx) {
+            var a = q(k);
+            if (a) {
+                a.querySelector('small').textContent = name + (tx === null ? '' : ' · ↑ ' + U.fmtBytes(tx));
+            }
+        };
+        setFact('today', '↓ ' + U.fmtBytes(day.rx), t('data24Tip', 'Downloaded and uploaded in the last 24 hours'));
+        upBy('today', t('data24', 'Data, 24 h'), day.tx || 0);
+        var tot = d.total;
+        if (tot) {
+            var since = tot.since ? new Date(tot.since * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+            upBy('alltime', t('allTime', 'All time'), tot.tx);
+            setFact('alltime', '↓ ' + U.fmtBytes(tot.rx),
+                (tot.source === 'history' ? t('allTimeHistory', 'Since %s, from Reporting › Health history') : t('allTimeOwn', 'Since %s, counted by UniSense')).replace('%s', since));
+        } else {
+            setFact('alltime', '–', t('allTimeSoon', 'Starts with the next sample'));
+        }
+        var dly = day.delay_avg;
+        setFact('latency', dly !== null && dly !== undefined ? dly + ' ms' : '–',
+            dly !== null && dly !== undefined ? t('avg24', 'Average, last 24 hours') : (wan.monitored === false ? t('turnOnMonitor', 'Turn on gateway monitoring') : ''));
         var pk = day.peak_rx || {};
         setFact('peak', U.fmtBits(pk.bps), pk.t ? t('peakAt', 'Busiest minute') + ': ' + new Date(pk.t * 1000).toLocaleString() : '');
         setFact('uptime', sys.uptime ? U.fmtDur(sys.uptime) : '–', sys.boot ? t('lastReboot', 'Last reboot') + ': ' + new Date(sys.boot * 1000).toLocaleString() : '');
@@ -2371,6 +2397,7 @@
         }
         var k = Math.max(ZOOM_MIN, Math.min(1, (r.width - 32) / L.w, (r.height - 32) / L.h));
         S.view = { x: (r.width - L.w * k) / 2, y: Math.max(16, (r.height - L.h * k) / 2), k: k };
+        S.autoView = S.view;
         applyView(animate);
     }
 
@@ -2385,6 +2412,7 @@
         var r = c.getBoundingClientRect();
         var k = 0.6;
         S.view = { x: L.w * k <= r.width ? (r.width - L.w * k) / 2 : 12, y: 12, k: k };
+        S.autoView = S.view;
         applyView(false);
     }
 
