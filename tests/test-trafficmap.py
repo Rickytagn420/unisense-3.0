@@ -331,6 +331,10 @@ def main():
     sfile.write_text('garbage line\n  age broken\nall tcp 1.2.3.4\n')
     r = run(['flows'], env)
     t('malformed pf output does not crash', r.returncode == 0 and json.loads(r.stdout)['ok'], r.stderr)
+    df = json.loads(run(['device_flows', '10.10.0.20'], henv).stdout)
+    df_bad = json.loads(run(['device_flows', 'not-an-ip'], henv).stdout)
+    t('device_flows filters live flows for one LAN IP and rejects bad IPs',
+      df.get('ok') is True and df.get('ip') == '10.10.0.20' and df_bad.get('ok') is False)
     bad = dict(env, UNISENSE_ASN_URL=(work / 'nope.gz').as_uri(), UNISENSE_GEO_URL=(work / 'nope-{month}.gz').as_uri())
     r = run(['update', '--force'], bad)
     t('failed download keeps the old database', r.returncode == 0 and (work / 'db/asn4.bin').exists(), r.stdout + r.stderr)

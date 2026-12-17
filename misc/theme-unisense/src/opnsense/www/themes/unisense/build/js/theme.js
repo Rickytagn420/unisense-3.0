@@ -20,11 +20,12 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.29.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.30.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/Rickytagn420/unisense-3.0';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
     var COMPACT_KEY = 'unisense.compact';
+    var TOASTS_KEY = 'unisense.toasts';
     var ACCENT_KEY = 'unisense.accent';
     var MODES = ['auto', 'light', 'dark'];
     var ACCENTS = [
@@ -1136,6 +1137,12 @@
                 cx.setAttribute('aria-checked', cm ? 'true' : 'false');
                 cx.classList.toggle('is-active', cm);
             }
+            var tx = menuPanel.querySelector('[data-us-toasts]');
+            if (tx) {
+                var tm = read(TOASTS_KEY) !== '0';
+                tx.setAttribute('aria-checked', tm ? 'true' : 'false');
+                tx.classList.toggle('is-active', tm);
+            }
             var acc = savedAccent();
             var sw = menuPanel.querySelectorAll('[data-us-accent]');
             for (var j = 0; j < sw.length; j++) {
@@ -1191,6 +1198,10 @@
             '<span>Keep all sections open</span><i class="us-sw" aria-hidden="true"></i></button>' +
             '<button type="button" class="us-appearance-switch" role="menuitemcheckbox" data-us-compact="1">' +
             '<span>Compact sidebar</span><i class="us-sw" aria-hidden="true"></i></button>' +
+            '<button type="button" class="us-appearance-switch" role="menuitemcheckbox" data-us-toasts="1">' +
+            '<span>Alert toasts</span><i class="us-sw" aria-hidden="true"></i></button>' +
+            '<div class="us-backup-row"><a href="/diag_backup.php"><i class="fa fa-floppy-disk" aria-hidden="true"></i> Config Backups</a>' +
+            '<span data-us-bksum></span></div>' +
             '<div class="us-update" data-us-update hidden></div>';
         menuPanel.innerHTML = html;
 
@@ -1222,6 +1233,10 @@
                 var nextCmp = !(read(COMPACT_KEY) === '1');
                 write(COMPACT_KEY, nextCmp ? '1' : null);
                 root.classList.toggle('us-rail-compact', nextCmp);
+                updateMenuState();
+            } else if (t.hasAttribute('data-us-toasts')) {
+                var curT = read(TOASTS_KEY) !== '0';
+                write(TOASTS_KEY, curT ? '0' : '1');
                 updateMenuState();
             } else if (t.hasAttribute('data-us-update-go')) {
                 window.UniSense.update.press(t);
@@ -2397,24 +2412,62 @@
             return;
         }
         var scheduled = false;
+        var path = (window.location && window.location.pathname) || '';
+        var isFwRules = path.indexOf('/firewall_rules') !== -1 || path.indexOf('/ui/firewall/filter') !== -1 || path.indexOf('/ui/firewall/rules') !== -1;
         function applyBadges() {
             scheduled = false;
+            var counts = { pass: 0, block: 0, reject: 0 };
             main.querySelectorAll('.content-box table.table:not(.opnsense_standard_table_form) tbody td').forEach(function (td) {
+                if (td.__usFwKind) {
+                    counts[td.__usFwKind]++;
+                    return;
+                }
                 if (td.children.length > 0 || td.__usFwDone) {
                     return;
                 }
                 var txt = (td.textContent || '').trim().toLowerCase();
                 if (txt === 'pass' || txt === 'allow') {
                     td.__usFwDone = true;
+                    td.__usFwKind = 'pass';
+                    counts.pass++;
                     td.innerHTML = '<span class="us-fw-pill is-pass">' + escapeHtml(txt) + '</span>';
                 } else if (txt === 'block' || txt === 'drop') {
                     td.__usFwDone = true;
+                    td.__usFwKind = 'block';
+                    counts.block++;
                     td.innerHTML = '<span class="us-fw-pill is-block">' + escapeHtml(txt) + '</span>';
                 } else if (txt === 'reject') {
                     td.__usFwDone = true;
+                    td.__usFwKind = 'reject';
+                    counts.reject++;
                     td.innerHTML = '<span class="us-fw-pill is-warn">' + escapeHtml(txt) + '</span>';
                 }
             });
+            if (isFwRules && (counts.pass + counts.block + counts.reject > 0)) {
+                var box = main.querySelector('.content-box');
+                var bar = main.querySelector('.us-fw-bar');
+                if (box && !bar) {
+                    bar = el('div', { 'class': 'us-fw-bar' });
+                    box.parentNode.insertBefore(bar, box);
+                }
+                if (bar) {
+                    bar.innerHTML = '<span><b>Policy summary:</b> ' +
+                        '<span class="us-fw-pill is-pass">' + counts.pass + ' pass</span> ' +
+                        '<span class="us-fw-pill is-block">' + counts.block + ' block</span> ' +
+                        '<span class="us-fw-pill is-warn">' + counts.reject + ' reject</span></span>' +
+                        '<span class="us-fw-bar-acts"><a href="/ui/unisense/shield#profiles">Device Profiles</a>' +
+                        '<button type="button" class="btn btn-default btn-xs" data-us-open-flows>Live Flows</button></span>';
+                    var flBtn = bar.querySelector('[data-us-open-flows]');
+                    if (flBtn && !flBtn.__usBound) {
+                        flBtn.__usBound = true;
+                        flBtn.addEventListener('click', function () {
+                            if (window.UniSense && window.UniSense.openFlows) {
+                                window.UniSense.openFlows();
+                            }
+                        });
+                    }
+                }
+            }
         }
         applyBadges();
         if (window.MutationObserver) {
@@ -2476,21 +2529,121 @@
         });
     }
 
+    function pushAlertToast(kind, msg, href) {
+        if (read(TOASTS_KEY) === '0' || !document.body) {
+            return;
+        }
+        var stack = document.querySelector('.us-toast-stack');
+        if (!stack) {
+            stack = el('div', { 'class': 'us-toast-stack', 'aria-live': 'polite' });
+            document.body.appendChild(stack);
+        }
+        var card = el('a', { 'class': 'us-toast', 'href': href || '/ui/unisense/shield' });
+        card.innerHTML = '<b>' + escapeHtml(kind) + '</b><span>' + escapeHtml(msg) + '</span>';
+        stack.appendChild(card);
+        setTimeout(function () {
+            if (card.parentNode) { card.parentNode.removeChild(card); }
+        }, 6500);
+    }
+
+    function openFlowsDrawer() {
+        var dr = document.querySelector('.us-flows-drawer');
+        if (!dr) {
+            dr = el('div', { 'class': 'us-flows-drawer', 'role': 'dialog', 'aria-label': 'Live Connections' });
+            dr.innerHTML = '<div class="us-flows-panel">' +
+                '<header class="us-inspector-head"><b><i class="fa fa-arrow-right-arrow-left" aria-hidden="true"></i> Live Connections (pf)</b>' +
+                '<button type="button" class="us-inspector-close" aria-label="Close">&times;</button></header>' +
+                '<div class="us-flows-ctrls"><input type="search" class="form-control input-sm" placeholder="Filter IP, port, country, org...">' +
+                '<button type="button" class="btn btn-default btn-xs" data-us-fl-flag>Threats only</button>' +
+                '<button type="button" class="btn btn-default btn-xs" data-us-fl-ref><i class="fa fa-arrows-rotate"></i></button></div>' +
+                '<div class="us-flows-body"></div></div>';
+            document.body.appendChild(dr);
+            var flagOnly = false;
+            var cachedRows = [];
+            function paintFlows() {
+                var q = (dr.querySelector('input').value || '').trim().toLowerCase();
+                var list = cachedRows.filter(function (c) {
+                    if (flagOnly && !c.flag) { return false; }
+                    if (!q) { return true; }
+                    return [c.local, c.remote, c.rport, c.service, c.cc, c.org].join(' ').toLowerCase().indexOf(q) !== -1;
+                }).slice(0, 60);
+                var bodyEl = dr.querySelector('.us-flows-body');
+                if (!list.length) {
+                    bodyEl.innerHTML = '<div class="us-notif-empty">No matching active connections.</div>';
+                    return;
+                }
+                bodyEl.innerHTML = '<table class="table table-condensed us-flows-tbl"><thead><tr><th>Local</th><th>Destination</th><th>Service</th><th>CC</th><th>Bytes</th></tr></thead><tbody>' +
+                    list.map(function (c) {
+                        var kb = Math.round(((c.bytes_in || 0) + (c.bytes_out || 0)) / 1024);
+                        return '<tr' + (c.flag ? ' class="danger"' : '') + '><td><code>' + escapeHtml(c.local || '') + '</code></td>' +
+                            '<td><code>' + escapeHtml(c.remote || '') + ':' + escapeHtml(c.rport || '') + '</code><small>' + escapeHtml(c.org || '') + '</small></td>' +
+                            '<td>' + escapeHtml(c.service || c.proto || '') + '</td>' +
+                            '<td>' + escapeHtml(c.cc || '') + '</td>' +
+                            '<td>' + escapeHtml(kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB') + '</td></tr>';
+                    }).join('') + '</tbody></table>';
+            }
+            dr.__reloadFlows = function () {
+                dr.querySelector('.us-flows-body').innerHTML = '<div class="us-notif-empty">Loading live states...</div>';
+                var x = new XMLHttpRequest();
+                x.open('GET', '/api/unisense/trafficmap/conns/ALL');
+                x.timeout = 8000;
+                x.onload = function () {
+                    try {
+                        var d = x.status === 200 ? JSON.parse(x.responseText) : null;
+                        cachedRows = (d && Array.isArray(d.conns)) ? d.conns : [];
+                    } catch (err) { cachedRows = []; }
+                    paintFlows();
+                };
+                x.onerror = x.ontimeout = function () { cachedRows = []; paintFlows(); };
+                x.send();
+            };
+            dr.addEventListener('click', function (ev) {
+                if (ev.target === dr || ev.target.closest('.us-inspector-close')) {
+                    dr.hidden = true;
+                } else if (ev.target.closest('[data-us-fl-ref]')) {
+                    dr.__reloadFlows();
+                } else if (ev.target.closest('[data-us-fl-flag]')) {
+                    flagOnly = !flagOnly;
+                    ev.target.closest('[data-us-fl-flag]').classList.toggle('btn-primary', flagOnly);
+                    paintFlows();
+                }
+            });
+            dr.querySelector('input').addEventListener('input', paintFlows);
+        }
+        dr.hidden = false;
+        if (dr.__reloadFlows) { dr.__reloadFlows(); }
+    }
+
     function mountNotifCenter() {
         var navRight = document.querySelector('.page-head .navbar-right');
         if (!navRight || document.querySelector('.us-notif-item')) {
             return;
         }
+        var READ_KEY = 'unisense.notif.read';
+        function getRead() {
+            try { return JSON.parse(read(READ_KEY) || '[]') || []; } catch (e) { return []; }
+        }
+        function addRead(ids) {
+            var cur = getRead();
+            ids.forEach(function (id) { if (cur.indexOf(id) === -1) { cur.push(id); } });
+            write(READ_KEY, JSON.stringify(cur.slice(-80)));
+        }
         var li = el('li', { 'class': 'us-notif-item' });
         li.innerHTML = '<button type="button" class="us-notif-btn" title="Activity &amp; Alerts" aria-label="Activity and Alerts" aria-expanded="false">' +
-            '<i class="fa fa-bell" aria-hidden="true"></i></button>' +
-            '<div class="us-notif-menu" role="menu" hidden><div class="us-appearance-title">Recent Activity</div><div class="us-notif-list"></div></div>';
+            '<i class="fa fa-bell" aria-hidden="true"></i><span class="us-notif-badge" hidden></span></button>' +
+            '<div class="us-notif-menu" role="menu" hidden><div class="us-notif-head"><span class="us-appearance-title">Recent Activity</span>' +
+            '<button type="button" class="us-update-link" data-us-notif-readall>Mark read</button></div>' +
+            '<div class="us-notif-list"></div>' +
+            '<div class="us-notif-foot"><button type="button" class="btn btn-default btn-xs" data-us-notif-flows><i class="fa fa-arrow-right-arrow-left"></i> Live Flows (Ctrl+L)</button></div></div>';
         var appItem = navRight.querySelector('.us-appearance-item');
         navRight.insertBefore(li, appItem || navRight.firstChild);
 
         var nBtn = li.querySelector('.us-notif-btn');
+        var nBadge = li.querySelector('.us-notif-badge');
         var nMenu = li.querySelector('.us-notif-menu');
         var nList = li.querySelector('.us-notif-list');
+        var latestIds = [];
+        var toasted = {};
 
         function fetchFeed(url, cb) {
             var x = new XMLHttpRequest();
@@ -2505,40 +2658,92 @@
             x.send();
         }
 
-        function loadNotifs() {
-            nList.innerHTML = '<div class="us-notif-empty">Loading recent activity...</div>';
+        function loadNotifs(quiet) {
+            if (!quiet) {
+                nList.innerHTML = '<div class="us-notif-empty">Loading recent activity...</div>';
+            }
             var done = 0;
-            var lines = [];
+            var entries = [];
+            var seenRead = getRead();
             function finish() {
                 if (++done < 2) { return; }
-                nList.innerHTML = lines.length ? lines.slice(0, 8).join('') : '<div class="us-notif-empty">No recent alerts or Wi-Fi events.</div>';
+                latestIds = entries.map(function (it) { return it.id; });
+                var unread = entries.filter(function (it) { return seenRead.indexOf(it.id) === -1; });
+                if (unread.length) {
+                    nBadge.hidden = false;
+                    nBadge.textContent = String(Math.min(9, unread.length));
+                } else {
+                    nBadge.hidden = true;
+                }
+                if (quiet) {
+                    unread.slice(0, 1).forEach(function (it) {
+                        if (it.alert && !toasted[it.id]) {
+                            toasted[it.id] = true;
+                            pushAlertToast(it.kind, it.text, it.href);
+                        }
+                    });
+                    return;
+                }
+                nList.innerHTML = entries.length ? entries.slice(0, 8).map(function (it) {
+                    var isUnr = seenRead.indexOf(it.id) === -1;
+                    return '<a class="us-notif-row' + (isUnr ? ' is-unread' : '') + '" href="' + escapeHtml(it.href) + '"><b>' +
+                        escapeHtml(it.kind) + '</b><span>' + escapeHtml(it.text) + '</span></a>';
+                }).join('') : '<div class="us-notif-empty">No recent alerts or Wi-Fi events.</div>';
             }
             fetchFeed('/api/unisense/shield/alerts', function (res) {
                 var al = (res && Array.isArray(res.alerts)) ? res.alerts : [];
                 al.slice(0, 4).forEach(function (a) {
-                    lines.push('<a class="us-notif-row" href="/ui/unisense/shield"><b>Shield alert</b><span>' +
-                        escapeHtml(a.ip || a.msg || a.domain || 'Threat blocked') + '</span></a>');
+                    var msg = a.ip || a.msg || a.domain || 'Threat blocked';
+                    entries.push({ id: 'sh:' + msg, kind: 'Shield alert', text: msg, href: '/ui/unisense/shield', alert: true });
                 });
                 finish();
             });
             fetchFeed('/api/unisense/networkmap/unifi_events', function (res) {
                 var evs = (res && Array.isArray(res.events)) ? res.events : [];
                 evs.slice(0, 4).forEach(function (ev) {
-                    lines.push('<a class="us-notif-row" href="/ui/unisense/networkmap"><b>UniFi Wi-Fi</b><span>' +
-                        escapeHtml(ev.msg || ev.key || 'Event') + '</span></a>');
+                    var msg = ev.msg || ev.key || 'Event';
+                    var k = String(ev.key || '');
+                    var isWarn = k.indexOf('Lost') !== -1 || k.indexOf('DFS') !== -1 || k.indexOf('Radar') !== -1;
+                    entries.push({ id: 'uf:' + (ev.time || '') + ':' + msg, kind: isWarn ? 'UniFi warning' : 'UniFi Wi-Fi', text: msg, href: '/ui/unisense/networkmap', alert: isWarn });
                 });
                 finish();
             });
         }
+
+        var bkEl = document.querySelector('[data-us-bksum]');
+        if (bkEl) {
+            fetchFeed('/api/unisense/networkmap/system_backup', function (res) {
+                if (res && res.ok) {
+                    bkEl.textContent = (res.backup_count ? res.backup_count + ' saved' : 'ready') +
+                        (res.zfs_be_count ? ' · ' + res.zfs_be_count + ' BEs' : '');
+                }
+            });
+        }
+        setTimeout(function () { loadNotifs(true); }, 2500);
 
         nBtn.addEventListener('click', function (ev) {
             ev.stopPropagation();
             var open = nMenu.hidden;
             nMenu.hidden = !open;
             nBtn.setAttribute('aria-expanded', String(open));
-            if (open) { loadNotifs(); }
+            if (open) { loadNotifs(false); }
         });
-        nMenu.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        nMenu.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            if (ev.target.closest('[data-us-notif-readall]')) {
+                addRead(latestIds);
+                loadNotifs(false);
+            } else if (ev.target.closest('[data-us-notif-flows]')) {
+                nMenu.hidden = true;
+                openFlowsDrawer();
+            }
+        });
+        document.addEventListener('keydown', function (ev) {
+            if ((ev.ctrlKey || ev.metaKey) && String(ev.key || '').toLowerCase() === 'l') {
+                ev.preventDefault();
+                openFlowsDrawer();
+            }
+        });
         document.addEventListener('click', function () {
             if (!nMenu.hidden) {
                 nMenu.hidden = true;
@@ -2621,6 +2826,7 @@
             }
         },
         shieldBadge: shieldBadge,
+        openFlows: openFlowsDrawer,
         version: VERSION,
         update: Updater
     };

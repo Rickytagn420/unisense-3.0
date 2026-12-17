@@ -495,7 +495,13 @@ class Handler(SimpleHTTPRequestHandler):
         if name == 'unifi_manage':
             return self._json({'ok': True, 'wlans': [], 'devices': [], 'site_settings': {}})
         if name == 'unifi_cmd':
-            return self._json({'ok': True, 'op': body.get('op', ''), 'result': {}})
+            return self._json({'ok': True, 'op': body.get('op', ''), 'result': {'updated': 1, 'upgrading': []}})
+        if name == 'device_flows':
+            return self._json({'ok': True, 'conns': [
+                {'proto': 'tcp', 'remote': '142.250.72.14', 'rport': '443', 'service': 'HTTPS', 'cc': 'US', 'org': 'GOOGLE', 'in_bps': 48000, 'out_bps': 8000, 'flag': ''}
+            ]})
+        if name == 'system_backup':
+            return self._json({'ok': True, 'backup_count': 4, 'zfs_be_count': 2})
         if name == 'search_device':
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
         if self.command != 'POST':
@@ -510,7 +516,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({'result': 'failed'})
             LABELS[uid] = {'mac': dev['mac'].lower(), 'name': dev.get('name', ''), 'icon': dev.get('icon', ''),
                            'parent': str(dev.get('parent', '')).lower(), 'link': str(dev.get('link', '')),
-                           'port': str(dev.get('port', '')), 'color': str(dev.get('color', ''))}
+                           'port': str(dev.get('port', '')), 'color': str(dev.get('color', '')), 'room': str(dev.get('room', ''))}
             return self._json({'result': 'saved', 'uuid': uid} if name == 'add_device' else {'result': 'saved'})
         if name == 'del_device':
             if arg in LABELS:

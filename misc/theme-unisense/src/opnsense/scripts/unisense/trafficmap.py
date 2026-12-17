@@ -751,12 +751,8 @@ def shield_countries():
     return [x for x in c if isinstance(x, str) and re.match(r'^[A-Z]{2}$', x)] if isinstance(c, list) else []
 
 
-def cmd_conns(cc):
-    """the connections behind one country (or 'all'): who, to where, how much"""
-    cc = (cc or '').upper()
-    if not re.match(r'^([A-Z]{2}|\?\?|ALL)$', cc):
-        print(json.dumps({'ok': False, 'error': 'invalid country'}))
-        return 0
+def _collect_conns(cc='ALL', filter_local=''):
+    """Collect active pf connection rows filtered by country code or local IP."""
     now = time.time()
     own = local_addresses()
     conns = parse_states(read_states(), own)
@@ -768,13 +764,15 @@ def cmd_conns(cc):
     rows = []
     flags = Flags()
     for key, (down, up, remote, age) in conns.items():
+        proto, local, rem = key.split('|', 2)
+        laddr, lport = split_addr(local)
+        if filter_local and laddr != filter_local:
+            continue
+        raddr, rport = split_addr(rem)
         rcc, asn, org = look(remote) if look.ready else ('', 0, '')
         rcc = rcc or '??'
         if cc != 'ALL' and rcc != cc:
             continue
-        proto, local, rem = key.split('|', 2)
-        laddr, lport = split_addr(local)
-        raddr, rport = split_addr(rem)
         rin = rout = 0
         p = prev_c.get(key)
         if valid and p is not None and down >= p[0] and up >= p[1]:
@@ -785,8 +783,33 @@ def cmd_conns(cc):
                      'bytes_in': down, 'bytes_out': up, 'in_bps': rin, 'out_bps': rout, 'age': age,
                      'flag': flags(raddr)})
     rows.sort(key=lambda r: (r['in_bps'] + r['out_bps'], r['bytes_in'] + r['bytes_out']), reverse=True)
+    return now, dt, valid, rows
+
+
+def cmd_conns(cc):
+    """the connections behind one country (or 'all'): who, to where, how much"""
+    cc = (cc or '').upper()
+    if not re.match(r'^([A-Z]{2}|\?\?|ALL)$', cc):
+        print(json.dumps({'ok': False, 'error': 'invalid country'}))
+        return 0
+    now, dt, valid, rows = _collect_conns(cc=cc)
     out = {'ok': True, 'ts': int(now), 'cc': cc, 'total': len(rows), 'interval': round(dt, 2) if valid else 0,
            'conns': rows[:CONNS_MAX]}
+    print(json.dumps(out, separators=(',', ':')))
+    return 0
+
+
+def cmd_device_flows(ip):
+    """Top live remote flows originating from one LAN IP."""
+    ip = (ip or '').strip()
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        print(json.dumps({'ok': False, 'error': 'invalid IP address', 'conns': []}))
+        return 0
+    now, dt, valid, rows = _collect_conns(cc='ALL', filter_local=ip)
+    out = {'ok': True, 'ts': int(now), 'ip': ip, 'total': len(rows), 'interval': round(dt, 2) if valid else 0,
+           'conns': rows[:15]}
     print(json.dumps(out, separators=(',', ':')))
     return 0
 
@@ -872,6 +895,8 @@ if __name__ == '__main__':
         sys.exit(cmd_conns(sys.argv[2] if len(sys.argv) > 2 else ''))
     elif cmd == 'devices':
         sys.exit(cmd_devices())
+    elif cmd == 'device_flows':
+        sys.exit(cmd_device_flows(sys.argv[2] if len(sys.argv) > 2 else ''))
     elif cmd == 'status':
         sys.exit(cmd_status())
     print('usage: trafficmap.py update [--force] | flows | conns CC | sample | history | reset | status')

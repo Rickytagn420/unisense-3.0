@@ -594,9 +594,12 @@ class UniFiClient:
             'unlocate': ('devmgr', {'cmd': 'unset-locate', 'mac': mac}),
             'restart': ('devmgr', {'cmd': 'restart', 'mac': mac}),
             'rf_scan': ('devmgr', {'cmd': 'spectrum-scan', 'mac': mac}),
+            'upgrade': ('devmgr', {'cmd': 'upgrade', 'mac': mac}),
             'reconnect': ('stamgr', {'cmd': 'kick-sta', 'mac': mac}),
             'block_sta': ('stamgr', {'cmd': 'block-sta', 'mac': mac}),
             'unblock_sta': ('stamgr', {'cmd': 'unblock-sta', 'mac': mac}),
+            'authorize_guest': ('stamgr', {'cmd': 'authorize-guest', 'mac': mac}),
+            'unauthorize_guest': ('stamgr', {'cmd': 'unauthorize-guest', 'mac': mac}),
         }
         if cmd_name not in endpoints:
             raise ValueError(f'Unsupported UniFi action: {cmd_name}')
@@ -665,10 +668,19 @@ class UniFiClient:
             ug_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/usergroup').get('data') or []
         except Exception:
             ug_raw = []
+        try:
+            vouchers_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/voucher').get('data') or []
+        except Exception:
+            vouchers_raw = []
+        try:
+            spec_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/spectrumscan').get('data') or []
+        except Exception:
+            spec_raw = []
         wlans = []
         for w in wlans_raw:
             if not isinstance(w, dict) or not w.get('_id'):
                 continue
+            sched_list = w.get('schedule_with_duration') or w.get('schedule') or []
             wlans.append({
                 'id': str(w['_id']),
                 'name': str(w.get('name') or ''),
@@ -688,6 +700,8 @@ class UniFiClient:
                 'mac_filter_policy': str(w.get('mac_filter_policy') or 'allow'),
                 'wlan_bands': [b for b in (w.get('wlan_bands') or []) if b in ('2g', '5g', '6g')],
                 'usergroup_id': str(w.get('usergroup_id') or ''),
+                'schedule_enabled': bool(w.get('schedule_enabled')),
+                'schedule': sched_list if isinstance(sched_list, list) else [],
                 'has_passphrase': bool(w.get('x_passphrase')),
             })
         aps = []
@@ -712,17 +726,53 @@ class UniFiClient:
                     'tx_power_mode': str(r.get('tx_power_mode') or 'auto'),
                     'cur_channel': st.get('channel'),
                     'cu_total': st.get('cu_total'),
+                    'cu_self_rx': st.get('cu_self_rx'),
+                    'cu_self_tx': st.get('cu_self_tx'),
                     'tx_power': st.get('tx_power'),
+                    'dfs': bool(st.get('dfs')),
                 })
+            up = d.get('uplink') if isinstance(d.get('uplink'), dict) else {}
             aps.append({
                 'id': str(d['_id']),
                 'mac': norm_mac(d.get('mac')),
                 'name': str(d.get('name') or d.get('model') or ''),
                 'model': str(d.get('model') or ''),
+                'version': str(d.get('version') or ''),
+                'upgradable': bool(d.get('upgradable')),
+                'upgrade_to_firmware': str(d.get('upgrade_to_firmware') or ''),
+                'uplink_type': str(up.get('type') or 'wire').lower(),
+                'uplink_speed': int(up.get('speed') or 0),
                 'kind': kind,
                 'online': int(d.get('state') or 0) == 1,
                 'led_override': str(d.get('led_override') or 'default'),
                 'radios': radios,
+            })
+        vouchers = []
+        for v in vouchers_raw[:50]:
+            if not isinstance(v, dict) or not v.get('code'):
+                continue
+            vouchers.append({
+                'id': str(v.get('_id') or ''),
+                'code': str(v.get('code') or ''),
+                'duration': int(v.get('duration') or 0),
+                'quota': int(v.get('quota') or 1),
+                'used': int(v.get('used') or 0),
+                'qos_rate_max_down': int(v.get('qos_rate_max_down') or 0),
+                'qos_rate_max_up': int(v.get('qos_rate_max_up') or 0),
+                'note': str(v.get('note') or ''),
+                'create_time': int(v.get('create_time') or 0),
+            })
+        spectrum = []
+        for sp in spec_raw[:40]:
+            if not isinstance(sp, dict) or not sp.get('channel'):
+                continue
+            spectrum.append({
+                'channel': int(sp.get('channel') or 0),
+                'band': _radio_band(sp.get('radio')),
+                'utilization': int(sp.get('utilization') or sp.get('cu_total') or 0),
+                'interference': int(sp.get('interference') or 0),
+                'bss_count': int(sp.get('num_bss') or len(sp.get('bss_list') or [])),
+                'ap_mac': norm_mac(sp.get('ap_mac') or sp.get('mac')),
             })
         site_cfg = {'led_enabled': None, 'auto_upgrade': None, 'mesh_enabled': None}
         for s in settings_raw:
@@ -744,7 +794,10 @@ class UniFiClient:
                 'qos_rate_max_down': int(ug.get('qos_rate_max_down') or -1),
                 'qos_rate_max_up': int(ug.get('qos_rate_max_up') or -1),
             })
-        return {'wlans': wlans, 'devices': aps, 'site_settings': site_cfg, 'usergroups': usergroups}
+        return {
+            'wlans': wlans, 'devices': aps, 'site_settings': site_cfg,
+            'usergroups': usergroups, 'vouchers': vouchers, 'spectrum': spectrum,
+        }
 
     def apply_command(self, cfg, cmd):
         op = cmd.get('op')
@@ -800,6 +853,11 @@ class UniFiClient:
                     body['wlan_bands'] = bands
             if 'usergroup_id' in cmd and re.match(r'^[0-9a-f]{16,32}$', str(cmd['usergroup_id'] or ''), re.I):
                 body['usergroup_id'] = str(cmd['usergroup_id'])
+            if 'schedule_enabled' in cmd:
+                body['schedule_enabled'] = bool(cmd['schedule_enabled'])
+            if isinstance(cmd.get('schedule'), list):
+                sched = [str(s).strip() for s in cmd['schedule'] if isinstance(s, str) and re.match(r'^(mon|tue|wed|thu|fri|sat|sun)\|[0-9]{4}-[0-9]{4}$', s.strip(), re.I)]
+                body['schedule_with_duration'] = sched
             return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/wlanconf/{wid}', body)
 
         if op == 'device_save':
@@ -856,6 +914,16 @@ class UniFiClient:
                 ug_id = str(cmd['usergroup_id'] or '').strip()
                 if ug_id == '' or re.match(r'^[0-9a-f]{16,32}$', ug_id, re.I):
                     body['usergroup_id'] = ug_id
+            if 'use_fixedip' in cmd:
+                use_fix = bool(cmd['use_fixedip'])
+                body['use_fixedip'] = use_fix
+                if use_fix:
+                    fip = str(cmd.get('fixed_ip') or '').strip()
+                    try:
+                        ipaddress.IPv4Address(fip)
+                    except ValueError as e:
+                        raise ValueError('Invalid IPv4 address for Fixed IP') from e
+                    body['fixed_ip'] = fip
             return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/user/{uid}', body)
 
         if op == 'usergroup_save':
@@ -919,6 +987,101 @@ class UniFiClient:
                 raise ValueError('Invalid switch MAC or port_idx')
             return self._api_call(cfg, 'POST', f'{self.prefix}/api/s/{self.site}/cmd/devmgr',
                                   {'cmd': 'power-cycle', 'mac': mac, 'port_idx': port_idx})
+
+        if op == 'port_set':
+            mac = norm_mac(cmd.get('mac'))
+            port_idx = int(cmd.get('port_idx') or 0)
+            poe_mode = str(cmd.get('poe_mode') or '').lower()
+            if not mac or port_idx < 1 or port_idx > 128 or poe_mode not in ('auto', 'off', 'pasv24', 'passthrough'):
+                raise ValueError('Invalid switch port settings')
+            devs = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+            cur = next((d for d in devs if norm_mac(d.get('mac')) == mac), None)
+            if not cur or not cur.get('_id'):
+                raise ValueError('Switch not found')
+            overrides = [dict(o) for o in (cur.get('port_overrides') or []) if isinstance(o, dict)]
+            hit = next((o for o in overrides if int(o.get('port_idx') or 0) == port_idx), None)
+            if hit:
+                hit['poe_mode'] = poe_mode
+            else:
+                overrides.append({'port_idx': port_idx, 'poe_mode': poe_mode})
+            return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/device/{cur["_id"]}',
+                                  {'port_overrides': overrides})
+
+        if op == 'auto_optimize_channels':
+            devs = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+            try:
+                spec_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/spectrumscan').get('data') or []
+            except Exception:
+                spec_raw = []
+            spec_util = {}
+            for sp in spec_raw:
+                ch = int((sp or {}).get('channel') or 0)
+                if ch:
+                    spec_util[ch] = max(spec_util.get(ch, 0), int(sp.get('utilization') or 0))
+            pool_2g = [1, 6, 11]
+            pool_5g = [36, 44, 149, 157, 40, 48]
+            used_2g, used_5g = set(), set()
+            updated = []
+            for d in devs:
+                if _infra_kind((d or {}).get('type')) != 'ap' or not d.get('_id'):
+                    continue
+                new_rt = []
+                changed_ap = False
+                for rt in d.get('radio_table') or []:
+                    upd = dict(rt)
+                    rk = str(rt.get('radio') or '')
+                    if rk == 'ng':
+                        cands = sorted(pool_2g, key=lambda ch: (1 if ch in used_2g else 0, spec_util.get(ch, 0)))
+                        upd['channel'] = cands[0]
+                        used_2g.add(cands[0])
+                        changed_ap = True
+                    elif rk == 'na':
+                        cands = sorted(pool_5g, key=lambda ch: (1 if ch in used_5g else 0, spec_util.get(ch, 0)))
+                        upd['channel'] = cands[0]
+                        used_5g.add(cands[0])
+                        changed_ap = True
+                    new_rt.append(upd)
+                if changed_ap:
+                    self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/device/{d["_id"]}', {'radio_table': new_rt})
+                    updated.append({'mac': norm_mac(d.get('mac')), 'name': str(d.get('name') or d.get('model') or '')})
+            return {'updated': len(updated), 'devices': updated}
+
+        if op == 'rolling_upgrade':
+            devs = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+            targets = [norm_mac(m) for m in (cmd.get('macs') or []) if norm_mac(m)]
+            started = []
+            for d in devs:
+                m = norm_mac((d or {}).get('mac'))
+                if not m or (targets and m not in targets) or (not targets and not d.get('upgradable')):
+                    continue
+                self._api_call(cfg, 'POST', f'{self.prefix}/api/s/{self.site}/cmd/devmgr', {'cmd': 'upgrade', 'mac': m})
+                started.append(m)
+            return {'upgrading': started}
+
+        if op == 'create_voucher':
+            count = max(1, min(20, int(cmd.get('count') or 1)))
+            expire = max(5, min(525600, int(cmd.get('expire') or 1440)))
+            quota = max(0, min(100, int(cmd.get('quota') or 1)))
+            body = {'cmd': 'create-voucher', 'n': count, 'expire': expire, 'quota': quota}
+            if cmd.get('down') and int(cmd['down']) > 0:
+                body['down'] = int(cmd['down'])
+            if cmd.get('up') and int(cmd['up']) > 0:
+                body['up'] = int(cmd['up'])
+            if cmd.get('note'):
+                body['note'] = str(cmd['note']).strip()[:64]
+            self._api_call(cfg, 'POST', f'{self.prefix}/api/s/{self.site}/cmd/hotspot', body)
+            vouchers = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/voucher').get('data') or []
+            return {'created': count, 'latest': [{'code': str(v.get('code') or ''), 'duration': int(v.get('duration') or 0)} for v in vouchers[:count]]}
+
+        if op == 'delete_voucher':
+            vid = str(cmd.get('id') or '').strip()
+            if not re.match(r'^[0-9a-f]{16,32}$', vid, re.I):
+                raise ValueError('Invalid voucher ID')
+            return self._api_call(cfg, 'POST', f'{self.prefix}/api/s/{self.site}/cmd/hotspot',
+                                  {'cmd': 'delete-voucher', '_id': vid})
+
+        if op == 'backup_trigger':
+            return self._api_call(cfg, 'POST', f'{self.prefix}/api/s/{self.site}/cmd/backup', {'cmd': 'backup'})
 
         raise ValueError(f'Unsupported UniFi command: {op}')
 
@@ -1038,6 +1201,9 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
                     'ht': r.get('ht'),
                     'tx_power': r.get('tx_power'),
                     'cu': r.get('cu_total'),
+                    'cu_rx': r.get('cu_self_rx'),
+                    'cu_tx': r.get('cu_self_tx'),
+                    'dfs': bool(r.get('dfs')),
                 })
         name = str(d.get('name') or '').strip()
         model = str(d.get('model') or '').strip()
@@ -1063,6 +1229,10 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'vendor': 'Ubiquiti',
             'model': model,
             'version': str(d.get('version') or ''),
+            'upgradable': bool(d.get('upgradable')),
+            'upgrade_to_firmware': str(d.get('upgrade_to_firmware') or ''),
+            'uplink_type': up_type,
+            'uplink_speed': int(uplink.get('speed') or 0),
             'uptime': int(d.get('uptime') or 0),
             'locating': bool(d.get('locating')),
             'satisfaction': d.get('satisfaction'),
@@ -1077,6 +1247,7 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'known_only': False,
         }
 
+    known_map = {norm_mac(u.get('mac')): u for u in (raw_known or []) if norm_mac(u.get('mac'))}
     for c in raw_clients or []:
         mac = norm_mac(c.get('mac'))
         if not mac or mac in out_devs:
@@ -1087,6 +1258,7 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
         parent = sw_mac if wired and sw_mac else (ap_mac if not wired and ap_mac else (sw_mac or ap_mac))
         name = str(c.get('name') or '').strip()
         hostname = str(c.get('hostname') or '').strip()
+        km = known_map.get(mac, {})
         out_devs[mac] = {
             'mac': mac,
             'ip': str(c.get('ip') or ''),
@@ -1098,6 +1270,10 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'parent': parent if parent != mac else '',
             'link': 'cable' if wired else 'wifi',
             'essid': str(c.get('essid') or ''),
+            'is_guest': bool(c.get('is_guest')),
+            'authorized': bool(c.get('authorized', True)),
+            'fixed_ip': str(km.get('fixed_ip') or c.get('fixed_ip') or ''),
+            'use_fixedip': bool(km.get('use_fixedip', c.get('use_fixedip'))),
             'radio': str(c.get('radio') or ''),
             'band': _radio_band(c.get('radio')),
             'channel': c.get('channel'),

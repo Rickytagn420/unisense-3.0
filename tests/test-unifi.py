@@ -39,7 +39,8 @@ def t(name, cond, detail=''):
 
 DEVICES = [
     {'_id': '65a1b2c3d4e5f60123456001', 'mac': 'aa:bb:cc:11:22:01', 'ip': '192.168.1.20', 'name': 'Hallway AP', 'model': 'U6-Pro',
-     'version': '6.6.77', 'uptime': 86400, 'locating': False, 'led_override': 'default',
+     'version': '6.6.77', 'upgradable': True, 'upgrade_to_firmware': '6.6.82',
+     'uplink': {'type': 'wire', 'speed': 1000}, 'uptime': 86400, 'locating': False, 'led_override': 'default',
      'radio_table': [{'radio': 'na', 'channel': 36, 'ht': 80, 'tx_power_mode': 'auto'}],
      'radio_table_stats': [{'radio': 'na', 'channel': 36, 'cu_total': 14}],
      'type': 'uap', 'state': 1, 'num_sta': 2, 'vap_table': [{'essid': 'HomeWiFi'}, {'essid': 'IoT'}]},
@@ -109,14 +110,20 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                 else:
                     self.send_json(401, {'meta': {'rc': 'error', 'msg': 'api.err.Invalid'}})
                 return
-            if self.path.endswith('/cmd/devmgr') and body.get('cmd') in ('set-locate', 'unset-locate', 'restart', 'spectrum-scan', 'power-cycle'):
+            if self.path.endswith('/cmd/devmgr') and body.get('cmd') in ('set-locate', 'unset-locate', 'restart', 'spectrum-scan', 'power-cycle', 'upgrade'):
                 self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
                 return
             if self.path.endswith('/rest/usergroup'):
                 self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [body]})
                 return
-            if self.path.endswith('/cmd/stamgr') and body.get('cmd') in ('kick-sta', 'block-sta', 'unblock-sta'):
+            if self.path.endswith('/cmd/stamgr') and body.get('cmd') in ('kick-sta', 'block-sta', 'unblock-sta', 'authorize-guest', 'unauthorize-guest'):
                 self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
+                return
+            if self.path.endswith('/cmd/hotspot') and body.get('cmd') in ('create-voucher', 'delete-voucher'):
+                self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'_id': '65a1b2c3d4e5f601234560aa', 'code': '12345-67890', 'duration': 1440}]})
+                return
+            if self.path.endswith('/cmd/backup'):
+                self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'url': '/dl/backup/test.unf'}]})
                 return
             self.send_json(404, {'error': 'not found'})
 
@@ -185,6 +192,12 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                     if self.path.endswith('/rest/usergroup'):
                         self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'_id': '65a1b2c3d4e5f60123456009', 'name': 'Default', 'qos_rate_max_down': -1, 'qos_rate_max_up': -1}]})
                         return
+                    if self.path.endswith('/stat/voucher'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'_id': '65a1b2c3d4e5f601234560aa', 'code': '12345-67890', 'duration': 1440, 'quota': 1, 'used': 0}]})
+                        return
+                    if self.path.endswith('/stat/spectrumscan'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'channel': 36, 'radio': 'na', 'utilization': 18, 'interference': 4, 'num_bss': 2}]})
+                        return
                 self.send_json(404, {'error': 'not found'})
             else:
                 if self.path == '/status':
@@ -213,6 +226,12 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                         return
                     if self.path.endswith('/rest/usergroup'):
                         self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'_id': '65a1b2c3d4e5f60123456009', 'name': 'Default', 'qos_rate_max_down': -1, 'qos_rate_max_up': -1}]})
+                        return
+                    if self.path.endswith('/stat/voucher'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'_id': '65a1b2c3d4e5f601234560aa', 'code': '12345-67890', 'duration': 1440, 'quota': 1, 'used': 0}]})
+                        return
+                    if self.path.endswith('/stat/spectrumscan'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'channel': 36, 'radio': 'na', 'utilization': 18, 'interference': 4, 'num_bss': 2}]})
                         return
                 self.send_json(404, {'error': 'not found'})
 
@@ -284,6 +303,19 @@ if has_openssl:
     t('apply_command edits WLANs, AP radios, clients, usergroups, poe_cycle, site settings and syncs names',
       r_wlan['meta']['rc'] == 'ok' and r_ap['meta']['rc'] == 'ok' and r_cli['meta']['rc'] == 'ok' and
       r_ug['meta']['rc'] == 'ok' and r_poe['meta']['rc'] == 'ok' and r_site['mgmt']['meta']['rc'] == 'ok' and r_sync['updated'] == 2)
+    act_upg = uc.run_command(uos_cfg, 'upgrade', 'aa:bb:cc:11:22:01')
+    act_auth = uc.run_command(uos_cfg, 'authorize_guest', '11:22:33:44:55:01')
+    r_opt = uc.apply_command(uos_cfg, {'op': 'auto_optimize_channels'})
+    r_roll = uc.apply_command(uos_cfg, {'op': 'rolling_upgrade'})
+    r_vch = uc.apply_command(uos_cfg, {'op': 'create_voucher', 'count': 1, 'expire': 1440, 'quota': 1})
+    r_vdel = uc.apply_command(uos_cfg, {'op': 'delete_voucher', 'id': '65a1b2c3d4e5f601234560aa'})
+    r_bk = uc.apply_command(uos_cfg, {'op': 'backup_trigger'})
+    r_fip = uc.apply_command(uos_cfg, {'op': 'client_save', 'mac': '99:88:77:66:55:44', 'use_fixedip': True, 'fixed_ip': '192.168.1.99'})
+    t('new controller actions: upgrade, authorize_guest, auto_optimize, rolling_upgrade, vouchers, backup, fixed_ip',
+      act_upg['meta']['rc'] == 'ok' and act_auth['meta']['rc'] == 'ok' and r_opt['updated'] >= 1 and
+      'aa:bb:cc:11:22:01' in r_roll['upgrading'] and r_vch['created'] == 1 and r_vdel['meta']['rc'] == 'ok' and
+      r_bk['meta']['rc'] == 'ok' and r_fip['meta']['rc'] == 'ok' and mg['vouchers'][0]['code'] == '12345-67890' and
+      mg['spectrum'][0]['channel'] == 36)
     sw_norm = unifi.normalize_classic([{
         'mac': 'aa:bb:cc:11:22:09', 'type': 'usw', 'state': 1, 'name': 'Core Switch',
         'port_table': [{'port_idx': 1, 'name': 'AP Link', 'up': True, 'speed': 2500, 'poe_enable': True, 'poe_power': '7.20'}],

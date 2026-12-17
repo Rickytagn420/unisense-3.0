@@ -45,7 +45,47 @@ class NetworkmapController extends ApiMutableModelControllerBase
 
     public function searchDeviceAction()
     {
-        return $this->searchBase('devices.device', ['mac', 'name', 'icon', 'parent', 'link', 'port', 'color'], 'mac');
+        return $this->searchBase('devices.device', ['mac', 'name', 'icon', 'parent', 'link', 'port', 'color', 'room'], 'mac');
+    }
+
+    /**
+     * Top live connections originating from one LAN IP
+     */
+    public function deviceFlowsAction()
+    {
+        $ip = trim((string)$this->request->getQuery('ip', 'string', ''));
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            return ['ok' => false, 'conns' => [], 'error' => 'Invalid IP address'];
+        }
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap deviceflows', [$ip], false, 10)), true);
+        return is_array($out) ? $out : ['ok' => false, 'conns' => []];
+    }
+
+    /**
+     * Read-only OPNsense backup & ZFS snapshot summary
+     */
+    public function systemBackupAction()
+    {
+        $cfgMtime = @filemtime('/conf/config.xml') ?: 0;
+        $backups = @glob('/conf/backup/config-*.xml') ?: [];
+        rsort($backups);
+        $latest = count($backups) ? basename($backups[0]) : '';
+        $latestTs = count($backups) ? (@filemtime($backups[0]) ?: 0) : 0;
+        $zfsCount = 0;
+        if (is_executable('/sbin/bectl')) {
+            $lines = @shell_exec('/sbin/bectl list -H 2>/dev/null');
+            if (is_string($lines) && trim($lines) !== '') {
+                $zfsCount = count(array_filter(explode("\n", trim($lines))));
+            }
+        }
+        return [
+            'ok' => true,
+            'config_mtime' => $cfgMtime,
+            'backup_count' => count($backups),
+            'latest_backup' => $latest,
+            'latest_backup_ts' => $latestTs,
+            'zfs_be_count' => $zfsCount,
+        ];
     }
 
     /**
@@ -225,7 +265,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
         }
         $cmd = strtolower(trim((string)($body['action'] ?? '')));
         $mac = strtolower(trim((string)($body['mac'] ?? '')));
-        if (!in_array($cmd, ['locate', 'unlocate', 'restart', 'rf_scan', 'reconnect', 'block_sta', 'unblock_sta'], true)) {
+        if (!in_array($cmd, ['locate', 'unlocate', 'restart', 'rf_scan', 'upgrade', 'reconnect', 'block_sta', 'unblock_sta', 'authorize_guest', 'unauthorize_guest'], true)) {
             return ['ok' => false, 'error' => 'Unsupported action'];
         }
         if (!preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $mac)) {
@@ -266,7 +306,11 @@ class NetworkmapController extends ApiMutableModelControllerBase
             return ['ok' => false, 'error' => 'Invalid JSON body'];
         }
         $op = strtolower(trim((string)($body['op'] ?? '')));
-        $allowed = ['wlan_save', 'device_save', 'client_save', 'site_save', 'sync_names', 'poe_cycle', 'usergroup_save'];
+        $allowed = [
+            'wlan_save', 'device_save', 'client_save', 'site_save', 'sync_names',
+            'poe_cycle', 'port_set', 'usergroup_save', 'auto_optimize_channels',
+            'rolling_upgrade', 'create_voucher', 'delete_voucher', 'backup_trigger',
+        ];
         if (!in_array($op, $allowed, true)) {
             return ['ok' => false, 'error' => 'Unsupported operation'];
         }

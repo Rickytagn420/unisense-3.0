@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.5.0</version>
+    <version>1.6.0</version>
     <description>UniSense network map device labels and UniFi OS integration</description>
     <items>
         <unifi>
@@ -89,6 +89,11 @@
                     <Mask>/^(|blue|purple|teal|amber|pink|green|red|slate)$/</Mask>
                     <ValidationMessage>Choose one of the cable colours.</ValidationMessage>
                 </color>
+                <!-- optional room / location tag for Room grouping -->
+                <room type="TextField">
+                    <Mask>/^[^\x00-\x1f\x7f&lt;&gt;]{0,48}$/u</Mask>
+                    <ValidationMessage>Use up to 48 characters for the room name.</ValidationMessage>
+                </room>
             </device>
         </devices>
     </items>
