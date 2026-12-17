@@ -569,12 +569,12 @@ export default class UnisenseInternet extends BaseWidget {
             return;
         }
         bar.prop('hidden', false).html(plist.map((p) => {
-            const media = String(p.media || '').toLowerCase();
+            const media = String(p.speed || p.media || '').toLowerCase();
             const isUp = p.status === 'active' || p.status === 'up' || p.up === true;
             const fast = /2500|5000|10g|25g|40g|100g/.test(media);
             const gbe = /1000/.test(media);
             const cls = !isUp ? '' : fast ? 'is-fast' : gbe ? 'is-gbe' : 'is-amber';
-            const title = `${p.name || ''} (${p.device || ''}) · ${isUp ? (p.media || 'up') : 'down'}`;
+            const title = `${p.name || ''} (${p.device || ''}) · ${isUp ? (p.speed || p.media || 'up') : 'down'}`;
             return `<span class="usd-port-slot ${cls}" title="${this.esc(title)}"><i class="usd-port-led" aria-hidden="true"></i>${this.esc(p.name || p.device || '')}</span>`;
         }).join(''));
     }

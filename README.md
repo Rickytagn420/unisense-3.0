@@ -53,8 +53,16 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
     <td width="50%"><img src="docs/screenshots/networkmap-device.png" alt="A device's panel on the Network Map"></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Network Map: your network as a live topology</b></sub></td>
-    <td align="center"><sub><b>Click a device: overview, settings and rules</b></sub></td>
+    <td align="center"><sub><b>Network Map: UniFi OS topology, saucer APs &amp; live SSID speeds</b></sub></td>
+    <td align="center"><sub><b>Click a device: overview, RSSI sparkline, roam history &amp; controls</b></sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/unifi-manage.png" alt="Manage UniFi SSIDs and Wi-Fi QR Code"></td>
+    <td width="50%"><img src="docs/screenshots/command-palette.png" alt="Global Ctrl+K Command Palette"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Manage UniFi: SSIDs, local Wi-Fi QR cards, AP radios, RF &amp; Insights</b></sub></td>
+    <td align="center"><sub><b>Global Ctrl+K Command Palette: jump to any setting, client or AP</b></sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/trafficmap-dark.png" alt="Traffic Map"></td>
