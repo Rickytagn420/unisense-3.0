@@ -854,6 +854,14 @@ class UniFiClient:
                     updated += 1
             return {'updated': updated}
 
+        if op == 'poe_cycle':
+            mac = norm_mac(cmd.get('mac'))
+            port_idx = int(cmd.get('port_idx') or 0)
+            if not mac or port_idx < 1 or port_idx > 128:
+                raise ValueError('Invalid switch MAC or port_idx')
+            return self._api_call(cfg, 'POST', f'{self.prefix}/api/s/{self.site}/cmd/devmgr',
+                                  {'cmd': 'power-cycle', 'mac': mac, 'port_idx': port_idx})
+
         raise ValueError(f'Unsupported UniFi command: {op}')
 
     def fetch_classic_with_local(self, username, password):
@@ -975,6 +983,20 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
                 })
         name = str(d.get('name') or '').strip()
         model = str(d.get('model') or '').strip()
+        sw_ports = []
+        if kind == 'switch':
+            for p in d.get('port_table') or []:
+                if not isinstance(p, dict) or not p.get('port_idx'):
+                    continue
+                sw_ports.append({
+                    'port_idx': int(p['port_idx']),
+                    'name': str(p.get('name') or f"Port {p['port_idx']}"),
+                    'up': bool(p.get('up')),
+                    'speed': int(p.get('speed') or 0),
+                    'poe_enable': bool(p.get('poe_enable')),
+                    'poe_power': str(p.get('poe_power') or ''),
+                    'poe_mode': str(p.get('poe_mode') or ''),
+                })
         out_devs[mac] = {
             'mac': mac,
             'ip': str(d.get('ip') or ''),
@@ -987,6 +1009,7 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'locating': bool(d.get('locating')),
             'satisfaction': d.get('satisfaction'),
             'radios': radios,
+            'ports': sw_ports,
             'kind': kind,
             'online': int(d.get('state') or 0) == 1,
             'parent': up_mac if up_mac and up_mac != mac else '',

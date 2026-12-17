@@ -96,10 +96,10 @@ t "runs after firmware updates and at boot" '[ -x "$R/usr/local/etc/rc.syshook.d
 t "nothing to do when intact" 'out="$(sh "$H")" && [ -z "$out" ]'
 rm -rf "$B/www/themes/unisense" "$B/www/js/unisense/networkmap.js"
 : > "$B/www/css/unisense/trafficmap.css"
-touch "$R/var/lib/php/tmp/opnsense_menu_cache.xml"
+touch "$R/var/lib/php/tmp/opnsense_menu_cache.xml" "$R/var/lib/php/tmp/configdmodelfield.data"
 t "repairs a removed theme and missing files" 'sh "$H" | grep -q "restored" && [ -s "$B/www/themes/unisense/build/css/main.css" ] && [ -s "$B/www/js/unisense/networkmap.js" ] && [ -s "$B/www/css/unisense/trafficmap.css" ] && [ -s "$B/www/themes/unisense/.files" ]'
 t "repair keeps the selected theme" '[ "$(theme)" = opnsense ]'
-t "menu cache cleared for the new core" '[ ! -e "$R/var/lib/php/tmp/opnsense_menu_cache.xml" ]'
+t "menu and configd caches cleared for the new core" '[ ! -e "$R/var/lib/php/tmp/opnsense_menu_cache.xml" ] && [ ! -e "$R/var/lib/php/tmp/configdmodelfield.data" ]'
 t "quiet again once repaired" 'out="$(sh "$H")" && [ -z "$out" ]'
 t "Shield tables reloaded at boot (pf starts them empty)" 'grep -q "configctl -dq unisense shield apply" "$R/calls"'
 t "status shows self-repair" 'sh install.sh --status | grep -q "Self-repair"'

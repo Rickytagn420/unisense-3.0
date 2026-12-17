@@ -273,6 +273,7 @@
         onboardChecked: false,
         onboardDismissed: false,
         onboardFound: null,
+        sigHist: {},        // mac -> [dBm, ...] recent Wi-Fi signal samples
         viewMode: 'map',    // 'map' | 'table'
         groupByAp: false,   // group topology by UniFi AP / Wired when UniFi is enabled
         ssidFilter: '',     // active SSID pill filter when UniFi is enabled
@@ -495,6 +496,13 @@
                         }
                         if (u.online) {
                             d.online = true;
+                        }
+                        if (typeof u.signal === 'number' && u.signal < 0) {
+                            var sh = S.sigHist[mac] || (S.sigHist[mac] = []);
+                            sh.push(u.signal);
+                            if (sh.length > 24) {
+                                sh.shift();
+                            }
                         }
                     });
                 }
@@ -3299,6 +3307,18 @@
         if (u.essid) {
             var wifiInfo = esc(u.essid) + (u.band ? ' · ' + esc(u.band) : '') +
                 (u.channel ? ' · ch ' + esc(u.channel) : '') + (u.signal ? ' · ' + esc(u.signal) + ' dBm' : '');
+            var pts = S.sigHist[d.mac];
+            if (Array.isArray(pts) && pts.length >= 2) {
+                var sw = 64, sh = 16;
+                var coords = pts.map(function (v, idx) {
+                    var px = (idx / (pts.length - 1) * (sw - 4) + 2).toFixed(1);
+                    var clamped = Math.max(-90, Math.min(-35, v));
+                    var py = (sh - 2 - (clamped + 90) / 55 * (sh - 4)).toFixed(1);
+                    return px + ',' + py;
+                }).join(' ');
+                wifiInfo += ' <svg class="usn-sig-spark" viewBox="0 0 ' + sw + ' ' + sh + '" aria-label="Signal history">' +
+                    '<polyline fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="' + coords + '"/></svg>';
+            }
             out.push(['Wi-Fi network', wifiInfo]);
         }
         if (u.ap_since) {
@@ -3319,6 +3339,18 @@
         }
         if (u.sw_port) {
             out.push(['Switch port', 'Port ' + esc(u.sw_port)]);
+        }
+        if (u.kind === 'switch' && Array.isArray(u.ports) && u.ports.length) {
+            var swList = u.ports.slice(0, 24).map(function (sp) {
+                var pMeta = [sp.up ? (sp.speed ? sp.speed + 'M' : 'up') : 'down'];
+                if (sp.poe_enable && sp.poe_power) {
+                    pMeta.push(sp.poe_power + 'W');
+                }
+                var cyc = sp.poe_enable ? '<button type="button" class="btn btn-default btn-xs" data-usn-poe-cycle="' +
+                    sp.port_idx + '" data-usn-umac="' + esc(d.mac) + '" title="Power-cycle PoE on port ' + sp.port_idx + '">Cycle</button>' : '';
+                return '<div class="usn-sw-port"><span><b>#' + sp.port_idx + '</b> ' + esc(sp.name || '') + ' · ' + esc(pMeta.join(' · ')) + '</span>' + cyc + '</div>';
+            }).join('');
+            out.push(['Switch ports', '<div class="usn-sw-ports">' + swList + '</div>']);
         }
         return out;
     }
@@ -3624,6 +3656,17 @@
                     } else {
                         toast((res && res.error) || 'UniFi action failed.', 'error');
                     }
+                });
+                return;
+            }
+            var poec = e.target.closest ? e.target.closest('[data-usn-poe-cycle]') : null;
+            if (poec) {
+                var pMac = poec.getAttribute('data-usn-umac');
+                var pIdx = parseInt(poec.getAttribute('data-usn-poe-cycle'), 10);
+                poec.disabled = true;
+                postJson('/api/unisense/networkmap/unifi_cmd', { op: 'poe_cycle', mac: pMac, port_idx: pIdx }).then(function (res) {
+                    poec.disabled = false;
+                    toast((res && res.ok) ? ('PoE power-cycle requested for port #' + pIdx + '.') : ((res && res.error) || 'PoE power-cycle failed.'), (res && res.ok) ? 'info' : 'error');
                 });
                 return;
             }
@@ -4186,6 +4229,25 @@
                     sev: 'warn',
                     title: 'Channel overlap on ' + ck.replace(':', ' ') + ' (' + byChan[ck].join(', ') + ')',
                     sub: 'Multiple APs share the same channel; assign non-overlapping channels to reduce co-channel interference.'
+                });
+            }
+        });
+        var wlansList = (S.manageData && Array.isArray(S.manageData.wlans)) ? S.manageData.wlans : [];
+        wlansList.forEach(function (wl) {
+            if (!wl || !wl.enabled || !wl.vlan_enabled || !wl.vlan) {
+                return;
+            }
+            var vStr = String(wl.vlan).trim();
+            var matched = S.interfaces.some(function (ifc) {
+                return String(ifc.vlan_tag || '') === vStr ||
+                    String(ifc.device || '').indexOf('.' + vStr) !== -1 ||
+                    String(ifc.name || '').indexOf(vStr) !== -1;
+            });
+            if (!matched && S.interfaces.length) {
+                issues.push({
+                    sev: 'warn',
+                    title: 'VLAN mismatch on SSID "' + (wl.name || 'SSID') + '" (VLAN ' + vStr + ')',
+                    sub: 'No active OPNsense interface with VLAN tag ' + vStr + ' was detected; verify Interfaces > Other Types > VLAN and DHCP.'
                 });
             }
         });

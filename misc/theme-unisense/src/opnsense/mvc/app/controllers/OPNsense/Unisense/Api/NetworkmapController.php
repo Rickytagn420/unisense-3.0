@@ -266,7 +266,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
             return ['ok' => false, 'error' => 'Invalid JSON body'];
         }
         $op = strtolower(trim((string)($body['op'] ?? '')));
-        $allowed = ['wlan_save', 'device_save', 'client_save', 'site_save', 'sync_names'];
+        $allowed = ['wlan_save', 'device_save', 'client_save', 'site_save', 'sync_names', 'poe_cycle'];
         if (!in_array($op, $allowed, true)) {
             return ['ok' => false, 'error' => 'Unsupported operation'];
         }

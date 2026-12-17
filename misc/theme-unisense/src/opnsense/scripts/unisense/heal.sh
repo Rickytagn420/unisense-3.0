@@ -25,6 +25,8 @@ KEEP_LIST="${PREFIX}/var/db/unisense/keep/files"
 CACHE_DIR="${PREFIX}/var/lib/php/tmp"
 SERVICE="${UNISENSE_SERVICE:-/usr/sbin/service}"
 CONFIGCTL="${UNISENSE_CONFIGCTL:-/usr/local/sbin/configctl}"
+PHP="${UNISENSE_PHP:-/usr/local/bin/php}"
+MIGRATE="${BASE}/mvc/script/run_migrations.php"
 
 log() {
 	if [ -z "$PREFIX" ] && command -v logger >/dev/null 2>&1; then
@@ -63,12 +65,18 @@ restore() {
 			mkdir -p "$(dirname "${BASE}/$f")"
 			cp "$tmp/$f" "${BASE}/$f"
 			case "$f" in
-			scripts/*.sh|scripts/*.py|scripts/*.php) chmod 755 "${BASE}/$f" ;;
+			scripts/*.sh|scripts/*.py|scripts/*.php|*/scripts/*.sh|*/scripts/*.py|*/scripts/*.php) chmod 755 "${BASE}/$f" ;;
 			*) chmod 644 "${BASE}/$f" ;;
 			esac
 		fi
 	done
 	rm -rf "$tmp"
+	if [ -f "${BASE}/www/index.php" ]; then
+		touch "${BASE}/www/index.php"
+	fi
+	if [ -x "$PHP" ] && [ -f "$MIGRATE" ]; then
+		"$PHP" "$MIGRATE" OPNsense/Unisense >/dev/null 2>&1 || true
+	fi
 	if [ -x "$SERVICE" ]; then
 		"$SERVICE" configd restart >/dev/null 2>&1
 	fi
@@ -88,8 +96,8 @@ if damaged; then
 	fi
 fi
 
-# new core, new menu: let OPNsense rebuild its menu and privilege caches
-rm -f "${CACHE_DIR}/opnsense_menu_cache.xml" "${CACHE_DIR}/opnsense_acl_cache.json"
+# new core, new menu: let OPNsense rebuild its menu, ACL and configd field caches
+rm -f "${CACHE_DIR}/opnsense_menu_cache.xml" "${CACHE_DIR}/opnsense_acl_cache.json" "${CACHE_DIR}/configdmodelfield.data"
 
 # Shield: pf's tables start empty after a reboot; fill them again (in the
 # background, configd may still be starting)

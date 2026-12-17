@@ -1713,6 +1713,28 @@
 }
 .usn-rf-item.is-warn { background: var(--usn-warn-soft); border-color: var(--usn-warn); }
 .usn-rf-item.is-crit { background: var(--usn-crit-soft); border-color: var(--usn-crit); }
+.usn-sig-spark {
+  display: inline-block;
+  width: 64px;
+  height: 16px;
+  margin-left: 6px;
+  vertical-align: middle;
+  color: var(--usn-accent);
+}
+.usn-sw-ports {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.usn-sw-port {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
 @media (max-width: 640px) {
   .usn-radio-row { grid-template-columns: 1fr 1fr; }
 }

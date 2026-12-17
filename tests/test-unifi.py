@@ -271,6 +271,12 @@ if has_openssl:
     t('apply_command edits WLANs, AP radios, clients, site settings and syncs names',
       r_wlan['meta']['rc'] == 'ok' and r_ap['meta']['rc'] == 'ok' and r_cli['meta']['rc'] == 'ok' and
       r_site['mgmt']['meta']['rc'] == 'ok' and r_sync['updated'] == 2)
+    sw_norm = unifi.normalize_classic([{
+        'mac': 'aa:bb:cc:11:22:09', 'type': 'usw', 'state': 1, 'name': 'Core Switch',
+        'port_table': [{'port_idx': 1, 'name': 'AP Link', 'up': True, 'speed': 2500, 'poe_enable': True, 'poe_power': '7.20'}],
+    }], [], [])
+    t('normalize_classic extracts switch port_table with PoE power',
+      sw_norm['aa:bb:cc:11:22:09']['kind'] == 'switch' and sw_norm['aa:bb:cc:11:22:09']['ports'][0]['poe_power'] == '7.20')
 
     # Roaming history tracking across polls
     hdevs1 = {

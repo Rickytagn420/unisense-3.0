@@ -2115,7 +2115,7 @@
         var links = [];
         targets.forEach(function (pair) {
             var hit = menu.querySelector('a[href="' + pair[0] + '"]') ||
-                (pair[0] === '/ui/firewall/filter' ? menu.querySelector('a[href="/firewall_rules.php"]') : null);
+                (pair[0] === '/ui/firewall/filter' ? menu.querySelector('a[href="/firewall_rules.php"], a[href="/ui/firewall/rules"]') : null);
             if (hit) {
                 links.push({ href: hit.getAttribute('href'), name: pair[1] });
             }
@@ -2311,7 +2311,10 @@
                 return;
             }
             var frm = trg.closest('form');
-            if (!frm || !frm.querySelector('button[type="submit"], input[type="submit"], #save, #act_save')) {
+            var scope = frm ? frm.closest('.tab-pane, .content-box, .page-content-main') : null;
+            var saveBtn = frm ? (frm.querySelector('#saveAct, #save, #act_save, button[id^="save"], button[type="submit"], input[type="submit"]') ||
+                (scope && scope.querySelector('#saveAct, #save, #act_save'))) : null;
+            if (!frm || !saveBtn) {
                 return;
             }
             activeForm = frm;
@@ -2326,7 +2329,9 @@
                 bar.hidden = true;
                 window.location.reload();
             } else if (activeForm) {
-                var sub = activeForm.querySelector('#save, #act_save, button[type="submit"].btn-primary, input[type="submit"].btn-primary, button[type="submit"]');
+                var scope = activeForm.closest('.tab-pane, .content-box, .page-content-main');
+                var sub = activeForm.querySelector('#saveAct, #save, #act_save, button[id^="save"], button[type="submit"].btn-primary, input[type="submit"].btn-primary, button[type="submit"]') ||
+                    (scope && scope.querySelector('#saveAct, #save, #act_save'));
                 bar.hidden = true;
                 if (sub) {
                     sub.click();
