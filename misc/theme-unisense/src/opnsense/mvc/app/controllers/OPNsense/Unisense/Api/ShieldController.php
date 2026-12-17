@@ -433,6 +433,17 @@ class ShieldController extends ApiControllerBase
         return is_array($data) ? $data : ['ok' => false, 'error' => 'no response from configd'];
     }
 
+    /* one device's week: what it tried that was blocked, and where */
+    public function deviceAction($ip = '')
+    {
+        if (filter_var((string)$ip, FILTER_VALIDATE_IP) === false) {
+            return ['ok' => false, 'error' => 'invalid address'];
+        }
+        $out = trim((new Backend())->configdpRun('unisense shield device', [(string)$ip], false, 30));
+        $data = json_decode($out, true);
+        return is_array($data) ? $data : ['ok' => false, 'error' => 'no response from configd'];
+    }
+
     public function checkupAction()
     {
         return $this->runJson('unisense shield checkup', 30);

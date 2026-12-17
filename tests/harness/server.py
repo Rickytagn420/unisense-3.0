@@ -766,7 +766,7 @@ class Handler(SimpleHTTPRequestHandler):
                 'updated': now - 600, 'stats': {'today': days[-1]['counts'], 'week': week, 'days': days},
                 'alerts': unseen, 'alerts_total': 2, 'keys': {'vt': sh['vtkey'], 'abuseipdb': sh['abuseipdbkey']},
                 'db': True, 'errors': [], 'home': 'AU',
-                'protection': self.sh_protection(unseen), 'timeline': self.sh_timeline(),
+                'protection': self.sh_protection(unseen), 'timeline': self.sh_timeline(), 'devices': self.sh_devices(),
                 'allows': [{'net': n + '/32', 'addr': n, 'dur': d, 'until': u, 'added': now, 'forever': False}
                            for n, (d, u) in sorted(sh['allows'].items())] +
                           [{'net': a, 'addr': a, 'dur': 'forever', 'until': 0, 'added': 0, 'forever': True} for a in sh['allowlist']]}
@@ -808,6 +808,43 @@ class Handler(SimpleHTTPRequestHandler):
         score = sum(x['got'] for x in items)
         grade = 'excellent' if score >= 90 else 'good' if score >= 75 else 'fair' if score >= 50 else 'risk'
         return {'score': score, 'max': 100, 'grade': grade, 'items': items}
+
+    SH_DEVS = [  # device, stopped this week, known-bad, from the Internet, per day (stopped + from the Internet)
+        ('192.168.1.42', 31, 14, 0, [0, 2, 1, 0, 6, 8, 14]),
+        ('192.168.20.15', 9, 3, 0, [0, 0, 3, 3, 1, 1, 1]),
+        ('192.168.1.88', 0, 0, 412, [40, 61, 55, 70, 58, 66, 62]),
+        ('192.168.1.31', 22, 0, 0, [2, 4, 3, 1, 5, 4, 3]),
+        ('192.168.1.20', 7, 0, 0, [1, 0, 2, 0, 1, 2, 1])]
+
+    def sh_devices(self):
+        now = int(time.time())
+        return [{'device': d, 'out': o, 'threat': th, 'in': i, 'today': days[-1], 'last': now - 60 * (n + 1) ** 2,
+                 'days': days if o else [0] * 7, 'days_in': days if i else [0] * 7}
+                for n, (d, o, th, i, days) in enumerate(self.SH_DEVS)]
+
+    def sh_device(self, ip):
+        now = int(time.time())
+        row = next((x for x in self.SH_DEVS if x[0] == ip), None)
+        if row is None:
+            return {'ok': False, 'error': 'invalid address'}
+        days = []
+        for k in range(6, -1, -1):
+            v = row[4][6 - k]
+            th = (v + 1) // 2 if row[2] else 0
+            days.append({'day': time.strftime('%Y-%m-%d', time.localtime(now - k * 86400)),
+                         'out': v if row[1] else 0, 'threat': th, 'in': v if row[3] else 0})
+        to = []
+        if ip == '192.168.1.42':
+            to = [{'remote': '50.16.16.211', 'count': 14, 'last': now - 95, 'kind': 'threat-out', 'port': '443', 'cc': 'US',
+                   'org': 'AMAZON-AES', 'lists': ['feodo'], 'bad': True, 'source': ''},
+                  {'remote': '185.220.101.4', 'count': 11, 'last': now - 3600, 'kind': 'country-out', 'port': '443', 'cc': 'RU',
+                   'org': 'EXAMPLE-NET', 'lists': [], 'bad': False, 'source': ''},
+                  {'remote': '45.9.20.77', 'count': 7, 'last': now - 5400, 'kind': 'ext-out', 'port': '443', 'cc': 'NL',
+                   'org': 'ROUTERHOSTING', 'lists': [], 'bad': True, 'source': 'Q-Feeds'},
+                  {'remote': '198.51.100.20', 'count': 6, 'last': now - 7200, 'kind': 'vpnport-out', 'port': '1194', 'cc': 'NL',
+                   'org': 'TEST-VPN', 'lists': [], 'bad': False, 'source': ''}]
+        return {'ok': True, 'device': ip, 'last': now - 95, 'days': days, 'to': to,
+                'alerts': [a for a in self.sh_alerts()['alerts'] if a['device'] == ip]}
 
     def sh_timeline(self):
         now = int(time.time())
@@ -871,7 +908,8 @@ class Handler(SimpleHTTPRequestHandler):
     def sh_alerts(self):
         now = int(time.time())
         alerts = [{'device': '192.168.1.42', 'remote': '50.16.16.211', 'port': '443', 'proto': 'tcp', 'first': now - 7200,
-                   'last': now - 95, 'count': 14, 'cc': 'US', 'org': 'AMAZON-AES', 'lists': ['feodo']},
+                   'last': now - 95, 'count': 14, 'cc': 'US', 'org': 'AMAZON-AES', 'lists': ['feodo'],
+                   'rep': {'abuse': 100, 'reports': 812, 'vt': 9, 'vt_total': 94}},
                   {'device': '192.168.20.15', 'remote': '1.10.16.9', 'port': '8080', 'proto': 'tcp', 'first': now - 86400 * 2,
                    'last': now - 86400, 'count': 3, 'cc': 'CN', 'org': 'CHINANET', 'lists': ['spamhaus']}]
         if Handler.SLOW.get('qfeeds'):       # tests: a device reached an address Q-Feeds blocks
@@ -951,6 +989,8 @@ class Handler(SimpleHTTPRequestHandler):
                 sh['allows'].pop(addr.replace('/32', ''), None)
                 sh['allowlist'] = [a for a in sh['allowlist'] if a != addr]
             return self._json({'ok': True, 'allows': self.sh_status()['allows']})
+        if action.startswith('device/'):
+            return self._json(self.sh_device(action.split('/', 1)[1]))
         if action.startswith('check/'):
             ip = action.split('/', 1)[1]
             bad = ip.startswith('50.16.') or ip.startswith('1.10.')

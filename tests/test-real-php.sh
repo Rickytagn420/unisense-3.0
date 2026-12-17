@@ -342,6 +342,8 @@ echo $run(function ($s) { $s['countries'] = array_diff($s['countries'], ['CN']);
 echo $run(function ($s) { $s['feeds'] = ['spamhaus', 'tor']; $s['enabled'] = '1'; return $s; }), "\n";
 echo $run(function ($s) { $s['vtkey'] = 'abc123'; return $s; }), "\n";
 echo $run(function ($s) { $s['feeds'] = []; return $s; }), "\n";
+echo json_encode($c->deviceAction('not-an-address; rm -rf /')), "\n";
+$c->deviceAction('192.168.1.42');
 PHP
 : > "$S/configd.log"
 out="$("$PHP" "$S/api.php" 2>&1)" || true
@@ -353,6 +355,8 @@ t "API key saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 5p)" = "s
 t "every list off is saved as empty" '[ "$(printf "%s\n" "$out" | sed -n 6p)" = "saved RU  on" ] && grep -qE "<feeds */>|<feeds></feeds>" /conf/config.xml' show
 t "firewall reloaded and tables loaded through configd" 'grep -q "^filter reload" "$S/configd.log" && grep -q "^unisense shield apply kill" "$S/configd.log"' show
 t "list download started when the lists were switched on" 'grep -q "unisense shield update" "$S/configd.log"' show
+t "device view: anything but an address is refused before configd" 'printf "%s\n" "$out" | sed -n 7p | grep -q "invalid address" && ! grep -q "not-an-address" "$S/configd.log"' show
+t "device view: an address is passed to configd" 'grep -qE "^unisense shield device [\"'\'']?192\.168\.1\.42" "$S/configd.log"' show
 
 echo "Privacy (real Unbound / Filter / NAT models)"
 SETUPPRIV=/usr/local/opnsense/scripts/unisense/setup_privacy.php

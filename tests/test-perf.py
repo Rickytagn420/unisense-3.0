@@ -189,10 +189,14 @@ def main():
     secs, mb, out = measure('import shield as S, io, contextlib, json\nb = io.StringIO()\n'
                             'with contextlib.redirect_stdout(b):\n    S.cmd_status()\n'
                             'd = json.loads(b.getvalue())\n'
-                            'print(sum(h["in"] + h["out"] for h in d["timeline"]["hours"]), d["protection"]["max"])', senv)
-    budget('the Shield page\'s status, with the score and the 24-hour timeline', secs, mb, 2, 200, out)
+                            'print(len(S.load_json(S.STATE_FILE, {})["devs"]), len(d["devices"]), '
+                            'sum(h["in"] + h["out"] for h in d["timeline"]["hours"]), d["protection"]["max"])', senv)
+    budget('the Shield page\'s status, with the score, the timeline and the devices', secs, mb, 2, 200, out)
     t('…the timeline holds the same 2,000 blocks, and the score is out of 100',
       (out or '').strip().endswith('2000 100'), out)
+    nd = (out or '0 0').strip().split()
+    t('…and each of the 59 devices was counted on its own (the page shows the top 20)',
+      len(nd) == 4 and nd[0] == '59' and nd[1] == '20', out)
 
     print('Privacy: List health')
     try:

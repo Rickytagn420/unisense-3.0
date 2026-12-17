@@ -37,6 +37,19 @@ or email.
 Plugin Changelog
 ================
 
+1.31.0
+
+* UniFi & Floorplan: RF-signal auto-populating Floorplan View (with pan
+  & zoom), UI Toolkit (Network Pulse, Wi-Fi Stalker, Threat Watch, House
+  Arrest), inline Ping & Wake-on-LAN, 1-step Port Forward, VPN/WAN monitor
+* Shield: your devices this week (what each tried, known-bad, from the
+  Internet, where it tried to go); AbuseIPDB / VirusTotal scores on alerts
+
+1.30.0
+
+* UniFi Controller Suite: Channel & Airtime Matrix, Guest Vouchers,
+  Live Flows Drawer (Ctrl+L), Switch Faceplate Strip, Room Grouping
+
 1.29.0
 
 * Shield: protection score out of 100 with what would raise it, and a
