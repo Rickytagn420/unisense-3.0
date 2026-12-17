@@ -284,6 +284,11 @@
         fpAutoFollow: false, // live auto-position floorplan pins from signal strength
         fpShowWired: true,   // include wired switches/clients in floorplan dock
         fpView: { x: 0, y: 0, k: 1 }, // floorplan pan/zoom transform
+        toolkitTab: 'pulse', // 'pulse' | 'stalker' | 'threats' | 'arrest'
+        toolkitData: null,
+        toolkitDryRun: null,
+        toolkitTargetMac: '',
+        threatQuery: '',
         tableSort: { col: 'online', dir: 1 },
         confirmRestart: null
     };
@@ -826,6 +831,7 @@
             '    <button type="button" class="btn btn-default btn-sm usn-vpn-btn" data-usn="vpns" title="VPN Tunnels &amp; Multi-WAN Status"><i class="fa fa-shield-halved" aria-hidden="true"></i> <span>VPN / WAN</span></button>' +
             '    <button type="button" class="btn btn-default btn-sm usn-uevents-btn" data-usn="uevents" hidden title="Recent UniFi Wi-Fi events"><i class="fa fa-wave-square" aria-hidden="true"></i> <span>Events</span></button>' +
             '    <button type="button" class="btn btn-default btn-sm usn-umanage-btn" data-usn="umanage" hidden title="Manage UniFi SSIDs, APs, RF Advisor &amp; Site"><i class="fa fa-sliders" aria-hidden="true"></i> <span>Manage UniFi</span></button>' +
+            '    <button type="button" class="btn btn-default btn-sm usn-toolkit-btn" data-usn="toolkit" title="UI Toolkit: Network Pulse, Wi-Fi Stalker, Threat Watch &amp; House Arrest"><i class="fa fa-toolbox" aria-hidden="true"></i> <span>UI Toolkit</span></button>' +
             '    <span class="usn-view-seg" role="group" aria-label="View">' +
             '      <button type="button" class="btn btn-default btn-sm" data-usn-view="map" title="Topology map"><i class="fa fa-sitemap" aria-hidden="true"></i></button>' +
             '      <button type="button" class="btn btn-default btn-sm" data-usn-view="table" title="Device table"><i class="fa fa-table-list" aria-hidden="true"></i></button>' +
@@ -941,6 +947,10 @@
         root.querySelector('[data-usn="umanage"]').addEventListener('click', function (e) {
             e.stopPropagation();
             openUnifiManageModal('ssids');
+        });
+        root.querySelector('[data-usn="toolkit"]').addEventListener('click', function (e) {
+            e.stopPropagation();
+            openUiToolkitModal('pulse');
         });
         root.querySelector('[data-usn="export"]').addEventListener('click', function () {
             exportTopologySvg();
@@ -3351,6 +3361,8 @@
             '<div class="usn-p-diag">' +
             (ip4 ? '<button type="button" class="btn btn-default btn-xs" data-usn-ping="' + esc(ip4) + '"><i class="fa fa-heart-pulse"></i> Live Ping</button>' : '') +
             (!d.online ? '<button type="button" class="btn btn-default btn-xs" data-usn-wol="' + esc(d.mac) + '" data-usn-wip="' + esc(ip4) + '"><i class="fa fa-power-off"></i> Wake on LAN</button>' : '') +
+            '<button type="button" class="btn btn-default btn-xs" data-usn-ut-watch="' + esc(d.mac) + '"><i class="fa fa-binoculars"></i> Watch in Stalker</button>' +
+            '<button type="button" class="btn btn-default btn-xs" data-usn-ut-arrest-open="' + esc(d.mac) + '"><i class="fa fa-lock"></i> House Arrest</button>' +
             '<div class="usn-diag-out" data-usn-diag-out hidden></div></div>' +
             '<div class="usn-p-flows" data-usn-flows="' + esc(ip4) + '"></div>';
     }
@@ -4002,6 +4014,24 @@
                     wolBtn.disabled = false;
                     toast((res && res.ok) ? ('Wake-on-LAN packet sent to ' + wmac + '.') : ((res && res.error) || 'Wake-on-LAN failed.'), (res && res.ok) ? 'info' : 'error');
                 });
+                return;
+            }
+            var watchBtn = e.target.closest ? e.target.closest('[data-usn-ut-watch]') : null;
+            if (watchBtn) {
+                var wtMac = watchBtn.getAttribute('data-usn-ut-watch');
+                watchBtn.disabled = true;
+                postJson('/api/unisense/networkmap/toolkit_cmd', { op: 'stalk_add', mac: wtMac }).then(function (res) {
+                    watchBtn.disabled = false;
+                    toast((res && res.ok) ? ('Added ' + wtMac + ' to Wi-Fi Stalker.') : ((res && res.error) || 'Could not track device.'), (res && res.ok) ? 'info' : 'error');
+                    if (res && res.ok) { openUiToolkitModal('stalker'); }
+                });
+                return;
+            }
+            var arrOpenBtn = e.target.closest ? e.target.closest('[data-usn-ut-arrest-open]') : null;
+            if (arrOpenBtn) {
+                S.toolkitTargetMac = arrOpenBtn.getAttribute('data-usn-ut-arrest-open') || '';
+                S.toolkitDryRun = null;
+                openUiToolkitModal('arrest');
                 return;
             }
             var pfBtn = e.target.closest ? e.target.closest('[data-usn-pf-create]') : null;
@@ -5720,6 +5750,324 @@
         });
     }
 
+    /* ------------------------------------------- Crosstalk UI Toolkit Hub */
+    function renderUtPulse(pData) {
+        var sys = pData.system || {};
+        var cnt = pData.counts || {};
+        var ctl = pData.controller || {};
+        var hList = Array.isArray(pData.health) ? pData.health : [];
+        if (!hList.length && S.inet) {
+            hList = [{
+                subsystem: 'WAN (OPNsense)',
+                status: S.inet.live && S.inet.live.health === 'down' ? 'error' : 'ok',
+                wan_ip: (S.gateways && S.gateways[0] && S.gateways[0].address) || '',
+                isp_name: (S.gateways && S.gateways[0] && S.gateways[0].name) || 'Primary Gateway',
+                latency: (S.inet.live && S.inet.live.rtt) || ''
+            }];
+        }
+        var healthHtml = hList.map(function (h) {
+            var hs = String(h.status || 'ok').toLowerCase();
+            var cls = hs === 'ok' ? '' : (hs === 'warning' ? ' is-warn' : ' is-err');
+            var meta = [
+                h.wan_ip ? ('IP ' + h.wan_ip) : '',
+                h.isp_name || '',
+                h.latency !== undefined && h.latency !== null && h.latency !== '' ? (h.latency + ' ms') : '',
+                h.num_user ? (h.num_user + ' clients') : '',
+                h.num_ap ? (h.num_ap + ' APs') : '',
+                h.remote_user_num_active ? (h.remote_user_num_active + ' VPN peers') : ''
+            ].filter(Boolean).join(' · ') || 'Operational';
+            return '<div class="usn-ut-hcard' + cls + '"><b>' + esc(h.subsystem) + ' — ' + esc(hs.toUpperCase()) + '</b>' +
+                '<small>' + esc(meta) + '</small></div>';
+        }).join('');
+
+        var infraDevs = Array.isArray(pData.devices) ? pData.devices : [];
+        var devRows = infraDevs.map(function (dev) {
+            var cuList = (dev.radios || []).map(function (rt) {
+                return (rt.band || rt.radio) + ': ch ' + (rt.channel || 'auto') + (rt.cu !== undefined ? ' (' + rt.cu + '%)' : '');
+            }).join(', ');
+            return '<tr><td><b>' + esc(dev.name || dev.model || dev.mac) + '</b><br><small>' + esc(dev.model || dev.kind) + '</small></td>' +
+                '<td><span class="usn-ut-sev ' + (dev.online ? 'is-ok' : 'is-crit') + '">' + (dev.online ? 'Online' : 'Offline') + '</span></td>' +
+                '<td>' + esc(dev.version || '—') + '</td>' +
+                '<td>' + esc(cuList || dev.ip || '—') + '</td></tr>';
+        }).join('');
+
+        return (pData.unifi_error ? '<div class="usn-unifi-banner is-err"><i class="fa fa-triangle-exclamation"></i><span>' + esc(pData.unifi_error) + '</span></div>' : '') +
+            '<div class="usn-ut-health">' + (healthHtml || '<p class="usn-pop-empty">No subsystem health telemetry reported.</p>') + '</div>' +
+            '<div class="usn-ut-kpis">' +
+            '  <div class="usn-ut-kpi"><small>Gateway Host</small><b>' + esc(sys.hostname || 'OPNsense') + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>Firewall CPU</small><b>' + esc(sys.cpu_pct !== null && sys.cpu_pct !== undefined ? sys.cpu_pct + '%' : '—') + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>Firewall RAM</small><b>' + esc(sys.ram_pct !== null && sys.ram_pct !== undefined ? sys.ram_pct + '%' : '—') + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>Uptime</small><b>' + esc(sys.uptime_sec ? fmtUptimeShort(sys.uptime_sec) : '—') + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>Wi-Fi / Wired Clients</small><b>' + esc((cnt.wifi || 0) + ' / ' + (cnt.wired || 0)) + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>UniFi Controller</small><b>' + esc(ctl.flavor === 'unifi-os' ? 'UniFi OS' : (ctl.flavor ? 'Legacy' : (pData.unifi_connected ? 'Connected' : 'OPNsense Only'))) + '</b></div>' +
+            '</div>' +
+            '<div class="usn-mcard-item">' +
+            '  <div class="usn-mcard-head"><b>Infrastructure &amp; Radio Telemetry (' + infraDevs.length + ')</b>' +
+            '  <button type="button" class="btn btn-default btn-xs" data-usn-ut="copy-debug"><i class="fa fa-copy"></i> Copy Debug Snapshot</button></div>' +
+            (infraDevs.length ? '<table class="usn-ut-tbl"><thead><tr><th>Device</th><th>State</th><th>Firmware</th><th>Radios / IP</th></tr></thead><tbody>' + devRows + '</tbody></table>' :
+                '<p class="usn-pop-empty">Connect UniFi OS in settings to stream live AP firmware &amp; radio metrics.</p>') +
+            '</div>';
+    }
+
+    function renderUtStalker(sData) {
+        var tracked = Array.isArray(sData.tracked) ? sData.tracked : [];
+        var hist = Array.isArray(sData.history) ? sData.history : [];
+        var wh = sData.webhooks || {};
+        var whEvs = Array.isArray(wh.events) ? wh.events : [];
+        var clientOpts = Object.keys(S.devices).map(function (mk) {
+            return S.devices[mk];
+        }).filter(function (dv) { return dv && iconKey(dv) !== 'firewall' && iconKey(dv) !== 'ap'; })
+            .sort(function (da, db) { return label(da).localeCompare(label(db)); })
+            .map(function (dv) {
+                return '<option value="' + esc(dv.mac) + '">' + esc(label(dv) + ' (' + dv.mac + ')') + '</option>';
+            }).join('');
+
+        var trackedHtml = tracked.length ? tracked.map(function (tr) {
+            var presHtml = (tr.presence || []).map(function (cnt, hr) {
+                var pCls = cnt > 4 ? 'is-hi' : (cnt > 0 ? 'is-low' : '');
+                return '<i class="' + pCls + '" title="' + esc(String(hr).padStart(2, '0') + ':00 — ' + cnt + ' samples') + '"></i>';
+            }).join('');
+            var dwellStr = Object.keys(tr.dwell || {}).map(function (apNm) {
+                return apNm + ': ' + fmtUptimeShort(tr.dwell[apNm]);
+            }).join(', ') || 'Collecting samples...';
+            return '<div class="usn-mcard-item">' +
+                '<div class="usn-mcard-head">' +
+                '  <span><span class="usn-ut-sev ' + (tr.blocked ? 'is-crit' : tr.online ? 'is-ok' : '') + '">' + (tr.blocked ? 'Blocked' : tr.online ? 'Online' : 'Offline') + '</span> ' +
+                '  <b>' + esc(tr.name || tr.mac) + '</b> <small>' + esc(tr.mac + (tr.ip ? ' · ' + tr.ip : '')) + '</small></span>' +
+                '  <span class="usn-onboard-acts">' +
+                (tr.online ? '<button type="button" class="btn btn-default btn-xs" data-usn-uact="reconnect" data-usn-umac="' + esc(tr.mac) + '">Reconnect</button>' : '') +
+                '<button type="button" class="btn btn-default btn-xs" data-usn-ut-untrack="' + esc(tr.mac) + '">Untrack</button></span>' +
+                '</div>' +
+                '<div><small>AP: <b>' + esc(tr.ap_name || '—') + '</b> · Fav AP: <b>' + esc(tr.favorite_ap || '—') + '</b> · ' +
+                esc((tr.signal ? tr.signal + ' dBm · ' : '') + (tr.band || '') + (tr.essid ? ' (' + tr.essid + ')' : '')) +
+                ' · Dwell: ' + esc(dwellStr) + '</small></div>' +
+                '<div class="usn-ut-pres" title="24-hour presence activity">' + presHtml + '</div>' +
+                '</div>';
+        }).join('') : '<p class="usn-pop-empty">No devices tracked yet. Pick any client above or click <b>Watch in Stalker</b> on a map pin.</p>';
+
+        var histRows = hist.slice(0, 40).map(function (ev) {
+            var dt = ev.ts ? new Date(ev.ts * 1000).toLocaleString() : '';
+            var evCls = (ev.type === 'block' || ev.type === 'disconnect') ? 'is-warn' : 'is-ok';
+            return '<tr><td><small>' + esc(dt) + '</small></td><td><span class="usn-ut-sev ' + evCls + '">' + esc(ev.type) + '</span></td>' +
+                '<td><b>' + esc(ev.name || ev.mac) + '</b></td><td>' + esc((ev.prev_ap ? ev.prev_ap + ' -> ' : '') + (ev.ap_name || '—')) + '</td>' +
+                '<td><small>' + esc((ev.signal ? ev.signal + ' dBm ' : '') + (ev.band || '')) + '</small></td></tr>';
+        }).join('');
+
+        return '<div class="usn-mcard-item">' +
+            '<div class="usn-mcard-head"><b>Track Client Device (Wi-Fi Stalker)</b></div>' +
+            '<div class="usn-url-row">' +
+            '  <select id="usn-ut-smac-sel" class="form-control input-sm"><option value="">-- Choose client or enter MAC --</option>' + clientOpts + '</select>' +
+            '  <input id="usn-ut-smac-inp" type="text" class="form-control input-sm" placeholder="aa:bb:cc:dd:ee:ff">' +
+            '  <button type="button" class="btn btn-primary btn-sm" data-usn-ut="stalk-add"><i class="fa fa-plus"></i> Track</button>' +
+            '</div></div>' +
+            trackedHtml +
+            '<div class="usn-mcard-item">' +
+            '  <div class="usn-mcard-head"><b>Connection &amp; Roaming Log (' + hist.length + ')</b>' +
+            '  <span class="usn-onboard-acts">' +
+            (hist.length ? '<button type="button" class="btn btn-default btn-xs" data-usn-ut="stalk-csv"><i class="fa fa-download"></i> Export CSV</button>' : '') +
+            (hist.length ? '<button type="button" class="btn btn-default btn-xs" data-usn-ut="stalk-clear">Clear</button>' : '') +
+            '  </span></div>' +
+            (hist.length ? '<table class="usn-ut-tbl"><thead><tr><th>Time</th><th>Event</th><th>Device</th><th>Access Point</th><th>RF</th></tr></thead><tbody>' + histRows + '</tbody></table>' :
+                '<p class="usn-pop-empty">Connect, disconnect, and AP roaming transitions will be logged automatically.</p>') +
+            '</div>' +
+            '<div class="usn-mcard-item">' +
+            '  <div class="usn-mcard-head"><b>Alert Webhooks (Slack / Discord / n8n)</b>' +
+            '  <span class="usn-onboard-acts">' +
+            '    <button type="button" class="btn btn-default btn-xs" data-usn-ut="webhook-test">Test Alert</button>' +
+            '    <button type="button" class="btn btn-primary btn-xs" data-usn-ut="webhook-save">Save Webhook</button></span></div>' +
+            '  <div class="usn-grid-2">' +
+            '    <div class="form-group"><label>Webhook URL</label><input id="usn-ut-whurl" type="url" class="form-control input-sm" value="' + esc(wh.url || '') + '" placeholder="https://hooks.slack.com/services/..."></div>' +
+            '    <div class="form-group"><label>Payload Format</label><select id="usn-ut-whfmt" class="form-control input-sm">' +
+            '      <option value="generic"' + (wh.format === 'generic' ? ' selected' : '') + '>Generic JSON (n8n / Home Assistant)</option>' +
+            '      <option value="discord"' + (wh.format === 'discord' ? ' selected' : '') + '>Discord</option>' +
+            '      <option value="slack"' + (wh.format === 'slack' ? ' selected' : '') + '>Slack</option></select></div>' +
+            '  </div>' +
+            '  <div class="usn-ut-checks">' +
+            ['connect', 'disconnect', 'roam', 'block', 'threat'].map(function (evK) {
+                return '<label class="usn-switch"><input type="checkbox" data-usn-ut-whev="' + evK + '"' + (whEvs.indexOf(evK) !== -1 ? ' checked' : '') + '> <span>' + esc(evK) + '</span></label>';
+            }).join('') + '</div></div>';
+    }
+
+    function renderUtThreats(tData) {
+        var allEvs = Array.isArray(tData.events) ? tData.events : [];
+        var q = String(S.threatQuery || '').trim().toLowerCase();
+        var filtered = allEvs.filter(function (ev) {
+            if (!q) { return true; }
+            return (String(ev.signature || '') + ' ' + String(ev.category || '') + ' ' + String(ev.src_ip || '') + ' ' + String(ev.dst_ip || '') + ' ' + String(ev.source || '')).toLowerCase().indexOf(q) !== -1;
+        });
+        var atks = Array.isArray(tData.top_attackers) ? tData.top_attackers : [];
+        var cats = Array.isArray(tData.categories) ? tData.categories : [];
+        var evRows = filtered.slice(0, 60).map(function (ev) {
+            var dt = ev.ts ? new Date(ev.ts * 1000).toLocaleString() : '';
+            var sv = Number(ev.severity || 2);
+            var svCls = sv >= 3 ? 'is-crit' : (sv === 2 ? 'is-warn' : '');
+            return '<tr><td><small>' + esc(dt) + '</small><br><span class="usn-ut-sev">' + esc(ev.source || 'IDS') + '</span></td>' +
+                '<td><span class="usn-ut-sev ' + svCls + '">Sev ' + esc(sv) + '</span> <b>' + esc(ev.signature || ev.category) + '</b><br><small>' + esc(ev.category || '') + ' (' + esc(ev.action || 'alert') + ')</small></td>' +
+                '<td><code>' + esc(ev.src_ip || '?') + '</code> &rarr; <code>' + esc(ev.dst_ip || '?') + '</code></td>' +
+                '<td>' + (ev.src_ip ? '<button type="button" class="btn btn-default btn-xs" data-usn-ut-ignore="' + esc(ev.src_ip) + '">Ignore IP</button>' : '') + '</td></tr>';
+        }).join('');
+
+        return '<div class="usn-ut-kpis">' +
+            '  <div class="usn-ut-kpi"><small>Active Alerts</small><b>' + esc(allEvs.length) + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>Noise Suppressed</small><b>' + esc(tData.ignored_count || 0) + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>OPNsense IDS (Suricata)</small><b>' + esc(tData.ids_enabled ? 'Active' : 'Off / No Log') + '</b></div>' +
+            '  <div class="usn-ut-kpi"><small>Top Attacker IPs</small><b>' + esc(atks.length) + '</b></div>' +
+            '</div>' +
+            '<div class="usn-mcard-item">' +
+            '  <div class="usn-mcard-head"><b>Threat Filters &amp; Noise Suppression</b>' +
+            '  <button type="button" class="btn btn-primary btn-xs" data-usn-ut="threat-save">Save Filters</button></div>' +
+            '  <div class="usn-grid-2">' +
+            '    <div class="form-group"><label>Live Search Alerts</label><input id="usn-ut-tquery" data-usn-ut-tquery type="text" class="form-control input-sm" value="' + esc(S.threatQuery || '') + '" placeholder="Signature, IP, category..."></div>' +
+            '    <div class="form-group"><label>Min Severity</label><select id="usn-ut-tminsev" class="form-control input-sm">' +
+            '      <option value="1"' + (Number(tData.min_severity) <= 1 ? ' selected' : '') + '>All Severities (1+)</option>' +
+            '      <option value="2"' + (Number(tData.min_severity) === 2 ? ' selected' : '') + '>Medium &amp; High (2+)</option>' +
+            '      <option value="3"' + (Number(tData.min_severity) >= 3 ? ' selected' : '') + '>High Only (3)</option></select></div>' +
+            '  </div>' +
+            '  <div class="form-group"><label>Ignore IPs / CIDRs (comma-separated)</label><input id="usn-ut-tignore" type="text" class="form-control input-sm" value="' + esc((tData.ignore_ips || []).join(', ')) + '" placeholder="e.g. 192.168.1.50, 10.0.0.0/24"></div>' +
+            '</div>' +
+            (atks.length || cats.length ? '<div class="usn-mcard-item"><b>Top Attackers &amp; Categories</b><div class="usn-band-chips">' +
+                atks.map(function (a) { return '<span class="usn-sig-pill is-warn">' + esc(a.ip + ' (' + a.count + ')') + '</span>'; }).join('') +
+                cats.map(function (ct) { return '<span class="usn-sig-pill">' + esc(ct.name + ': ' + ct.count) + '</span>'; }).join('') +
+                '</div></div>' : '') +
+            '<div class="usn-mcard-item"><b>Unified IPS / IDS Feed (' + filtered.length + ')</b>' +
+            (filtered.length ? '<table class="usn-ut-tbl"><thead><tr><th>Time</th><th>Threat Signature</th><th>Flow</th><th></th></tr></thead><tbody>' + evRows + '</tbody></table>' :
+                '<p class="usn-pop-empty">No matching security events detected across OPNsense Suricata IDS or UniFi IPS.</p>') +
+            '</div>';
+    }
+
+    function renderUtArrest(aData) {
+        var matrix = Array.isArray(aData.matrix) ? aData.matrix : [];
+        var arrested = aData.arrested || {};
+        var netOpts = matrix.map(function (nx) {
+            return '<option value="' + esc(nx.id) + '" data-cidr="' + esc(nx.cidr || '') + '">' + esc(nx.name + (nx.vlan ? ' (VLAN ' + nx.vlan + ')' : '') + ' — ' + (nx.cidr || nx.ifname)) + '</option>';
+        }).join('');
+
+        var clientOpts = Object.keys(S.devices).map(function (mk) { return S.devices[mk]; })
+            .filter(function (dv) { return dv && iconKey(dv) !== 'firewall' && iconKey(dv) !== 'ap'; })
+            .sort(function (da, db) { return label(da).localeCompare(label(db)); })
+            .map(function (dv) {
+                var ipV = (dv.ips && dv.ips[0]) || '';
+                var sel = S.toolkitTargetMac === dv.mac ? ' selected' : '';
+                return '<option value="' + esc(dv.mac) + '" data-ip="' + esc(ipV) + '"' + sel + '>' + esc(label(dv) + (ipV ? ' (' + ipV + ')' : '') + ' — ' + dv.mac) + '</option>';
+            }).join('');
+
+        var matrixRows = matrix.map(function (nx) {
+            var ssids = (nx.wlans || []).map(function (w) {
+                return w.name + (w.is_guest ? ' [Guest]' : '') + (w.l2_isolation ? ' [Isolated]' : '');
+            }).join(', ') || 'Wired / Shared';
+            var lk = nx.dns_lock && nx.dns_lock.enabled;
+            return '<tr><td><b>' + esc(nx.name) + '</b><br><small>' + esc(nx.cidr || nx.ifname) + (nx.vlan ? ' · VLAN ' + nx.vlan : '') + '</small></td>' +
+                '<td>' + esc(ssids) + '</td>' +
+                '<td>' + (lk ? '<span class="usn-ut-sev is-ok">DNS &rarr; ' + esc(nx.dns_lock.dns_ip) + '</span>' : '<span class="usn-ut-sev">Standard</span>') + '</td></tr>';
+        }).join('');
+
+        var arrestedRows = Object.keys(arrested).map(function (mk) {
+            var inf = arrested[mk];
+            var dv = S.devices[mk];
+            return '<div class="usn-rf-item is-warn">' +
+                '<div><b>' + esc((dv && label(dv)) || mk) + '</b> <span class="usn-ut-sev is-crit">' + esc(inf.mode) + '</span>' +
+                '<div><small>' + esc(mk + (inf.ip ? ' · ' + inf.ip : '') + (inf.note ? ' · ' + inf.note : '')) + '</small></div></div>' +
+                '<button type="button" class="btn btn-default btn-xs" data-usn-ut-release="' + esc(mk) + '" data-usn-ut-rip="' + esc(inf.ip || '') + '">Release</button></div>';
+        }).join('');
+
+        var dry = S.toolkitDryRun;
+        var dryHtml = dry ? ('<div class="usn-ut-plan"><b>[HouseArrest] Dry-Run Preview:</b><ul>' +
+            (dry.steps || []).map(function (stLine) { return '<li>' + esc(stLine) + '</li>'; }).join('') + '</ul>' +
+            ((dry.pf_rules && dry.pf_rules.length) ? '<pre>' + esc(dry.pf_rules.join('\n')) + '</pre>' : '') + '</div>') : '';
+
+        return '<div class="usn-mcard-item"><b>Networks, VLANs &amp; Wi-Fi Audit Matrix</b>' +
+            (matrix.length ? '<table class="usn-ut-tbl"><thead><tr><th>Network / Subnet</th><th>Attached Wi-Fi SSIDs</th><th>DNS Lockdown</th></tr></thead><tbody>' + matrixRows + '</tbody></table>' :
+                '<p class="usn-pop-empty">No internal networks detected in configuration.</p>') +
+            '</div>' +
+            '<div class="usn-mcard-item">' +
+            '  <div class="usn-mcard-head"><b>DNS Lockdown (Enforce Pi-hole / AdGuard / Unbound)</b>' +
+            '  <span class="usn-onboard-acts">' +
+            '    <button type="button" class="btn btn-default btn-xs" data-usn-ut="dns-dry">Dry-Run</button>' +
+            '    <button type="button" class="btn btn-primary btn-xs" data-usn-ut="dns-apply">Apply DNS Lock</button>' +
+            '    <button type="button" class="btn btn-default btn-xs" data-usn-ut="dns-clear">Remove Lock</button></span></div>' +
+            '  <div class="usn-grid-2">' +
+            '    <div class="form-group"><label>Network / VLAN</label><select id="usn-ut-dnet" class="form-control input-sm">' + (netOpts || '<option value="lan" data-cidr="192.168.1.0/24">LAN</option>') + '</select></div>' +
+            '    <div class="form-group"><label>Allowed DNS Server IP</label><input id="usn-ut-ddns" type="text" class="form-control input-sm" value="192.168.1.1" placeholder="e.g. 192.168.1.1"></div>' +
+            '  </div>' +
+            '  <label class="usn-switch"><input type="checkbox" id="usn-ut-ddot" checked> <span>Block external Port 53 bypass &amp; DNS-over-TLS (TCP/853)</span></label>' +
+            '</div>' +
+            '<div class="usn-mcard-item">' +
+            '  <div class="usn-mcard-head"><b>Device Quarantine &amp; Isolation Presets</b>' +
+            '  <span class="usn-onboard-acts">' +
+            '    <button type="button" class="btn btn-default btn-xs" data-usn-ut="arrest-dry">Dry-Run</button>' +
+            '    <button type="button" class="btn btn-danger btn-xs" data-usn-ut="arrest-apply">Apply House Arrest</button></span></div>' +
+            '  <div class="usn-grid-2">' +
+            '    <div class="form-group"><label>Target Device</label><select id="usn-ut-amac" class="form-control input-sm">' + (clientOpts || '<option value="">No client devices</option>') + '</select></div>' +
+            '    <div class="form-group"><label>Isolation Preset</label><select id="usn-ut-amode" class="form-control input-sm">' +
+            '      <option value="quarantine">Full Quarantine (Block Wi-Fi + All Traffic)</option>' +
+            '      <option value="internet_only">Internet Only (Isolate from LAN)</option>' +
+            '      <option value="lan_only">LAN Only (Block Internet Egress)</option>' +
+            '      <option value="release">Release House Arrest</option></select></div>' +
+            '  </div>' +
+            '  <div class="form-group"><label>Marker Note</label><input id="usn-ut-anote" type="text" class="form-control input-sm" placeholder="Optional reason (tagged [HouseArrest])"></div>' +
+            dryHtml +
+            '</div>' +
+            '<div class="usn-mcard-item"><b>Active [HouseArrest] Isolations (' + Object.keys(arrested).length + ')</b>' +
+            (arrestedRows || '<p class="usn-pop-empty">No devices currently under House Arrest.</p>') + '</div>';
+    }
+
+    function renderUiToolkitModal() {
+        var el = unifiModalEl();
+        var td = S.toolkitData;
+        if (!el || !td) {
+            return;
+        }
+        var tab = S.toolkitTab || 'pulse';
+        var nav = '<nav class="usn-mtabs">' +
+            [['pulse', 'Network Pulse'], ['stalker', 'Wi-Fi Stalker'], ['threats', 'Threat Watch'], ['arrest', 'House Arrest']].map(function (tb) {
+                return '<button type="button" class="usn-mtab' + (tab === tb[0] ? ' is-active' : '') + '" data-usn-uttab="' + tb[0] + '">' + esc(tb[1]) + '</button>';
+            }).join('') + '</nav>';
+        var body = tab === 'pulse' ? renderUtPulse(td.pulse || {}) :
+            tab === 'stalker' ? renderUtStalker(td.stalker || {}) :
+            tab === 'threats' ? renderUtThreats(td.threats || {}) :
+            renderUtArrest(td.house_arrest || {});
+
+        el.innerHTML = '<div class="usn-modal-card is-wide">' +
+            '<header class="usn-modal-head"><span><i class="fa fa-toolbox" aria-hidden="true"></i> <b>UniSense UI Toolkit</b> <small class="usn-hint-inline">(Pulse · Stalker · Threat Watch · House Arrest)</small></span>' +
+            '<button type="button" class="usn-p-close" data-usn-umodal="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' +
+            nav +
+            '<div class="usn-modal-body">' + body + '<div class="usn-dialog-msg" data-usn-umodal="msg" role="alert"></div></div>' +
+            '<footer class="usn-modal-foot"><button type="button" class="btn btn-default" data-usn-ut="refresh"><i class="fa fa-arrows-rotate"></i> Refresh Toolkit</button>' +
+            '<button type="button" class="btn btn-default" data-usn-umodal="close">Close</button></footer></div>';
+    }
+
+    function openUiToolkitModal(tab) {
+        var el = unifiModalEl();
+        if (!el) {
+            return;
+        }
+        S.toolkitTab = tab || S.toolkitTab || 'pulse';
+        el.hidden = false;
+        el.innerHTML = '<div class="usn-modal-card is-wide"><div class="usn-loading"><i class="fa fa-spinner fa-pulse"></i></div></div>';
+        fetchJson('/api/unisense/networkmap/toolkit', 20000).then(function (res) {
+            S.toolkitData = res && res.ok ? res : { ok: false, pulse: { unifi_error: (res && res.error) || 'Could not load UI Toolkit telemetry.' }, stalker: {}, threats: {}, house_arrest: {} };
+            renderUiToolkitModal();
+        });
+    }
+
+    function toolkitCsvExport() {
+        var hist = (S.toolkitData && S.toolkitData.stalker && S.toolkitData.stalker.history) || [];
+        var csvLines = ['timestamp,event,mac,name,ap_name,prev_ap,signal,band,essid'].concat(hist.map(function (ev) {
+            return [ev.ts, ev.type, ev.mac, ev.name, ev.ap_name, ev.prev_ap, ev.signal, ev.band, ev.essid].map(function (v) {
+                return '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"';
+            }).join(',');
+        }));
+        var blob = new window.Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8' });
+        var url = window.URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'wifi-stalker-history.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+    }
+
     function bindUnifiModal() {
         var el = unifiModalEl();
         if (!el) {
@@ -5744,6 +6092,120 @@
             if (mtab) {
                 S.manageTab = mtab.getAttribute('data-usn-umtab');
                 renderUnifiManageModal();
+                return;
+            }
+            var uttab = e.target.closest ? e.target.closest('[data-usn-uttab]') : null;
+            if (uttab) {
+                S.toolkitTab = uttab.getAttribute('data-usn-uttab');
+                renderUiToolkitModal();
+                return;
+            }
+            var utIgnore = e.target.closest ? e.target.closest('[data-usn-ut-ignore]') : null;
+            if (utIgnore) {
+                var igIp = utIgnore.getAttribute('data-usn-ut-ignore');
+                var curIg = ((S.toolkitData && S.toolkitData.threats && S.toolkitData.threats.ignore_ips) || []).slice();
+                if (curIg.indexOf(igIp) === -1) { curIg.push(igIp); }
+                postJson('/api/unisense/networkmap/toolkit_cmd', { op: 'threat_filter_save', ignore_ips: curIg, min_severity: (S.toolkitData && S.toolkitData.threats && S.toolkitData.threats.min_severity) || 1 }).then(function () {
+                    openUiToolkitModal('threats');
+                });
+                return;
+            }
+            var utUntrack = e.target.closest ? e.target.closest('[data-usn-ut-untrack]') : null;
+            if (utUntrack) {
+                postJson('/api/unisense/networkmap/toolkit_cmd', { op: 'stalk_remove', mac: utUntrack.getAttribute('data-usn-ut-untrack') }).then(function () {
+                    openUiToolkitModal('stalker');
+                });
+                return;
+            }
+            var utRelease = e.target.closest ? e.target.closest('[data-usn-ut-release]') : null;
+            if (utRelease) {
+                postJson('/api/unisense/networkmap/toolkit_cmd', { op: 'house_arrest', mode: 'release', mac: utRelease.getAttribute('data-usn-ut-release'), ip: utRelease.getAttribute('data-usn-ut-rip') || '' }).then(function () {
+                    openUiToolkitModal('arrest');
+                    refresh(true);
+                });
+                return;
+            }
+            var utActBtn = e.target.closest ? e.target.closest('[data-usn-ut]') : null;
+            if (utActBtn) {
+                var utAct = utActBtn.getAttribute('data-usn-ut');
+                var utMsg = el.querySelector('[data-usn-umodal="msg"]');
+                var showUtMsg = function (txt, okFlag) {
+                    if (utMsg) { utMsg.textContent = txt; utMsg.classList.toggle('is-ok', !!okFlag); }
+                };
+                if (utAct === 'refresh') {
+                    openUiToolkitModal(S.toolkitTab);
+                } else if (utAct === 'copy-debug') {
+                    var dbg = JSON.stringify({ pulse: S.toolkitData && S.toolkitData.pulse, threats: S.toolkitData && S.toolkitData.threats ? { raw: S.toolkitData.threats.raw_count, ids_enabled: S.toolkitData.threats.ids_enabled } : {} }, null, 2);
+                    copyText(dbg).then(function (okCopy) { showUtMsg(okCopy ? 'Debug snapshot copied to clipboard.' : 'Copy failed.', okCopy); });
+                } else if (utAct === 'stalk-csv') {
+                    toolkitCsvExport();
+                    showUtMsg('Exported Wi-Fi Stalker CSV log.', true);
+                } else if (utAct === 'stalk-add') {
+                    var sMac = String((el.querySelector('#usn-ut-smac-inp') || {}).value || '').trim() || String((el.querySelector('#usn-ut-smac-sel') || {}).value || '').trim();
+                    postJson('/api/unisense/networkmap/toolkit_cmd', { op: 'stalk_add', mac: sMac }).then(function (res) {
+                        showUtMsg((res && res.ok) ? ('Tracking ' + sMac) : ((res && res.error) || 'Invalid MAC address.'), !!(res && res.ok));
+                        if (res && res.ok) { openUiToolkitModal('stalker'); }
+                    });
+                } else if (utAct === 'stalk-clear') {
+                    postJson('/api/unisense/networkmap/toolkit_cmd', { op: 'stalk_clear' }).then(function () { openUiToolkitModal('stalker'); });
+                } else if (utAct === 'webhook-save' || utAct === 'webhook-test') {
+                    var whEvList = [];
+                    el.querySelectorAll('[data-usn-ut-whev]:checked').forEach(function (chk) { whEvList.push(chk.getAttribute('data-usn-ut-whev')); });
+                    postJson('/api/unisense/networkmap/toolkit_cmd', {
+                        op: utAct === 'webhook-test' ? 'webhook_test' : 'webhook_save',
+                        url: String((el.querySelector('#usn-ut-whurl') || {}).value || '').trim(),
+                        format: String((el.querySelector('#usn-ut-whfmt') || {}).value || 'generic'),
+                        events: whEvList
+                    }).then(function (res) {
+                        showUtMsg((res && res.ok) ? (utAct === 'webhook-test' ? 'Webhook test delivered!' : 'Webhook configuration saved.') : ((res && (res.error || res.reason)) || 'Webhook action failed.'), !!(res && res.ok));
+                    });
+                } else if (utAct === 'threat-save') {
+                    postJson('/api/unisense/networkmap/toolkit_cmd', {
+                        op: 'threat_filter_save',
+                        ignore_ips: String((el.querySelector('#usn-ut-tignore') || {}).value || ''),
+                        min_severity: parseInt((el.querySelector('#usn-ut-tminsev') || {}).value, 10) || 1
+                    }).then(function (res) {
+                        showUtMsg((res && res.ok) ? 'Threat Watch filters saved.' : ((res && res.error) || 'Could not save filters.'), !!(res && res.ok));
+                        if (res && res.ok) { openUiToolkitModal('threats'); }
+                    });
+                } else if (utAct === 'dns-dry' || utAct === 'dns-apply' || utAct === 'dns-clear') {
+                    var dnetEl = el.querySelector('#usn-ut-dnet');
+                    var dopt = dnetEl && dnetEl.options[dnetEl.selectedIndex];
+                    postJson('/api/unisense/networkmap/toolkit_cmd', {
+                        op: 'dns_lockdown',
+                        network: dnetEl ? dnetEl.value : 'lan',
+                        cidr: dopt ? dopt.getAttribute('data-cidr') : '',
+                        dns_ip: String((el.querySelector('#usn-ut-ddns') || {}).value || '').trim(),
+                        block_dot: !!(el.querySelector('#usn-ut-ddot') && el.querySelector('#usn-ut-ddot').checked),
+                        enabled: utAct !== 'dns-clear',
+                        dry_run: utAct === 'dns-dry'
+                    }).then(function (res) {
+                        if (res && res.ok && utAct === 'dns-dry') { S.toolkitDryRun = res; renderUiToolkitModal(); }
+                        else {
+                            S.toolkitDryRun = null;
+                            showUtMsg((res && res.ok) ? (utAct === 'dns-clear' ? 'Removed DNS lock.' : 'Applied [HouseArrest] DNS lock.') : ((res && res.error) || 'DNS lockdown failed.'), !!(res && res.ok));
+                            if (res && res.ok) { openUiToolkitModal('arrest'); }
+                        }
+                    });
+                } else if (utAct === 'arrest-dry' || utAct === 'arrest-apply') {
+                    var amacEl = el.querySelector('#usn-ut-amac');
+                    var aopt = amacEl && amacEl.options[amacEl.selectedIndex];
+                    postJson('/api/unisense/networkmap/toolkit_cmd', {
+                        op: 'house_arrest',
+                        mac: amacEl ? amacEl.value : '',
+                        ip: aopt ? aopt.getAttribute('data-ip') : '',
+                        mode: String((el.querySelector('#usn-ut-amode') || {}).value || 'quarantine'),
+                        note: String((el.querySelector('#usn-ut-anote') || {}).value || '').trim(),
+                        dry_run: utAct === 'arrest-dry'
+                    }).then(function (res) {
+                        if (res && res.ok && utAct === 'arrest-dry') { S.toolkitDryRun = res; renderUiToolkitModal(); }
+                        else {
+                            S.toolkitDryRun = null;
+                            showUtMsg((res && res.ok) ? 'Applied [HouseArrest] policy.' : ((res && res.error) || 'House Arrest policy failed.'), !!(res && res.ok));
+                            if (res && res.ok) { openUiToolkitModal('arrest'); refresh(true); }
+                        }
+                    });
+                }
                 return;
             }
             var muact = e.target.closest ? e.target.closest('[data-usn-uact]') : null;
@@ -6095,6 +6557,14 @@
                 closeUnifiModal();
             }
         });
+        el.addEventListener('input', function (e) {
+            if (e.target && e.target.hasAttribute('data-usn-ut-tquery')) {
+                S.threatQuery = e.target.value;
+                renderUiToolkitModal();
+                var fq = el.querySelector('[data-usn-ut-tquery]');
+                if (fq) { fq.focus(); fq.setSelectionRange(fq.value.length, fq.value.length); }
+            }
+        });
     }
 
     /* ---------------------------------------------------------- lifecycle */
@@ -6139,8 +6609,11 @@
         renderShell();
         refresh(false);   /* starts live traffic once the interfaces are known */
         inetStart();
-        if (window.location && window.location.hash === '#umanage') {
+        var hsh = window.location ? window.location.hash : '';
+        if (hsh === '#umanage') {
             openUnifiManageModal('ssids');
+        } else if (hsh === '#toolkit' || hsh === '#pulse' || hsh === '#stalker' || hsh === '#threats' || hsh === '#arrest') {
+            openUiToolkitModal(hsh === '#toolkit' ? 'pulse' : hsh.slice(1));
         }
     }
 

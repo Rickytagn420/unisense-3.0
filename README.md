@@ -65,6 +65,14 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
     <td align="center"><sub><b>Global Ctrl+K Command Palette: jump to any setting, client or AP</b></sub></td>
   </tr>
   <tr>
+    <td width="50%"><img src="docs/screenshots/networkmap-floorplan.png" alt="Interactive RF Floorplan with pan, zoom, and concentric AP coverage rings"></td>
+    <td width="50%"><img src="docs/screenshots/ui-toolkit.png" alt="UniSense UI Toolkit: Network Pulse, Wi-Fi Stalker, Threat Watch &amp; House Arrest"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Interactive RF Floorplan: concentric AP coverage, live SVG links, zoom &amp; pan</b></sub></td>
+    <td align="center"><sub><b>UI Toolkit: Network Pulse, Wi-Fi Stalker, Threat Watch &amp; House Arrest</b></sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/screenshots/trafficmap-dark.png" alt="Traffic Map"></td>
     <td width="50%"><img src="docs/screenshots/trafficmap-light.png" alt="Traffic Map, top 20 countries"></td>
   </tr>

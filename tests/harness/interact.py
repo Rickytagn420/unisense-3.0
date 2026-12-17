@@ -1785,6 +1785,18 @@ def main():
         pg.click('[data-usn="uevents"]'); pg.wait_for_timeout(300)
         check('roamed to Hallway U6-Pro' in pg.inner_text('[data-usn="unifi-modal"]'), 'UniFi: recent events modal shows events')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        pg.click('[data-usn="toolkit"]'); pg.wait_for_timeout(300)
+        check('Hallway U6-Pro' in pg.inner_text('[data-usn="unifi-modal"]') and 'opnsense.home.arpa' in pg.inner_text('[data-usn="unifi-modal"]'),
+              'UI Toolkit: Network Pulse displays OPNsense host, subsystem health, and UniFi AP telemetry')
+        pg.click('[data-usn-uttab="stalker"]'); pg.wait_for_timeout(150)
+        check('Pixel-9' in pg.inner_text('[data-usn="unifi-modal"]') and 'Office U6-Mesh -> Hallway U6-Pro' in pg.inner_text('[data-usn="unifi-modal"]'),
+              'UI Toolkit: Wi-Fi Stalker shows tracked client dwell, 24h presence, and roaming history')
+        pg.click('[data-usn-uttab="threats"]'); pg.wait_for_timeout(150)
+        check('ET SCAN Nmap' in pg.inner_text('[data-usn="unifi-modal"]'), 'UI Toolkit: Threat Watch shows Suricata + UniFi IPS events')
+        pg.click('[data-usn-uttab="arrest"]'); pg.wait_for_timeout(150)
+        pg.click('[data-usn-ut="arrest-dry"]'); pg.wait_for_timeout(250)
+        check('[HouseArrest]' in pg.inner_text('[data-usn="unifi-modal"]'), 'UI Toolkit: House Arrest Dry-Run previews [HouseArrest] rules cleanly')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
         pg.locator('[data-mac="24:62:ab:00:00:01"]').dispatch_event('click'); pg.wait_for_timeout(300)
         panel_txt = pg.inner_text('.usn-panel')
         check('On AP for' in panel_txt and 'Garage AP' in panel_txt and pg.locator('[data-usn-uact="reconnect"]').count() == 1,

@@ -496,6 +496,62 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True, 'wlans': [], 'devices': [], 'site_settings': {}})
         if name == 'unifi_cmd':
             return self._json({'ok': True, 'op': body.get('op', ''), 'result': {'updated': 1, 'upgrading': []}})
+        if name == 'toolkit':
+            now_t = int(time.time())
+            return self._json({
+                'ok': True,
+                'pulse': {
+                    'system': {'hostname': 'opnsense.home.arpa', 'opnsense_version': '26.1', 'cpu_pct': 14.2, 'ram_pct': 38.5, 'uptime_sec': 1084320},
+                    'controller': {'url': 'https://192.168.1.50:1443', 'flavor': 'unifi-os', 'name': 'UOS Server', 'site': 'default'},
+                    'unifi_connected': True, 'unifi_error': '',
+                    'health': [
+                        {'subsystem': 'WAN', 'status': 'ok', 'wan_ip': '203.0.113.14', 'isp_name': 'Fiber ISP', 'latency': 6},
+                        {'subsystem': 'LAN', 'status': 'ok', 'num_user': 7},
+                        {'subsystem': 'WLAN', 'status': 'ok', 'num_user': 3, 'num_ap': 2},
+                        {'subsystem': 'VPN', 'status': 'ok', 'remote_user_num_active': 1},
+                    ],
+                    'devices': [
+                        {'mac': 'b4:fb:e4:12:34:56', 'name': 'Hallway U6-Pro', 'model': 'U6-Pro', 'kind': 'ap', 'online': True, 'version': '6.6.77', 'radios': [{'band': '2.4G', 'channel': 6, 'cu': 24}, {'band': '5G', 'channel': 36, 'cu': 16}]},
+                        {'mac': 'b4:fb:e4:99:88:77', 'name': 'Office U6-Mesh', 'model': 'U6-Mesh', 'kind': 'ap', 'online': True, 'version': '6.6.77', 'radios': [{'band': '5G', 'channel': 149, 'cu': 11}]},
+                    ],
+                    'counts': {'wired': 7, 'wifi': 3, 'aps': 2, 'switches': 0, 'networks': 3},
+                },
+                'stalker': {
+                    'tracked': [{
+                        'mac': '3c:5a:b4:77:88:99', 'name': 'Pixel-9', 'online': True, 'blocked': False, 'ip': '192.168.1.31',
+                        'ap_name': 'Hallway U6-Pro', 'signal': -52, 'band': '5G', 'essid': 'HomeWiFi',
+                        'dwell': {'Hallway U6-Pro': 14400, 'Office U6-Mesh': 1800}, 'favorite_ap': 'Hallway U6-Pro',
+                        'presence': [1, 0, 0, 0, 0, 0, 2, 4, 6, 8, 8, 7, 6, 6, 5, 7, 8, 9, 8, 6, 5, 4, 2, 1],
+                    }],
+                    'history': [
+                        {'ts': now_t - 300, 'type': 'roam', 'mac': '3c:5a:b4:77:88:99', 'name': 'Pixel-9', 'ap_name': 'Hallway U6-Pro', 'prev_ap': 'Office U6-Mesh', 'signal': -52, 'band': '5G', 'essid': 'HomeWiFi'},
+                        {'ts': now_t - 1800, 'type': 'connect', 'mac': '3c:5a:b4:77:88:99', 'name': 'Pixel-9', 'ap_name': 'Office U6-Mesh', 'prev_ap': '', 'signal': -59, 'band': '5G', 'essid': 'HomeWiFi'},
+                    ],
+                    'webhooks': {'url': 'https://hooks.slack.com/services/T000/B000/XXX', 'format': 'slack', 'events': ['connect', 'roam', 'disconnect']},
+                },
+                'threats': {
+                    'ids_enabled': True, 'raw_count': 2, 'ignored_count': 0, 'min_severity': 1, 'ignore_ips': [],
+                    'events': [
+                        {'ts': now_t - 120, 'source': 'OPNsense IDS', 'severity': 3, 'category': 'Attempted Information Leak', 'signature': 'ET SCAN Nmap Scripting Engine', 'action': 'blocked', 'src_ip': '45.33.32.156', 'dst_ip': '203.0.113.14'},
+                        {'ts': now_t - 640, 'source': 'UniFi IPS', 'severity': 2, 'category': 'Potential Corporate Privacy Violation', 'signature': 'ET POLICY Outbound SSDP Scan', 'action': 'alert', 'src_ip': '192.168.20.11', 'dst_ip': '239.255.255.250'},
+                    ],
+                    'top_attackers': [{'ip': '45.33.32.156', 'count': 1}, {'ip': '192.168.20.11', 'count': 1}],
+                    'categories': [{'name': 'Attempted Information Leak', 'count': 1}, {'name': 'Privacy Violation', 'count': 1}],
+                },
+                'house_arrest': {
+                    'matrix': [
+                        {'id': 'lan', 'name': 'LAN', 'ifname': 'igc1', 'cidr': '192.168.1.1/24', 'vlan': None, 'wlans': [{'name': 'HomeWiFi', 'is_guest': False, 'l2_isolation': False}], 'dns_lock': {'enabled': True, 'dns_ip': '192.168.1.1'}},
+                        {'id': 'opt1', 'name': 'IOT', 'ifname': 'igc1_vlan20', 'cidr': '192.168.20.1/24', 'vlan': 20, 'wlans': [{'name': 'IoT', 'is_guest': True, 'l2_isolation': True}], 'dns_lock': {'enabled': True, 'dns_ip': '192.168.1.1'}},
+                    ],
+                    'arrested': {'24:62:ab:00:00:01': {'mode': 'internet_only', 'ip': '192.168.20.11', 'note': 'IoT Camera Isolation'}},
+                    'dns_lockdowns': {'opt1': {'enabled': True, 'dns_ip': '192.168.1.1'}},
+                },
+            })
+        if name == 'toolkit_cmd':
+            op = body.get('op', '')
+            if body.get('dry_run'):
+                return self._json({'ok': True, 'dry_run': True, 'steps': ['[HouseArrest] Preview: block drop quick from 192.168.20.11 to RFC1918'], 'pf_rules': ['block drop quick from 192.168.20.11 to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } label "[HouseArrest] 24:62:ab:00:00:01"']})
+            return self._json({'ok': True, 'op': op, 'sent': True})
         if name == 'device_flows':
             return self._json({'ok': True, 'conns': [
                 {'proto': 'tcp', 'remote': '142.250.72.14', 'rport': '443', 'service': 'HTTPS', 'cc': 'US', 'org': 'GOOGLE', 'in_bps': 48000, 'out_bps': 8000, 'flag': ''}
