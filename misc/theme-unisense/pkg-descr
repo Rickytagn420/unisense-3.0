@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.22.1
+
+* Sidebar: UniFi OS-style line icons without coloured boxes; sub-pages
+  without icons
+
 1.22
 
 * Shield: blocks by other firewall tables (Q-Feeds, CrowdSec, aliases) in
