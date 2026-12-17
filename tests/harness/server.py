@@ -829,7 +829,13 @@ class Handler(SimpleHTTPRequestHandler):
     # ---- Privacy (scripts/unisense/privacy.py output) ----
     PV = {'provider': __import__('os').environ.get('PV_PROVIDER', 'unbound'), 'level': 'balanced', 'extras': ['scams'], 'gaming': True, 'allow': ['gigabyte.com'],
           'block': ['tiktok.com'], 'agh_url': '', 'agh_user': '', 'agh_pass': False, 'redirect': True, 'dot': False,
-          'interfaces': ['lan'], 'protection': True, 'bp_enabled': True, 'bp_address': '198.18.0.80', 'bp_ca': ''}
+          'interfaces': ['lan'], 'protection': True, 'bp_enabled': True, 'bp_address': '198.18.0.80', 'bp_ca': '',
+          'services': ['tiktok'], 'safesearch': False}
+    PV_SERVICES = [('tiktok', 'TikTok', 'social'), ('instagram', 'Instagram', 'social'), ('facebook', 'Facebook', 'social'),
+                   ('snapchat', 'Snapchat', 'social'), ('twitter', 'X (Twitter)', 'social'), ('reddit', 'Reddit', 'social'),
+                   ('pinterest', 'Pinterest', 'social'), ('whatsapp', 'WhatsApp', 'messaging'), ('telegram', 'Telegram', 'messaging'),
+                   ('youtube', 'YouTube', 'video'), ('netflix', 'Netflix', 'video'), ('disneyplus', 'Disney+', 'video'),
+                   ('twitch', 'Twitch', 'video'), ('roblox', 'Roblox', 'games'), ('chatgpt', 'ChatGPT', 'ai')]
 
     def pv_settings(self):
         return {k: v for k, v in self.PV.items() if k != 'protection'}
@@ -842,7 +848,8 @@ class Handler(SimpleHTTPRequestHandler):
                 'extras': ['scams', 'popups', 'gambling', 'social', 'adult', 'bypass'], 'gaming': ['xboxlive.com'],
                 'interfaces': [{'name': 'lan', 'descr': 'LAN'}, {'name': 'opt1', 'descr': 'IoT'}, {'name': 'opt2', 'descr': 'Guest'}],
                 'redirect': True, 'unbound': True, 'policies': 1, 'domain': 'lan.internal',
-                'cas': [{'refid': '6a1b2c3d4e5f6', 'descr': 'x1wall CA'}]}})
+                'cas': [{'refid': '6a1b2c3d4e5f6', 'descr': 'x1wall CA'}], 'safesearch_core': False,
+                'services': [{'id': i, 'name': n, 'group': g, 'domains': 6} for i, n, g in self.PV_SERVICES]}})
         if action == 'blockpage':
             return self._json({'ok': True, 'running': pv['bp_enabled'], 'https': bool(pv['bp_ca']), 'address': pv['bp_address']})
         if action == 'summary':
@@ -893,13 +900,16 @@ class Handler(SimpleHTTPRequestHandler):
         body = self.sh_body()
         if action == 'set':
             for k, v in (body.get('privacy') or {}).items():
-                if k in ('gaming', 'redirect', 'dot', 'bp_enabled'):
+                if k in ('gaming', 'redirect', 'dot', 'bp_enabled', 'safesearch'):
                     pv[k] = str(v) in ('1', 'true', 'True')
                 elif k == 'agh_pass':
                     pv[k] = bool(v)
                 else:
                     pv[k] = v
-            return self._json({'result': 'saved', 'settings': self.pv_settings(), 'applied': ['dnsbl']})
+            out = {'result': 'saved', 'settings': self.pv_settings(), 'applied': ['dnsbl']}
+            if pv['provider'] == 'adguard' and ('services' in (body.get('privacy') or {}) or 'safesearch' in (body.get('privacy') or {})):
+                out['adguard'] = {'ok': True, 'services': pv['services']}
+            return self._json(out)
         if action == 'domain':
             dmn, act = body.get('domain'), body.get('action')
             pv['allow'] = [x for x in pv['allow'] if x != dmn]

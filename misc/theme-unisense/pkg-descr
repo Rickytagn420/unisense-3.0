@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.23.0
+
+* Privacy: blocked services (one switch per app) and Safe Search, built in
+  or with AdGuard Home; the query log can show one device
+
 1.22.1
 
 * Sidebar: UniFi OS-style line icons without coloured boxes; sub-pages

@@ -76,6 +76,25 @@ class Privacy extends BaseModel
         'connectivitycheck.samsung.com', 'connect.rom.miui.com', 'detectportal.firefox.com',
     ];
 
+    /* blocked services: id => [name, group, domains] (same list as scripts/unisense/privacy.py) */
+    const SERVICES = [
+        'tiktok' => ['TikTok', 'social', ['tiktok.com', 'tiktokv.com', 'tiktokv.us', 'tiktokv.eu', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'tiktokw.us', 'tiktokd.net', 'tiktokd.org', 'musical.ly', 'muscdn.com', 'ibytedtos.com', 'ibyteimg.com', 'byteoversea.com', 'ttwstatic.com', 'tik-tokapi.com', 'byteimg.com', 'tiktokrow-cdn.com', 'ttlivecdn.com', 'bytedapm.com']],
+        'instagram' => ['Instagram', 'social', ['instagram.com', 'cdninstagram.com', 'instagr.am', 'ig.me', 'igcdn.com', 'igtv.com']],
+        'facebook' => ['Facebook', 'social', ['facebook.com', 'facebook.net', 'fb.com', 'fb.me', 'fbcdn.net', 'fbsbx.com', 'messenger.com', 'm.me']],
+        'snapchat' => ['Snapchat', 'social', ['snapchat.com', 'snap.com', 'sc-cdn.net', 'sc-static.net', 'snapkit.com', 'snap-dev.net', 'snapads.com', 'addlive.io']],
+        'twitter' => ['X (Twitter)', 'social', ['x.com', 'twitter.com', 'twimg.com', 't.co', 'twttr.com', 'twitter.co', 'periscope.tv', 'pscp.tv']],
+        'reddit' => ['Reddit', 'social', ['reddit.com', 'redd.it', 'redditmedia.com', 'redditstatic.com', 'reddituploads.com', 'redditspace.com']],
+        'pinterest' => ['Pinterest', 'social', ['pinterest.com', 'pinimg.com', 'pin.it', 'pinterest.co.uk', 'pinterest.com.au', 'pinterest.ca', 'pinterest.de', 'pinterest.fr']],
+        'whatsapp' => ['WhatsApp', 'messaging', ['whatsapp.com', 'whatsapp.net', 'wa.me', 'whatsapp.biz', 'whatsapp.org', 'whatsapp.tv']],
+        'telegram' => ['Telegram', 'messaging', ['telegram.org', 'telegram.me', 't.me', 'telegra.ph', 'telesco.pe', 'tdesktop.com', 'cdn-telegram.org', 'telegram-cdn.org', 'telegram.space']],
+        'youtube' => ['YouTube', 'video', ['youtube.com', 'youtu.be', 'ytimg.com', 'googlevideo.com', 'youtube-nocookie.com', 'youtubei.googleapis.com', 'youtube.googleapis.com', 'youtubekids.com', 'yt.be']],
+        'netflix' => ['Netflix', 'video', ['netflix.com', 'netflix.net', 'nflxext.com', 'nflximg.com', 'nflximg.net', 'nflxso.net', 'nflxvideo.net']],
+        'disneyplus' => ['Disney+', 'video', ['disneyplus.com', 'disney-plus.net', 'dssott.com', 'bamgrid.com', 'disneystreaming.com']],
+        'twitch' => ['Twitch', 'video', ['twitch.tv', 'ttvnw.net', 'jtvnw.net', 'twitchcdn.net', 'twitchsvc.net', 'ext-twitch.tv']],
+        'roblox' => ['Roblox', 'games', ['roblox.com', 'rbxcdn.com', 'rbx.com', 'robloxlabs.com', 'roblox.qq.com', 'rbxcdn.net', 'rbxinfra.com', 'rbxinfra.net', 'robloxcdn.com']],
+        'chatgpt' => ['ChatGPT', 'ai', ['chatgpt.com', 'openai.com', 'oaistatic.com', 'oaiusercontent.com', 'chat.com']],
+    ];
+
     const GAMING = [
         'xboxlive.com', 'xbox.com', 'playstation.com', 'playstation.net', 'sonyentertainmentnetwork.com',
         'steampowered.com', 'steamcommunity.com', 'steamserver.net', 'steamcontent.com', 'steamstatic.com',
@@ -84,6 +103,9 @@ class Privacy extends BaseModel
         'riotgames.com', 'battleye.com', 'easyanticheat.net', 'nintendo.net', 'nintendo.com',
         'discord.com', 'discord.gg', 'discord.media', 'discordapp.com', 'discordapp.net',
     ];
+
+    /* stands for "UniSense switched this on" in "managed", whose values are uuids */
+    const MARK = '00000000-0000-4000-8000-756e69736e73';
 
     public function managedIds()
     {
@@ -110,6 +132,50 @@ class Privacy extends BaseModel
      * websites approved for a while from Shield's unblock requests (Shield keeps and ends them)
      * @return string[]
      */
+    const SAFE_ENGINES = ['google', 'duckduckgo', 'bing', 'youtube'];
+
+    /**
+     * Unbound's own Safe Search: a switch up to 26.7, a list of search engines after.
+     * With $on: set it (all the usual engines); without: whether it is on.
+     */
+    public static function unboundSafeSearch($unbound, $on = null)
+    {
+        $g = $unbound->general;
+        $list = $g->safesearch_providers;
+        if ($list !== null) {
+            if ($on === null) {
+                return trim((string)$list) !== '';
+            }
+            $have = array_keys($list->getNodeData());
+            $list->setValue($on ? implode(',', array_intersect(self::SAFE_ENGINES, $have)) : '');
+        } elseif ($g->safesearch !== null) {
+            if ($on === null) {
+                return (string)$g->safesearch === '1';
+            }
+            $g->safesearch = $on ? '1' : '0';
+        }
+        return false;
+    }
+
+    /** your blocks and the blocked services' domains, as Unbound policy wildcards */
+    public function blockWildcards()
+    {
+        return implode(',', array_values(array_unique(array_merge(
+            array_map('strtolower', self::csv($this->block)), $this->serviceDomains()))));
+    }
+
+    /** the domains of the blocked services switched on */
+    public function serviceDomains()
+    {
+        $out = [];
+        foreach (self::csv($this->services) as $id) {
+            if (isset(self::SERVICES[$id])) {
+                $out = array_merge($out, self::SERVICES[$id][2]);
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
     public static function approvedDomains()
     {
         $dir = getenv('UNISENSE_SHIELD_DIR') ?: '/var/db/unisense/shield';
@@ -382,7 +448,8 @@ class Privacy extends BaseModel
                         'enabled' => count($list) ? '1' : '0',
                         'type' => implode(',', $codes),
                         'allowlists' => implode(',', $allow),
-                        'wildcards' => '',
+                        /* a device takes its profile's policy, not the home one: same blocks and services */
+                        'wildcards' => $this->blockWildcards(),
                         'source_nets' => implode(',', $list),
                         'description' => 'UniSense profile: ' . $p['name'] . ($prefix === 'prof6-' ? ' (IPv6)' : ''),
                         'address' => $this->blockPageWanted($remove) ? (string)$this->bp_address : '',
@@ -594,7 +661,7 @@ class Privacy extends BaseModel
                 'enabled' => $provider === 'unbound' ? '1' : '0',
                 'type' => implode(',', $this->listCodes($unbound)),
                 'allowlists' => implode(',', $allow),
-                'wildcards' => implode(',', array_map('strtolower', self::csv($this->block))),
+                'wildcards' => $this->blockWildcards(),
                 'description' => self::POLICY,
                 /* blocked names point at the block page (empty: Unbound's 0.0.0.0) */
                 'address' => $this->blockPageWanted($remove) ? (string)$this->bp_address : '',
@@ -614,6 +681,23 @@ class Privacy extends BaseModel
             }
         }
         $this->syncProfiles($remove, $provider, $ids, $res, $unbound);
+        /*
+         * Safe Search (built in): core's own switch in Unbound. UniSense only switches it off
+         * again when it was UniSense that switched it on.
+         */
+        $wantSafe = !$remove && $provider === 'unbound' && (string)$this->safesearch === '1';
+        $isOn = self::unboundSafeSearch($unbound);
+        if ($wantSafe && !$isOn) {
+            self::unboundSafeSearch($unbound, true);
+            $ids['safesearch'] = self::MARK;   // "managed" holds uuids: a fixed one marks it
+            $res['stats'] = true;              // a template change: Unbound restarts
+        } elseif (!$wantSafe && isset($ids['safesearch'])) {
+            if ($isOn) {
+                self::unboundSafeSearch($unbound, false);
+                $res['stats'] = true;
+            }
+            unset($ids['safesearch']);
+        }
         if ($provider === 'unbound' && (string)$unbound->general->stats !== '1') {
             /* the dashboard reads Unbound's own query statistics */
             $unbound->general->stats = '1';

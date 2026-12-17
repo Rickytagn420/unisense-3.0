@@ -9,6 +9,8 @@
                                     AdGuard Home: change one of your own rules
     privacy.py protection <on|off>  AdGuard Home: switch filtering
     privacy.py gaming               AdGuard Home: add the gaming-safe allow rules
+    privacy.py sync DROP SAFE       AdGuard Home: blocked services (DROP: ids switched off, or -)
+                                    and Safe Search (on, off or keep)
 
     One shape for both providers, so the page does not care which one runs:
       - built in: OPNsense's own Unbound statistics (scripts/unbound/stats.py,
@@ -45,6 +47,42 @@ GAMING = [
     'riotgames.com', 'battleye.com', 'easyanticheat.net', 'nintendo.net', 'nintendo.com',
     'discord.com', 'discord.gg', 'discord.media', 'discordapp.com', 'discordapp.net',
 ]
+# blocked services: one switch blocks a whole app (same list as models/OPNsense/Unisense/Privacy.php,
+# a test keeps them equal); 'agh' is AdGuard Home's own id for it. Gaming platforms are left out on
+# purpose: the gaming-safe allow list would cancel them.
+SERVICES = [
+    {'id': 'tiktok', 'name': 'TikTok', 'group': 'social', 'agh': 'tiktok',
+     'domains': ['tiktok.com', 'tiktokv.com', 'tiktokv.us', 'tiktokv.eu', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'tiktokw.us', 'tiktokd.net', 'tiktokd.org', 'musical.ly', 'muscdn.com', 'ibytedtos.com', 'ibyteimg.com', 'byteoversea.com', 'ttwstatic.com', 'tik-tokapi.com', 'byteimg.com', 'tiktokrow-cdn.com', 'ttlivecdn.com', 'bytedapm.com']},
+    {'id': 'instagram', 'name': 'Instagram', 'group': 'social', 'agh': 'instagram',
+     'domains': ['instagram.com', 'cdninstagram.com', 'instagr.am', 'ig.me', 'igcdn.com', 'igtv.com']},
+    {'id': 'facebook', 'name': 'Facebook', 'group': 'social', 'agh': 'facebook',
+     'domains': ['facebook.com', 'facebook.net', 'fb.com', 'fb.me', 'fbcdn.net', 'fbsbx.com', 'messenger.com', 'm.me']},
+    {'id': 'snapchat', 'name': 'Snapchat', 'group': 'social', 'agh': 'snapchat',
+     'domains': ['snapchat.com', 'snap.com', 'sc-cdn.net', 'sc-static.net', 'snapkit.com', 'snap-dev.net', 'snapads.com', 'addlive.io']},
+    {'id': 'twitter', 'name': 'X (Twitter)', 'group': 'social', 'agh': 'twitter',
+     'domains': ['x.com', 'twitter.com', 'twimg.com', 't.co', 'twttr.com', 'twitter.co', 'periscope.tv', 'pscp.tv']},
+    {'id': 'reddit', 'name': 'Reddit', 'group': 'social', 'agh': 'reddit',
+     'domains': ['reddit.com', 'redd.it', 'redditmedia.com', 'redditstatic.com', 'reddituploads.com', 'redditspace.com']},
+    {'id': 'pinterest', 'name': 'Pinterest', 'group': 'social', 'agh': 'pinterest',
+     'domains': ['pinterest.com', 'pinimg.com', 'pin.it', 'pinterest.co.uk', 'pinterest.com.au', 'pinterest.ca', 'pinterest.de', 'pinterest.fr']},
+    {'id': 'whatsapp', 'name': 'WhatsApp', 'group': 'messaging', 'agh': 'whatsapp',
+     'domains': ['whatsapp.com', 'whatsapp.net', 'wa.me', 'whatsapp.biz', 'whatsapp.org', 'whatsapp.tv']},
+    {'id': 'telegram', 'name': 'Telegram', 'group': 'messaging', 'agh': 'telegram',
+     'domains': ['telegram.org', 'telegram.me', 't.me', 'telegra.ph', 'telesco.pe', 'tdesktop.com', 'cdn-telegram.org', 'telegram-cdn.org', 'telegram.space']},
+    {'id': 'youtube', 'name': 'YouTube', 'group': 'video', 'agh': 'youtube',
+     'domains': ['youtube.com', 'youtu.be', 'ytimg.com', 'googlevideo.com', 'youtube-nocookie.com', 'youtubei.googleapis.com', 'youtube.googleapis.com', 'youtubekids.com', 'yt.be']},
+    {'id': 'netflix', 'name': 'Netflix', 'group': 'video', 'agh': 'netflix',
+     'domains': ['netflix.com', 'netflix.net', 'nflxext.com', 'nflximg.com', 'nflximg.net', 'nflxso.net', 'nflxvideo.net']},
+    {'id': 'disneyplus', 'name': 'Disney+', 'group': 'video', 'agh': 'disneyplus',
+     'domains': ['disneyplus.com', 'disney-plus.net', 'dssott.com', 'bamgrid.com', 'disneystreaming.com']},
+    {'id': 'twitch', 'name': 'Twitch', 'group': 'video', 'agh': 'twitch',
+     'domains': ['twitch.tv', 'ttvnw.net', 'jtvnw.net', 'twitchcdn.net', 'twitchsvc.net', 'ext-twitch.tv']},
+    {'id': 'roblox', 'name': 'Roblox', 'group': 'games', 'agh': 'roblox',
+     'domains': ['roblox.com', 'rbxcdn.com', 'rbx.com', 'robloxlabs.com', 'roblox.qq.com', 'rbxcdn.net', 'rbxinfra.com', 'rbxinfra.net', 'robloxcdn.com']},
+    {'id': 'chatgpt', 'name': 'ChatGPT', 'group': 'ai', 'agh': 'chatgpt',
+     'domains': ['chatgpt.com', 'openai.com', 'oaistatic.com', 'oaiusercontent.com', 'chat.com']},
+]
+SERVICE_BY_ID = {x['id']: x for x in SERVICES}
 DOMAIN = re.compile(r'^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$', re.I)
 
 
@@ -64,7 +102,9 @@ def settings():
         el = node.find(path) if node is not None else None
         return (el.text or '').strip() if el is not None and el.text else default
     return {'provider': text('provider', 'off'), 'url': text('agh_url').rstrip('/'),
-            'user': text('agh_user'), 'password': text('agh_pass')}
+            'user': text('agh_user'), 'password': text('agh_pass'),
+            'services': [x for x in text('services').split(',') if x in SERVICE_BY_ID],
+            'safesearch': text('safesearch') == '1'}
 
 
 # ------------------------------------------------------------------ built in
@@ -156,6 +196,10 @@ def unbound_why(host, client):
 
 
 # ------------------------------------------------------------- AdGuard Home
+class NotFound(IOError):
+    """AdGuard Home has no such API (an older version)"""
+
+
 class AGH:
     def __init__(self, cfg):
         if not re.match(r'^https?://', cfg['url'] or ''):
@@ -165,8 +209,8 @@ class AGH:
         if cfg['user']:
             self.auth = 'Basic ' + base64.b64encode(('%s:%s' % (cfg['user'], cfg['password'])).encode()).decode()
 
-    def call(self, path, body=None, timeout=10):
-        req = urllib.request.Request(self.base + path, method='POST' if body is not None else 'GET',
+    def call(self, path, body=None, timeout=10, method=None):
+        req = urllib.request.Request(self.base + path, method=method or ('POST' if body is not None else 'GET'),
                                      data=json.dumps(body).encode() if body is not None else None)
         req.add_header('Accept', 'application/json')
         if body is not None:
@@ -185,6 +229,8 @@ class AGH:
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 raise IOError('AdGuard Home refused the login: check the user name and password.')
+            if e.code in (404, 405):
+                raise NotFound('AdGuard Home has no %s' % path)
             raise IOError('AdGuard Home answered %d for %s' % (e.code, path))
         except (urllib.error.URLError, OSError) as e:
             raise IOError('Cannot reach AdGuard Home at %s (%s)' % (self.base, getattr(e, 'reason', e)))
@@ -279,6 +325,51 @@ def rule_change(cfg, action, domain):
     return {'ok': True}
 
 
+def agh_sync(cfg, drop=(), safe='keep', a=None):
+    """AdGuard Home: the blocked services and Safe Search chosen on the Privacy page. Adds the
+    services switched on and takes out only `drop` (switched off on the Privacy page), so ones
+    picked in AdGuard Home itself stay. Safe Search: 'on', 'off' or 'keep'."""
+    a = a or AGH(cfg)
+    res = {'ok': True}
+    ours = {SERVICE_BY_ID[x]['agh'] for x in drop if x in SERVICE_BY_ID}
+    want = {SERVICE_BY_ID[x]['agh'] for x in cfg['services']}
+    try:
+        known = {s.get('id') for s in (a.call('/control/blocked_services/all').get('blocked_services') or [])}
+    except NotFound:
+        known = set()
+    if known:
+        missing = sorted(want - known)
+        want &= known
+        if missing:
+            res['unknown'] = missing
+    try:                                   # v0.107.56+: ids and a schedule
+        cur = a.call('/control/blocked_services/get')
+        ids = set(cur.get('ids') or [])
+        body = {'ids': sorted((ids - ours) | want), 'schedule': cur.get('schedule') or {'time_zone': 'Local'}}
+        if set(body['ids']) != ids:
+            a.call('/control/blocked_services/update', body, method='PUT')
+    except NotFound:                       # older: a plain list
+        ids = set(a.call('/control/blocked_services/list') or [])
+        new = sorted((ids - ours) | want)
+        if set(new) != ids:
+            a.call('/control/blocked_services/set', new)
+    res['services'] = sorted(want)
+    if safe in ('on', 'off'):
+        on = safe == 'on'
+        try:
+            ss = a.call('/control/safesearch/status')
+        except NotFound:                   # older: enable / disable
+            a.call('/control/safesearch/%s' % ('enable' if on else 'disable'), {})
+        else:
+            body = dict(ss, enabled=on)
+            if on:
+                body.update({k: True for k in ('bing', 'duckduckgo', 'ecosia', 'google', 'pixabay', 'yandex', 'youtube')})
+            if body != ss:
+                a.call('/control/safesearch/settings', body, method='PUT')
+        res['safesearch'] = on
+    return res
+
+
 # ------------------------------------------------------------------ main
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else 'summary'
@@ -313,6 +404,10 @@ def main(argv):
             return out({'ok': False, 'error': 'only for AdGuard Home'})
         if cmd == 'rule':
             return out(rule_change(cfg, argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))
+        if cmd == 'sync':
+            drop = [x for x in (argv[2] if len(argv) > 2 else '').split(',') if x in SERVICE_BY_ID]
+            safe = argv[3] if len(argv) > 3 and argv[3] in ('on', 'off') else 'keep'
+            return out(agh_sync(cfg, drop, safe))
         if cmd == 'protection':
             AGH(cfg).call('/control/protection', {'enabled': (argv[2] if len(argv) > 2 else '') == 'on'})
             return out({'ok': True})

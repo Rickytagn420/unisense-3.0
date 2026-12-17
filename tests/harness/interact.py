@@ -1330,6 +1330,38 @@ def main():
         check(all('dropbox' in x for x in pg.locator('[data-upv="log"] .upv-domain').all_inner_texts()), 'log: search')
         check(pg.evaluate("document.querySelector('.upv-log-wrap').scrollWidth <= document.querySelector('.upv-log-wrap').clientWidth"),
               'log fits its card')
+        # the query log: one device
+        pg.fill('[data-upv="search"]', ''); pg.click('[data-upv-filter="all"]'); pg.wait_for_timeout(200)
+        opts = pg.locator('[data-upv="dev"] option').all_inner_texts()
+        check(len(opts) == 5 and opts[0] == 'All devices' and any(o.endswith('(192.168.1.20)') for o in opts), f'log: a device picker with every device {opts}')
+        pg.select_option('[data-upv="dev"]', '192.168.1.42'); pg.wait_for_timeout(200)
+        devs = pg.locator('[data-upv="log"] tbody .utm-dev small').all_inner_texts()
+        check(devs and set(devs) == {'192.168.1.42'}, f'log: one device only {set(devs)}')
+        pg.wait_for_timeout(200)
+        check(pg.input_value('[data-upv="dev"]') == '192.168.1.42', 'log: the device choice stays after a refresh')
+        pg.select_option('[data-upv="dev"]', ''); pg.wait_for_timeout(200)
+        # blocked services and Safe Search
+        svc = pg.locator('[data-upv="services"] .upv-svc')
+        check(svc.count() == 15 and pg.locator('[data-upv="services"] .upv-svc-group').count() == 5 and
+              pg.locator('[data-upv="services"] .upv-svc.is-on').all_inner_texts() == ['TikTok'], 'blocked services: 15 apps in 5 groups, TikTok on')
+        check(pg.locator('[data-upv="services"] img, [data-upv="services"] svg').count() == 0, 'no brand logos, only generic icons')
+        pg.click('[data-upv-svc="youtube"]'); pg.wait_for_timeout(900)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
+        check(sent and sent[-1] == {'privacy': {'services': ['tiktok', 'youtube']}} and
+              pg.get_attribute('[data-upv-svc="youtube"]', 'aria-pressed') == 'true', f'switch a service on {sent[-1:]}')
+        pg.click('[data-upv-svc="tiktok"]'); pg.wait_for_timeout(900)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
+        check(sent[-1] == {'privacy': {'services': ['youtube']}} and 'Saved' in pg.inner_text('[data-upv="svc-msg"]'), 'switch a service off')
+        pg.click('[data-upv-set="safesearch"] + span'); pg.wait_for_timeout(900)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
+        check(sent[-1] == {'privacy': {'safesearch': '1'}} and pg.is_checked('[data-upv-set="safesearch"]'), 'Safe Search switched on')
+        grid = pg.evaluate('''() => { const b = [...document.querySelectorAll('[data-upv="services"] .upv-svc')];
+            return { clip: b.filter(x => !x.classList.contains('is-on')).some(x => { const n = x.querySelector('span'); return n.scrollWidth > n.clientWidth + 1; }), h: new Set(b.map(x => Math.round(x.getBoundingClientRect().height))).size,
+                     out: b.some(x => x.getBoundingClientRect().right > x.closest('.ush-card').getBoundingClientRect().right) }; }''')
+        check(not grid['clip'] and grid['h'] == 1 and not grid['out'], f'service tiles fit, one height {grid}')
+        hd = pg.evaluate('''() => { const h = document.querySelector('[data-upv="log-card"] .utm-card-head');
+            return [...h.children].map(x => Math.round(x.getBoundingClientRect().top)); }''')
+        check(len(set(hd)) <= 2 and max(hd) - min(hd) < 20, f'query log header on one line at 1440 {hd}')
         check(pg.locator('[data-upv="agh-link"]').is_hidden(), 'no AdGuard Home link when built in')
         check(pg.is_visible('.upv-bp') and pg.locator('[data-upv-ca] option').count() == 2 and 'running' in pg.inner_text('.upv-bp'),
               'block page card: address, CA choice, running')

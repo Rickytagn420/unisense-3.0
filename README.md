@@ -182,6 +182,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 **Privacy** (Lobby → Shield → Privacy)
 - **Ad and tracker blocking for every device**, like Pi-hole or AdGuard, built into the firewall: one switch, three levels (Light, Balanced, Strict) on the hagezi lists that ship with OPNsense, plus scams, pop-ups, gambling, social networks, adult content and DNS-over-HTTPS / VPN services
 - **Gaming-safe** by default: logins, stores, matchmaking, anti-cheat and voice for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord are never blocked
+- **Blocked services**: one switch blocks a whole app (TikTok, Instagram, YouTube, Netflix, Roblox and more) and **Safe Search** for Google, Bing, DuckDuckGo and YouTube
 - A dashboard: queries and share blocked, the last 24 hours, top blocked domains, top domains, busiest devices, and a searchable query log with **Allow / Block** on every line
 - **Already run AdGuard Home?** Connect it instead: the same dashboard, allow / block and its filtering switch
 - **Stops devices going around it**: sends hard-coded DNS (8.8.8.8) to the firewall and refuses DNS-over-TLS to other servers
@@ -401,7 +402,11 @@ Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes
 
 **Gaming-safe** (on by default) keeps logins, stores, matchmaking, anti-cheat and voice working for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord, whatever the lists say. With AdGuard Home, one button adds the same allow rules there.
 
-**Allow and block.** Every line of the top lists and the query log has an Allow or Block button; *Your rules* lists them, and you can type a domain. A blocked domain includes all its subdomains.
+**Blocked services.** One switch per app blocks every domain it uses, for every device: TikTok, Instagram, Facebook, Snapchat, X, Reddit, Pinterest, WhatsApp, Telegram, YouTube, Netflix, Disney+, Twitch, Roblox and ChatGPT. Built in, they go into the **UniSense Privacy** policy; with AdGuard Home, into its own *Blocked services* (ones you picked there yourself stay). Gaming platforms are left off the list on purpose.
+
+**Safe Search** makes Google, Bing, DuckDuckGo and YouTube show family-safe results. Built in, it uses Unbound's own Safe Search switch (if you had it on already, UniSense leaves it on); with AdGuard Home, its Safe Search setting.
+
+**Allow and block.** Every line of the top lists and the query log has an Allow or Block button; *Your rules* lists them, and you can type a domain. A blocked domain includes all its subdomains. The query log can be narrowed to blocked queries, a search, or one device.
 
 **Stop devices going around it.** Some devices use their own DNS. Choose the interfaces (LAN, IoT, Guest …), then:
 - *Send all plain DNS to this firewall* (built in, OPNsense 26.1+): a port forward answers hard-coded 8.8.8.8 / 1.1.1.1 queries from the firewall, so blocking still applies;
