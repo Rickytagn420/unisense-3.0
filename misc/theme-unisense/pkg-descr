@@ -37,16 +37,18 @@ or email.
 Plugin Changelog
 ================
 
-unisense-3.0 (UniFi OS integration)
+1.23
 
-* Network Map: automatic LAN discovery and fingerprinting of both new
+* Network Map: automatic LAN discovery and version detection for both new
   UniFi OS instances (:11443, :1443, :443) and legacy UniFi Network
   controllers (:8443)
-* Network Map: dual authentication support (X-API-KEY for Classic/Integration
-  v1 APIs and local username/password session login)
-* Network Map: automatic mapping of UniFi APs, switches, wired/Wi-Fi
-  client links, SSIDs, channel/signal, switch ports, and cross-VLAN tree
-  resolution when Group by network is off
+* Network Map: dual authentication support (X-API-KEY for Classic and
+  Integration API v1, plus local username/password session login)
+* Network Map: automatic mapping of UniFi access points, switches,
+  wired/Wi-Fi client links, SSIDs, channel/signal, switch ports, and
+  cross-VLAN topology resolution when Group by network is off
+* Fork maintenance: updated installer, updater, badges, and documentation
+  links to Rickytagn420/unisense-3.0
 
 1.22
 
