@@ -171,8 +171,8 @@ def main():
 
         # ---------------------------------------- UniSense Dashboard, batch 2
         print('UniSense Dashboard: all-time totals, new sections, updates')
-        urllib_post = lambda path: __import__('urllib.request').request.urlopen(__import__('urllib.request').request.Request(
-            base.replace('/pages', '') + path, data=b'1', method='POST')).read()
+        urllib_post = lambda path, data=b'1': __import__('urllib.request').request.urlopen(__import__('urllib.request').request.Request(
+            base.replace('/pages', '') + path, data=data, method='POST')).read()
         urllib_post('/__update')
         ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
         pg = ctx.new_page(); errs = []; watch(pg, errs)
@@ -235,6 +235,30 @@ def main():
         vv = pg.evaluate("[document.querySelector('.usi [data-usd=uni-ver]').textContent, window.UniSense.version, document.querySelector('.usi [data-usd=uni-sub]').textContent]")
         check(vv[0] == vv[1] and vv[0] != '1.0.0' and 'available' in vv[2], f'a saved answer from before an update is not shown: the card has the installed version {vv}')
         ctx.close()
+        urllib_post('/__update')
+
+        # the last check predates the newest release: "Check now" finds it (card and top-bar menu)
+        urllib_post('/__updstale', b'1')
+        ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/dashboard.html')
+        pg.wait_for_function("/checked/.test((document.querySelector('.usi [data-usd=uni-sub]') || {}).textContent || '')", timeout=15000)
+        sub = pg.inner_text('.usi [data-usd=uni-sub]')
+        check(sub == 'up to date · checked 2 days ago' and pg.inner_text('.usi [data-usd=uni-go]') == 'Check now',
+              f'an old check: the card says when it last looked, and offers Check now ({sub!r})')
+        pg.click('.us-appearance-btn'); pg.wait_for_timeout(300)
+        menu = pg.inner_text('.us-appearance-menu [data-us-update]')
+        check('checked 2 days ago' in menu and pg.locator('.us-appearance-menu [data-us-update-check]').count() == 1,
+              f'…and so does the top-bar menu {menu!r}')
+        pg.keyboard.press('Escape')
+        pg.click('.usi [data-usd=uni-go]')
+        pg.wait_for_function("/Update to/.test((document.querySelector('.usi [data-usd=uni-go]') || {}).textContent || '')", timeout=8000)
+        check('is-new' in pg.get_attribute('.usi [data-usd=uni]', 'class') and
+              'has-update' in pg.get_attribute('.us-appearance-btn', 'class'),
+              'Check now: GitHub is asked at once, the new release shows on the card and the top-bar dot')
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+        urllib_post('/__updstale', b'0')
         urllib_post('/__update')
 
         # Network Map strip: all time and latency

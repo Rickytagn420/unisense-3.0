@@ -292,9 +292,14 @@ def update_api(name, body):
     if name == 'run':
         UPDATE.update(phase='running', t=time.time())
         return {'ok': True, 'started': True, 'version': nxt}
+    if name == 'check':
+        UPDATE['checks'] = UPDATE.get('checks', 0) + 1
+        UPDATE['stale'] = False              # GitHub answered: the newer release is known now
     st = {'ok': True, 'current': ver, 'latest': nxt, 'available': UPDATE['phase'] == 'idle',
           'url': 'https://github.com/ox1d3x3/unisense/releases/tag/v' + nxt, 'checked': int(time.time()) - 3600,
           'error': None, 'running': False, 'last': None, 'auto': UPDATE.get('auto', True)}
+    if UPDATE.get('stale'):                  # tests: the last check was before the release
+        st.update(latest=ver, available=False, checked=int(time.time()) - 2 * 86400)
     if UPDATE['phase'] == 'running':
         if time.time() - UPDATE['t'] < 3:
             st.update(running=True, log=['Downloading the installer of release ' + nxt, 'Checksum OK', '==> Installing the theme'])
@@ -1064,6 +1069,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True})
         if self.path == '/__update':         # tests: back to "an update is available"
             UPDATE.update(phase='idle', t=0, auto=True)
+            return self._json({'ok': True})
+        if self.path == '/__updstale':       # tests: the last update check predates the newest release
+            UPDATE['stale'] = self.body == b'1'
             return self._json({'ok': True})
         if self.path == '/__qfeeds':         # tests: a Q-Feeds alert too
             Handler.SLOW['qfeeds'] = self.body == b'1'

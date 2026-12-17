@@ -23,10 +23,12 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 REPO = 'ox1d3x3/unisense'
@@ -37,7 +39,7 @@ STATE = os.path.join(DB_DIR, 'update.json')
 LOG = os.path.join(DB_DIR, 'update.log')
 PID = os.environ.get('UNISENSE_UPDATE_PID', '/var/run/unisense-update.pid')
 VERSION_FILE = os.environ.get('UNISENSE_VERSION_FILE', '/usr/local/opnsense/www/themes/unisense/VERSION')
-CHECK_EVERY = 86400
+CHECK_EVERY = 6 * 3600          # releases can come several a day: look four times a day
 VERSION_RE = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,3}$')
 
 
@@ -76,10 +78,27 @@ def save(d, path=STATE):
     os.replace(tmp, path)
 
 
+CA_FILES = ('/usr/local/etc/ssl/cert.pem', '/etc/ssl/cert.pem', '/usr/local/share/certs/ca-root-nss.crt')
+
+
 def fetch(url, timeout=10):
+    """HTTPS with the firewall's own certificate store; FreeBSD fetch(1) if Python's TLS can't"""
+    ctx = None
+    for ca in CA_FILES:
+        if url.startswith('https') and os.path.exists(ca):
+            ctx = ssl.create_default_context(cafile=ca)
+            break
     req = urllib.request.Request(url, headers={'User-Agent': 'UniSense-updater', 'Accept': 'application/vnd.github+json'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(2 * 1024 * 1024)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            return r.read(2 * 1024 * 1024)
+    except (urllib.error.URLError, ssl.SSLError, OSError):
+        if not os.path.exists('/usr/bin/fetch'):
+            raise
+        r = subprocess.run(['/usr/bin/fetch', '-q', '-T', str(timeout), '-o', '-', url], capture_output=True, timeout=timeout + 5)
+        if r.returncode != 0:
+            raise
+        return r.stdout[:2 * 1024 * 1024]
 
 
 def check(st, now, get=fetch):

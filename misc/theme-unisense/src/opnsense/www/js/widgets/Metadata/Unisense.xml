@@ -152,6 +152,8 @@
             <updateFailed>Update failed</updateFailed>
             <cantCheck>could not check for updates</cantCheck>
             <upToDate>up to date</upToDate>
+            <checking>checking…</checking>
+            <checkNow>Check now</checkNow>
             <interfaces>Interfaces</interfaces>
             <gateways>Gateways</gateways>
             <services>Services</services>

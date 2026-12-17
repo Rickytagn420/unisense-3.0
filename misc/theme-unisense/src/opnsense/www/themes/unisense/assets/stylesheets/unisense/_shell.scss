@@ -599,6 +599,19 @@ main.page-content.col-lg-12 {
   &[hidden] { display: none; }
 }
 
+.us-update-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--us-accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  &:hover { text-decoration: underline; }
+  &:disabled { color: var(--us-text-3); cursor: default; text-decoration: none; }
+}
+
 .us-update-row {
   display: flex;
   align-items: baseline;
@@ -610,6 +623,8 @@ main.page-content.col-lg-12 {
 
   em { color: var(--us-text-3); font-size: 12px; font-style: normal; }
   a { color: var(--us-accent); font-size: 12px; white-space: nowrap; }
+  small { color: var(--us-text-3); font-size: 11.5px; }
+  &.us-update-check { margin-top: -4px; }
   &.is-ok span { color: var(--us-ok-text); font-weight: 600; }
   &.is-bad span { color: var(--us-crit-text, var(--us-text)); font-weight: 600; }
   &.is-busy span::before {

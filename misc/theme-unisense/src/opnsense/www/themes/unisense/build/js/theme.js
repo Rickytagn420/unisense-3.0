@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.27.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.28.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1212,6 +1212,8 @@
                 window.location.reload();
             } else if (t.hasAttribute('data-us-update-auto')) {
                 window.UniSense.update.setAuto(t.getAttribute('aria-checked') !== 'true');
+            } else if (t.hasAttribute('data-us-update-check')) {
+                window.UniSense.update.check();
             }
         });
         document.addEventListener('click', closeMenu);
@@ -1356,7 +1358,7 @@
                 try {
                     var c = JSON.parse(sessionStorage.getItem(KEY) || 'null');
                     /* a copy from before an update (another version installed since) is stale */
-                    if (c && c.s && Date.now() - c.t < 3 * 3600 * 1000 && !c.s.running && c.s.current === VERSION) {
+                    if (c && c.s && Date.now() - c.t < 30 * 60 * 1000 && !c.s.running && c.s.current === VERSION) {
                         state = c.s;
                         emit();
                         return Promise.resolve(state);
@@ -1447,6 +1449,40 @@
             }
         }
 
+        /* ask GitHub now, whatever the last check said (the Check now buttons) */
+        var checking = false;
+        function check() {
+            if (checking) {
+                return Promise.resolve(state);
+            }
+            checking = true;
+            emit();
+            return ajax('POST', '/api/unisense/update/check').then(function (d) {
+                checking = false;
+                if (d && d.ok) {
+                    state = d;
+                    remember();
+                }
+                emit();
+                return state;
+            }).catch(function () {
+                checking = false;
+                emit();
+                return state;
+            });
+        }
+
+        /* "checked 3 h ago" */
+        function checkedAgo() {
+            var c = state && state.checked;
+            if (!c) {
+                return 'not checked yet';
+            }
+            var m = Math.max(0, Math.round((Date.now() / 1000 - c) / 60));
+            return 'checked ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' :
+                Math.round(m / 1440) + ' days ago');
+        }
+
         function setAuto(on) {
             return ajax('POST', '/api/unisense/update/auto', { auto: on ? '1' : '0' }).then(function (d) {
                 if (d && d.ok) {
@@ -1474,7 +1510,10 @@
             var html = '<div class="us-appearance-title">UniSense</div>';
             if (!show) {
                 html += '<div class="us-update-row"><span>Version ' + esc(state.current) + '</span><em>' +
-                    (state.error ? 'Could not check for updates' : 'Up to date') + '</em></div>';
+                    (checking ? 'Checking…' : state.error ? 'Could not check for updates' : 'Up to date') + '</em></div>' +
+                    '<div class="us-update-row us-update-check"><small' + (state.error ? ' title="' + esc(state.error) + '"' : '') + '>' +
+                    esc(checkedAgo()) + '</small><button type="button" class="us-update-link" data-us-update-check' +
+                    (checking ? ' disabled' : '') + '>Check now</button></div>';
             } else if (v.mode === 'available' || v.mode === 'confirm') {
                 html += '<div class="us-update-row"><span>' + esc(v.version) + ' is available</span>' +
                     (v.url ? '<a href="' + esc(v.url) + '" target="_blank" rel="noopener">What\'s new</a>' : '') + '</div>' +
@@ -1491,7 +1530,7 @@
             if (v.mode === 'idle' || v.mode === 'available' || v.mode === 'confirm') {
                 html += '<button type="button" class="us-appearance-switch' + (state.auto !== false ? ' is-active' : '') +
                     '" role="menuitemcheckbox" data-us-update-auto aria-checked="' + (state.auto !== false) +
-                    '"><span>Check for updates daily</span><i class="us-sw" aria-hidden="true"></i></button>';
+                    '"><span>Check for updates automatically</span><i class="us-sw" aria-hidden="true"></i></button>';
             }
             box.innerHTML = html;
         }
@@ -1499,6 +1538,9 @@
         return {
             load: load,
             run: run,
+            check: check,
+            checking: function () { return checking; },
+            checkedAgo: checkedAgo,
             setAuto: setAuto,
             press: press,
             view: view,

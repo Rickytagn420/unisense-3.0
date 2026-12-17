@@ -937,6 +937,9 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
   background: var(--us-accent); color: var(--us-on-accent); font-size: 12px; font-weight: 600; cursor: pointer;
   &:hover { filter: brightness(1.08); }
   &.is-confirm { background: var(--us-warn); }
+  // "Check now": a quiet outline, not a call to action
+  &.is-check { padding: 3px 9px; border: 1px solid var(--us-line); background: transparent; color: var(--us-accent); }
+  &:disabled { opacity: .6; cursor: default; }
   &[hidden] { display: none; }
 }
 

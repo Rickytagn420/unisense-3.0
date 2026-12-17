@@ -448,7 +448,7 @@ The GUI is switched back to the default **opnsense** theme first, then the Shiel
 ## FAQ
 
 **How do updates work?**
-The firewall asks GitHub for the newest release at most once a day (only when someone with the *Lobby: UniSense updates* privilege opens the GUI). When there is one, the top bar and the UniSense Dashboard card show **Update to X**. Clicking it twice downloads that release's `install.sh`, checks it against the release's `SHA256SUMS`, and runs `install.sh install --version X --no-activate --yes` in the background; the page shows progress and then a Reload button. Nothing is installed without your click, and the selected theme is left as it is. The log is in `/var/db/unisense/update.log`. To stop the daily check, switch off **Check for updates daily** in the top bar's appearance menu.
+The firewall asks GitHub for the newest release every 6 hours at most (only when someone with the *Lobby: UniSense updates* privilege opens the GUI); **Check now** on the UniSense Dashboard card or in the top bar's appearance menu asks at once, and both say when it last looked. When there is a newer release, the top bar and the card show **Update to X**. Clicking it twice downloads that release's `install.sh`, checks it against the release's `SHA256SUMS`, and runs `install.sh install --version X --no-activate --yes` in the background; the page shows progress and then a Reload button. Nothing is installed without your click, and the selected theme is left as it is. The log is in `/var/db/unisense/update.log`. To stop the automatic check, switch off **Check for updates automatically** in the top bar's appearance menu (Check now still works).
 
 <details>
 <summary><b>Does it survive OPNsense updates?</b></summary>

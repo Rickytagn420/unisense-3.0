@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.28.0
+
+* Updates: checked every 6 hours (was daily), a Check now button on the
+  dashboard card and in the top-bar menu, "checked N ago"
+
 1.27.0
 
 * Privacy: quick list updates (a service, a block or a profile's hours
