@@ -245,6 +245,59 @@ def run(work):
     nets = S.parse_feed('192.168.0.0/15\n192.160.0.0/12\n100.0.0.0/8\n172.0.0.0/8\n2000::/3\n8.8.0.0/16\n')
     t('a block that only partly covers private / CGNAT space is dropped too', [str(n) for n in nets] == ['8.8.0.0/16'], nets)
 
+    print('fast networks: the same answers as ipaddress (the old, exact code)')
+    import random as _r
+    _r.seed(20261217)
+
+    def norm(entries):
+        return {(n.version, int(n.network_address), n.prefixlen) for n in (ipaddress.ip_network(x, strict=False) for x in entries)}
+
+    edges = []
+    for ver, rs in S.SUSPECT.items():
+        bits = 32 if ver == 4 else 128
+        for s_, e_ in rs:
+            for a_ in (s_ - 1, s_, e_, e_ + 1):
+                if 0 <= a_ < 1 << bits:
+                    edges.append(str(ipaddress.ip_address(a_)) if ver == 4 else str(ipaddress.IPv6Address(a_)))
+    for n in S.NEVER:
+        edges += [str(n), str(n.supernet()) if n.prefixlen else str(n)]
+    cands = list(edges)
+    for _ in range(6000):
+        if _r.random() < .7:
+            a_ = _r.getrandbits(32); p_ = _r.choice([32, 32, 31, 30, 24, 22, 20, 16, 12, 9, 8, 7])
+            cands.append('%s/%d' % (ipaddress.IPv4Address(a_), p_))
+        else:
+            a_ = _r.choice([_r.getrandbits(128), (0x2001 << 112) | _r.getrandbits(112), (0x2a00 << 112) | _r.getrandbits(100)])
+            cands.append('%s/%d' % (ipaddress.IPv6Address(a_), _r.choice([128, 64, 48, 32, 29, 20, 19, 18, 16, 3])))
+    diff = []
+    for c in cands:
+        old = ipaddress.ip_network(c, strict=False)
+        r = S.parse_net(c)
+        if r is None or (r[0], r[1], r[3]) != (old.version, int(old.network_address), old.prefixlen) or \
+                S.usable_range(*r) != S.usable(old):
+            diff.append(c)
+    t('%d networks (random, and the edges of every private or special range): same check as before' % len(cands), not diff, diff[:5])
+    for trial in range(40):
+        pool = []
+        base = _r.getrandbits(24) << 8
+        for _ in range(_r.randint(1, 400)):        # nested, adjacent, duplicate and scattered blocks, both families
+            k = _r.random()
+            if k < .5:
+                pool.append('%s/%d' % (ipaddress.IPv4Address(base + _r.randint(0, 4096)), _r.choice([32, 31, 30, 29, 28, 24])))
+            elif k < .8:
+                pool.append('%s/%d' % (ipaddress.IPv4Address(_r.getrandbits(32)), _r.choice([32, 24, 16, 20])))
+            else:
+                pool.append('%s/%d' % (ipaddress.IPv6Address((0x2a06 << 112) + _r.getrandbits(40)), _r.choice([128, 120, 64, 48])))
+        pool += pool[:5]
+        old = {(n.version, int(n.network_address), n.prefixlen) for n in S.collapse([ipaddress.ip_network(x, strict=False) for x in pool])}
+        new = norm(S.ranges_to_entries(S.lines_to_ranges(pool)))
+        if old != new:
+            break
+    t('40 random sets (nested, adjacent, duplicate, IPv4 and IPv6): exactly the same blocks as collapse_addresses', old == new,
+      (len(old), len(new)))
+    t('whole space and single addresses', S.ranges_to_entries({4: [(0, 2 ** 32 - 1)], 6: [(5, 5)]}) == ['0.0.0.0/0', '::5/128'])
+    t('junk is refused, not guessed', [S.parse_net(x) for x in ('1.2.3', '1.2.3.4/33', 'x::y', '1.2.3.4/a', '')] == [None] * 5)
+
     print('settings')
     cfg = S.settings()
     t('countries, lists and allow list read from config.xml',
@@ -293,6 +346,8 @@ def run(work):
       (flags('1.10.17.1'), flags('45.0.0.7'), flags('8.8.8.8'), flags('2a06:e480::1')) ==
       ('threat', 'scanner', '', 'threat'))
     t('Traffic Map knows the blocked countries', trafficmap.shield_countries() == ['SG'])
+    t('pf counted in one call, never a -T show of whole tables', '-T show' not in (pf / 'calls').read_text() and
+      '-sT -vv' in (pf / 'calls').read_text())
     calls = (pf / 'calls').read_text()
     r = call('update')
     t('nothing due: no download, no table reload', r['updated'] == [] and

@@ -133,7 +133,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Light**, **Dark** or **System** (follows your OS, live) — switched from the moon/sun button in the top bar, no reload
 - Six accent colours: Blue, Teal, Green, Purple, Pink, Orange
 - Your choice is remembered per browser; with JavaScript off the theme still follows the OS
-- **Internet light** in the top bar: green while a gateway is up, amber when it loses packets or is slow, red when none is; hover for each gateway's status, click for *System › Gateways*. Checked every 20 seconds (paused in background tabs); hidden for users who may not see gateways
+- **Internet status** in the top bar: a pill that says **Status: Online** (green) while a gateway is up, **Status: Unstable** (amber) when it loses packets or is slow, **Status: Offline** (red) when none is; on phones just the dot and the word. Hover for each gateway's status, click for *System › Gateways*. Checked every 20 seconds (paused in background tabs); hidden for users who may not see gateways
 - **Keep all sections open**: an option in the same menu that shows every menu section at once (clicking a header still folds just that one)
 
 **Network Map** (Lobby → Network Map)

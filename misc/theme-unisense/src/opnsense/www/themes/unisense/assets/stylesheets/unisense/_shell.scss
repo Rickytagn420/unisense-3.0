@@ -352,20 +352,34 @@ main.page-content.col-lg-12 {
   }
 }
 
-// --------------------------------------------- Internet light (theme.js)
-// green: a gateway is up · amber: the best one loses packets or is slow · red: none is up
+// --------------------------------------------- Internet status (theme.js)
+// a pill, "Status: Online": green while a gateway is up · amber (Unstable): the best one
+// loses packets or is slow · red (Offline): none is up
 .us-net-item { display: inline-flex; align-items: center; list-style: none; }
 .us-net-item[hidden] { display: none !important; }
 .us-net {
   display: inline-flex !important;
   align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0 !important;
-  border-radius: 50%;
+  gap: 8px;
+  height: 30px;
+  margin: 0 4px;
+  padding: 0 12px 0 11px !important;
+  border: 1px solid var(--us-line);
+  border-radius: 15px;
+  background: var(--us-surface-2);
+  color: var(--us-text-2) !important;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none !important;
+  transition: background-color .15s, border-color .15s;
   &:hover, &:focus-visible { background: var(--us-surface-3); outline: none; }
+  &:focus-visible { box-shadow: 0 0 0 2px var(--us-accent); }
 }
+.us-net-word { font-weight: 600; }
+.us-net.is-up { border-color: var(--us-ok-soft); background: var(--us-ok-soft); .us-net-word { color: color-mix(in srgb, var(--us-ok) 72%, var(--us-text)); } }
+.us-net.is-warn { border-color: var(--us-warn-soft); background: var(--us-warn-soft); .us-net-word { color: color-mix(in srgb, var(--us-warn) 72%, var(--us-text)); } }
+.us-net.is-down { border-color: var(--us-crit-soft); background: var(--us-crit-soft); .us-net-word { color: color-mix(in srgb, var(--us-crit) 80%, var(--us-text)); } }
 .us-net-dot {
   position: relative;
   display: block;
@@ -394,7 +408,9 @@ main.page-content.col-lg-12 {
 @media (prefers-reduced-motion: reduce) {
   .us-net .us-net-dot::after { animation: none !important; }
 }
-// phones: in the dark bar, before the appearance button
+// phones: in the dark bar, before the appearance button; just the dot and the word
+.navbar-header .us-net { height: 28px; padding: 0 10px 0 9px !important; gap: 6px; font-size: 12px; }
+.navbar-header .us-net-key { display: none; }
 .navbar-header .us-net-item {
   margin-left: auto;
   + .us-appearance { margin-left: 2px; }

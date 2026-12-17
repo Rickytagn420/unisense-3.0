@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.25.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.26.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1954,9 +1954,10 @@
         setTimeout(tick, 2500);
     }
 
-    /* ------------------------------------------------- Internet light
-     * A dot in the top bar: green while a gateway is up, amber when the best one is
-     * losing packets or slow, red when none is up. From the gateway status that
+    /* ------------------------------------------------- Internet status
+     * A pill in the top bar, "Status: Online": green while a gateway is up, amber
+     * ("Unstable") when the best one is losing packets or slow, red ("Offline") when
+     * none is up. From the gateway status that
      * OPNsense itself keeps (dpinger), every 20 seconds while the page is shown.
      * Hidden for accounts that may not read it. A click opens System > Gateways.
      */
@@ -2000,6 +2001,7 @@
                 }).join('\n');
                 netItem.hidden = false;
                 a.className = 'us-net is-' + st;
+                a.querySelector('.us-net-word').textContent = { up: 'Online', warn: 'Unstable', down: 'Offline' }[st];
                 a.setAttribute('title', words + (detail ? '\n' + detail : ''));
                 a.setAttribute('aria-label', words);
             }
@@ -2052,7 +2054,8 @@
         }
         netItem = el('li', { 'class': 'us-net-item' });
         netItem.hidden = true;
-        netItem.innerHTML = '<a class="us-net" href="/ui/routing/configuration" title="Internet"><span class="us-net-dot" aria-hidden="true"></span></a>';
+        netItem.innerHTML = '<a class="us-net" href="/ui/routing/configuration" title="Internet"><span class="us-net-dot" aria-hidden="true"></span>' +
+            '<span class="us-net-text" aria-hidden="true"><span class="us-net-key">Status: </span><b class="us-net-word">Online</b></span></a>';
         placeNet();
         try {
             var netMq = window.matchMedia('(max-width: 767px)');

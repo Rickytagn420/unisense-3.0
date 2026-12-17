@@ -258,22 +258,35 @@ def main():
             pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net.is-up', timeout=8000)
             st = pg.evaluate(f"""(() => {{ const a = document.querySelector('.us-net'); const d = a.querySelector('.us-net-dot');
                 const r = a.getBoundingClientRect();
-                return {{ inBar: !!a.closest('{where}'), w: Math.round(r.width), bg: getComputedStyle(d).backgroundColor,
-                         ok: getComputedStyle(document.documentElement).getPropertyValue('--us-ok').trim(), title: a.title }}; }})()""")
-            check(st['inBar'] and st['w'] == 34 and 'WAN_DHCP' in st['title'], f'{vw}px: a green light in the top bar, gateways in its tooltip ({st})')
+                const bar = a.closest('.navbar, .page-head') || document.body; const br = bar.getBoundingClientRect();
+                return {{ inBar: !!a.closest('{where}'), w: Math.round(r.width), h: Math.round(r.height), text: a.innerText.replace(/\\s+/g, ' ').trim(),
+                         bg: getComputedStyle(d).backgroundColor, title: a.title, label: a.getAttribute('aria-label'),
+                         inside: r.top >= br.top && r.bottom <= br.bottom + 1 }}; }})()""")
+            want = 'Status: Online' if vw > 800 else 'Online'
+            check(st['inBar'] and st['text'] == want and st['h'] <= 30 and st['inside'] and 'WAN_DHCP' in st['title'] and
+                  st['label'] == 'Internet: connected', f'{vw}px: a "{want}" pill in the top bar, gateways in its tooltip ({st})')
             check(not errs, 'no console errors: ' + '; '.join(errs))
+            ctx.close()
+        for vw in (320, 1024):
+            ctx = b.new_context(viewport={'width': vw, 'height': 860})
+            pg = ctx.new_page()
+            pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net.is-up', timeout=8000); pg.wait_for_timeout(300)
+            fit = pg.evaluate('''() => { const r = document.querySelector('.us-net').getBoundingClientRect();
+                return { over: document.documentElement.scrollWidth - innerWidth, left: Math.round(r.left), right: Math.round(r.right), w: innerWidth }; }''')
+            check(fit['over'] <= 0 and fit['left'] >= 0 and fit['right'] <= fit['w'], f'{vw}px: the status pill fits, no sideways scroll ({fit})')
             ctx.close()
         ctx = b.new_context(viewport={'width': 1440, 'height': 860})
         pg = ctx.new_page()
         down = {'status': 'ok', 'items': [{'name': 'WAN_PPPOE', 'status': 'down', 'status_translated': 'Offline', 'loss': '100.0 %', 'delay': '~'}]}
         pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=200, content_type='application/json', body=_json.dumps(down)))
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net-item', state='attached', timeout=8000); pg.wait_for_timeout(800)
-        check(pg.locator('.us-net.is-down').count() == 1, 'red when no gateway is up')
+        check(pg.locator('.us-net.is-down').count() == 1 and pg.inner_text('.us-net').replace('\n', ' ').strip() == 'Status: Offline',
+              'red "Status: Offline" when no gateway is up')
         warn = {'status': 'ok', 'items': [{'name': 'WAN_PPPOE', 'status': 'loss', 'status_translated': 'Packetloss', 'loss': '25.0 %', 'delay': '30 ms'}]}
         pg.unroute('**/api/routes/gateway/status')
         pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=200, content_type='application/json', body=_json.dumps(warn)))
         pg.reload(); pg.wait_for_selector('.us-net-item', state='attached', timeout=8000); pg.wait_for_timeout(800)
-        check(pg.locator('.us-net.is-warn').count() == 1, 'amber when it loses packets')
+        check(pg.locator('.us-net.is-warn').count() == 1 and 'Unstable' in pg.inner_text('.us-net'), 'amber "Unstable" when it loses packets')
         pg.unroute('**/api/routes/gateway/status')
         pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=403, content_type='application/json', body='{}'))
         pg.reload(); pg.wait_for_timeout(1500)

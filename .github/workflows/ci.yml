@@ -49,6 +49,9 @@ jobs:
         run: |
           "${{ steps.py311.outputs.python-path }}" -m pip install --quiet --only-binary=:all: "duckdb==1.1.3"
           "${{ steps.py311.outputs.python-path }}" tests/test-privacy.py
+      # time and memory budgets for the heavy paths (its own step: nothing else runs beside it)
+      - name: Performance budgets
+        run: '"${{ steps.py311.outputs.python-path }}" tests/test-perf.py'
       - name: Block page server (page, requests, HTTPS)
         run: python3 tests/test-blockpage.py
       - name: Network Map ports (ifconfig, bridges, PPPoE)

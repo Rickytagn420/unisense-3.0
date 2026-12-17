@@ -69,6 +69,14 @@ def log(msg):
 
 
 def write_atomic(path, data, mode='w'):
+    # the same content again (a quiet minute): leave the file alone, no write to the disk
+    try:
+        if os.path.getsize(path) == len(data.encode() if isinstance(data, str) else data):
+            with open(path, 'rb') as f:
+                if f.read() == (data.encode() if isinstance(data, str) else data):
+                    return
+    except OSError:
+        pass
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or '.', prefix='.tmp-')
     try:
         with os.fdopen(fd, mode) as f:

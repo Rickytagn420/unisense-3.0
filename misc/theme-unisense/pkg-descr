@@ -35,6 +35,13 @@ or email.
 Plugin Changelog
 ================
 
+1.26.0
+
+* Top bar: an Internet status pill (Status: Online / Unstable / Offline)
+* Shield: lists checked and built about 10x faster with a fifth of the
+  memory (a million addresses: 83 s and 2.5 GB before, 8 s and 0.5 GB now)
+* Performance budgets in CI
+
 1.25.0
 
 * Privacy: List health (size, own domains, overlap, last download,

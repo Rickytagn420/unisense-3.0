@@ -54,6 +54,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import stat
 import ssl
 import subprocess
@@ -257,6 +258,103 @@ def usable(net):
     return not any(net.version == n.version and net.overlaps(n) for n in NEVER)
 
 
+# ------------------------------------------- fast networks: plain integer ranges
+# Lists can hold a million addresses: ipaddress objects took 31 s and 1.6 GB for that.
+# Ranges are (start, end) integers per family, merged after one sort, and written back as
+# the fewest CIDR blocks (the same set ipaddress.collapse_addresses gives).
+BITS = {4: 32, 6: 128}
+FAMILY = {4: socket.AF_INET, 6: socket.AF_INET6}
+# every range Python's ipaddress may call non-global or special (any version), plus NEVER:
+# a network touching one is checked the old, exact way; all others only by prefix length
+SUSPECT = {4: [], 6: []}
+for _n in ('0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',
+           '192.0.0.0/24', '192.0.2.0/24', '192.31.196.0/24', '192.52.193.0/24', '192.88.99.0/24', '192.168.0.0/16',
+           '192.175.48.0/24', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3',
+           '::/3', '2001::/16', '2002::/16', '2620:4f:8000::/48', '3fff::/20', '4000::/2', '8000::/1'):
+    _x = ipaddress.ip_network(_n)
+    SUSPECT[_x.version].append((int(_x.network_address), int(_x.broadcast_address)))
+_SUS = {}                          # per family: merged, sorted (starts, ends) for a binary search
+FIRST_WORD = re.compile(r'[^\s,;|]+')
+
+
+def parse_net(text):
+    """'a.b.c.d', 'a.b.c.d/nn' or IPv6 (host bits ignored) -> (version, start, end, prefixlen), or None"""
+    addr, _, plen = text.partition('/')
+    ver = 6 if ':' in addr else 4
+    try:
+        a = int.from_bytes(socket.inet_pton(FAMILY[ver], addr), 'big')
+        bits = BITS[ver]
+        p = int(plen) if plen else bits
+    except (OSError, ValueError):
+        return None
+    if not 0 <= p <= bits or (plen and not plen.isdigit()):
+        return None
+    host = (1 << (bits - p)) - 1
+    return ver, a & ~host, (a & ~host) | host, p
+
+
+def usable_range(ver, start, end, plen):
+    """usable() for an integer network: exact (ipaddress) near special space, else the prefix rule"""
+    if plen < (8 if ver == 4 else 19):
+        return False
+    if ver not in _SUS:
+        m = merge(SUSPECT[ver])
+        _SUS[ver] = ([r[0] for r in m], [r[1] for r in m])
+    starts, ends = _SUS[ver]
+    i = bisect.bisect_right(starts, end) - 1
+    if i >= 0 and ends[i] >= start:
+        return usable(ipaddress.ip_network((start, plen)))
+    return True
+
+
+def merge(ranges):
+    """sorted, overlapping and adjacent ranges joined"""
+    out = []
+    for s, e in sorted(ranges):
+        if out and s <= out[-1][1] + 1:
+            if e > out[-1][1]:
+                out[-1][1] = e
+        else:
+            out.append([s, e])
+    return out
+
+
+def cidrs(ver, start, end):
+    """the fewest CIDR blocks covering start..end: [(network, prefixlen)]"""
+    bits = BITS[ver]
+    res = []
+    while start <= end:
+        size = start & -start if start else 1 << bits
+        while size > end - start + 1:
+            size >>= 1
+        res.append((start, bits - size.bit_length() + 1))
+        start += size
+    return res
+
+
+def fmt_net(ver, a, plen):
+    return '%s/%d' % (socket.inet_ntop(FAMILY[ver], a.to_bytes(BITS[ver] // 8, 'big')), plen)
+
+
+def ranges_to_entries(ranges):
+    """{4: [(s, e)], 6: [...]} -> ['a.b.c.d/nn', ...] (IPv4 first), collapsed"""
+    out = []
+    for ver in (4, 6):
+        for s, e in merge(ranges.get(ver, [])):
+            out.extend(fmt_net(ver, a, p) for a, p in cidrs(ver, s, e))
+    return out
+
+
+def lines_to_ranges(lines, ranges=None):
+    """saved list lines (already checked) -> {4: [(s, e)], 6: [...]}"""
+    ranges = ranges if ranges is not None else {4: [], 6: []}
+    for ln in lines:
+        r = parse_net(ln)
+        if r:
+            ranges[r[0]].append((r[1], r[2]))
+    return ranges
+
+
 def parse_feed(data, fmt='', stats=None):
     """the networks in one downloaded list (text, JSON lines or DShield's tab format)"""
     nets = []
@@ -277,20 +375,23 @@ def parse_feed(data, fmt='', stats=None):
             if len(parts) >= 3 and parts[2].strip().isdigit():
                 cand = '%s/%s' % (parts[0].strip(), parts[2].strip())
         else:
-            cand = re.split(r'[\s,;|]+', line, 1)[0]
+            m = FIRST_WORD.match(line)
+            cand = m.group(0) if m else None
         if not cand:
             continue
-        try:
-            net = ipaddress.ip_network(cand, strict=False)
-        except ValueError:
+        r = parse_net(cand.strip())
+        if r is None:
             bad += 1
             continue
-        if usable(net):
-            nets.append(net)
+        if usable_range(*r):
+            nets.append(r)
     if stats is not None:
         stats['bad'] = stats.get('bad', 0) + bad
         stats['read'] = stats.get('read', 0) + len(nets)
-    return collapse(nets)
+    ranges = {4: [], 6: []}
+    for ver, a, b, _ in nets:
+        ranges[ver].append((a, b))
+    return ranges_to_entries(ranges)
 
 
 def collapse(nets):
@@ -302,22 +403,22 @@ def collapse(nets):
 def country_networks(countries):
     """every range of the given countries in the Traffic Map's DB-IP database"""
     want = {c.encode('ascii') for c in countries}
-    nets = []
     if not want:
-        return nets
+        return []
     look = tm.Lookup()
+    ranges = {4: [], 6: []}
     for table, ver in ((look.geo4, 4), (look.geo6, 6)):
         size, unpack, mm = table.layout.size, table.layout.unpack_from, table.mm
         for i in range(table.n):
             s, e, cc = unpack(mm, i * size)
             if cc not in want:
                 continue
-            if ver == 4:
-                first, last = ipaddress.IPv4Address(s), ipaddress.IPv4Address(e)
-            else:
-                first, last = ipaddress.IPv6Address(s), ipaddress.IPv6Address(e)
-            nets.extend(n for n in ipaddress.summarize_address_range(first, last) if usable(n))
-    return collapse(nets)
+            if ver == 6:
+                s, e = int.from_bytes(s, 'big'), int.from_bytes(e, 'big')
+            for a, p in cidrs(ver, s, e):
+                if usable_range(ver, a, a | ((1 << (BITS[ver] - p)) - 1), p):
+                    ranges[ver].append((a, a | ((1 << (BITS[ver] - p)) - 1)))
+    return ranges_to_entries(ranges)
 
 
 # timed exceptions ("Allow for …"): seconds; 0 = until the firewall restarts
@@ -482,7 +583,7 @@ def update_feed(feed, meta):
     seen = {}
     for url in feed['urls']:
         nets.extend(parse_feed(fetch_text(url), feed.get('format', ''), seen))
-    nets = collapse(nets)
+    nets = ranges_to_entries(lines_to_ranges(nets))
     if seen.get('bad', 0) > seen.get('read', 0):
         # an error page, a login page, a changed format: not a list
         raise IOError('the download is not an address list; keeping the previous list')
@@ -513,12 +614,12 @@ def own_public():
 def build_tables(cfg, own, temp=()):
     """-> {table: [entries]} for the current settings (countries and lists switch on separately)"""
     allow = allow_entries(cfg, own, temp)
-    lists = {'threat': [], 'scanner': [], 'vpn': []}
+    lists = {'threat': {4: [], 6: []}, 'scanner': {4: [], 6: []}, 'vpn': {4: [], 6: []}}
     for fid in cfg['feeds'] if cfg['enabled'] else []:
-        lists[FEED_BY_ID[fid]['kind']].extend(ipaddress.ip_network(x, strict=False) for x in read_lines(feed_path(fid)))
+        lines_to_ranges(read_lines(feed_path(fid)), lists[FEED_BY_ID[fid]['kind']])
     res = {}
     for key, table in TABLES.items():
-        nets = country_networks(cfg['countries']) if key == 'country' else collapse(lists[key])
+        nets = country_networks(cfg['countries']) if key == 'country' else ranges_to_entries(lists[key])
         res[table] = [str(n) for n in nets] + (allow + NEVER_ENTRIES if nets else [])
     return res
 
@@ -527,10 +628,11 @@ def load_tables(tables, st):
     """pfctl -T replace, only for tables that changed (or are empty in pf after a reboot)"""
     errors = []
     applied = st.setdefault('tables', {})
+    # what pf holds now, for every table in one call (not a -T show of a million lines each)
+    counts = table_counts()
     for table, entries in tables.items():
         digest = hashlib.sha1('\n'.join(entries).encode()).hexdigest()
-        rc, so, _ = pfctl('-t', table, '-T', 'show')
-        loaded = len([ln for ln in so.splitlines() if ln.strip()]) if rc == 0 else -1
+        loaded = counts.get(table, -1)
         want = len(entries)
         if not want and loaded <= 0:
             continue                      # nothing to block and nothing loaded: leave pf alone
@@ -558,17 +660,14 @@ def write_flags(tables):
     so its connection list can mark listed addresses without loading the lists
     """
     for key, code in (('threat', b'TH'), ('scanner', b'SC')):
-        nets = []
-        for e in tables[TABLES[key]]:
-            if not e.startswith('!'):
-                nets.append(ipaddress.ip_network(e, strict=False))
+        ranges = lines_to_ranges(e for e in tables[TABLES[key]] if not e.startswith('!'))
         for ver, layout in ((4, tm.GEO4), (6, tm.GEO6)):
             recs = []
-            for n in ipaddress.collapse_addresses([x for x in nets if x.version == ver]):
+            for s, e in merge(ranges[ver]):
                 if ver == 4:
-                    recs.append(layout.pack(int(n.network_address), int(n.broadcast_address), code))
+                    recs.append(layout.pack(s, e, code))
                 else:
-                    recs.append(layout.pack(n.network_address.packed, n.broadcast_address.packed, code))
+                    recs.append(layout.pack(s.to_bytes(16, 'big'), e.to_bytes(16, 'big'), code))
             os.makedirs(SHIELD_DIR, exist_ok=True)
             tm.write_atomic(os.path.join(SHIELD_DIR, '%s%d.bin' % (key, ver)), b''.join(recs), 'wb')
 
@@ -736,6 +835,12 @@ def external_sizes(ext=None):
     ext = external() if ext is None else ext
     if not ext.get('tables'):
         return []
+    counts = table_counts()
+    return [{'table': t, 'name': n, 'entries': counts.get(t, 0)} for t, n in sorted(ext['tables'].items())]
+
+
+def table_counts():
+    """{table: entries} for every pf table, from one pfctl -sT -vv"""
     rc, so, _ = pfctl('-sT', '-vv')
     counts, cur = {}, None
     for line in so.splitlines():
@@ -746,7 +851,7 @@ def external_sizes(ext=None):
         m = re.match(r'^\s+Addresses:\s+(\d+)', line)
         if m and cur:
             counts[cur] = int(m.group(1))
-    return [{'table': t, 'name': n, 'entries': counts.get(t, 0)} for t, n in sorted(ext['tables'].items())]
+    return counts
 
 
 def log_files():
