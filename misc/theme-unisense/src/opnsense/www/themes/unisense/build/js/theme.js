@@ -21,7 +21,7 @@
     'use strict';
 
     var VERSION = '1.22.0';   /* stamped from VERSION by scripts/build.mjs */
-    var REPO_URL = 'https://github.com/ox1d3x3/unisense';
+    var REPO_URL = 'https://github.com/Rickytagn420/unisense-3.0';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
     var ACCENT_KEY = 'unisense.accent';

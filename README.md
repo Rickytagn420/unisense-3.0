@@ -8,14 +8,14 @@
 
 Dark navigation rail · card layout · live dashboard meters · light, dark and auto modes · six accent colours · **Network Map** · **Traffic Map** · no external requests from the GUI.
 
-[![Release](https://img.shields.io/github/v/release/ox1d3x3/unisense?color=006fff)](https://github.com/ox1d3x3/unisense/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/ox1d3x3/unisense/total?color=006fff&label=downloads)](https://github.com/ox1d3x3/unisense/releases)
-[![Stars](https://img.shields.io/github/stars/ox1d3x3/unisense?color=006fff)](https://github.com/ox1d3x3/unisense/stargazers)
-[![CI](https://github.com/ox1d3x3/unisense/actions/workflows/ci.yml/badge.svg)](https://github.com/ox1d3x3/unisense/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/ox1d3x3/unisense?color=blue)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/Rickytagn420/unisense-3.0?color=006fff)](https://github.com/Rickytagn420/unisense-3.0/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Rickytagn420/unisense-3.0/total?color=006fff&label=downloads)](https://github.com/Rickytagn420/unisense-3.0/releases)
+[![Stars](https://img.shields.io/github/stars/Rickytagn420/unisense-3.0?color=006fff)](https://github.com/Rickytagn420/unisense-3.0/stargazers)
+[![CI](https://github.com/Rickytagn420/unisense-3.0/actions/workflows/ci.yml/badge.svg)](https://github.com/Rickytagn420/unisense-3.0/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/Rickytagn420/unisense-3.0?color=blue)](./LICENSE)
 ![OPNsense](https://img.shields.io/badge/OPNsense-25.7%20%7C%2026.1%20%7C%2026.7-d94f00)
 
-[Screenshots](#screenshots) · [Install](#installation) · [Network Map](#network-map) · [Traffic Map](#traffic-map) · [Use](#using-the-theme) · [FAQ](#faq) · [Build](#building-from-source) · [Releases](https://github.com/ox1d3x3/unisense/releases/latest)
+[Screenshots](#screenshots) · [Install](#installation) · [Network Map](#network-map) · [Traffic Map](#traffic-map) · [Use](#using-the-theme) · [FAQ](#faq) · [Build](#building-from-source) · [Releases](https://github.com/Rickytagn420/unisense-3.0/releases/latest)
 
 <br>
 
@@ -28,7 +28,7 @@ Dark navigation rail · card layout · live dashboard meters · light, dark and 
 On the firewall, as root (console **option 8 – Shell**, or SSH), paste one line:
 
 ```sh
-fetch -o - https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh | sh
+fetch -o - https://raw.githubusercontent.com/Rickytagn420/unisense-3.0/main/install.sh | sh
 ```
 
 That's it: the theme, the Network Map and the Traffic Map are installed and the GUI switches to UniSense. Reload the browser tab (Ctrl+F5). Run the same line again any time to update, or use the one-click update: when a new release is out, the appearance button in the top bar gets a dot and its menu shows **Update to X**.
@@ -212,7 +212,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 ### One line (recommended)
 
 ```sh
-fetch -o - https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh | sh
+fetch -o - https://raw.githubusercontent.com/Rickytagn420/unisense-3.0/main/install.sh | sh
 ```
 
 The installer downloads the latest release (or the `main` branch until the first release is published), checks it is complete, installs the theme in one step so a failed download never leaves half a theme behind, adds the Network Map page, refreshes the GUI's menu and caches, and selects the UniSense theme. Running it again updates everything.
@@ -222,7 +222,7 @@ The installer downloads the latest release (or the `main` branch until the first
 Download the installer and run it in a terminal to get a menu (install, install without switching theme, status, uninstall):
 
 ```sh
-fetch -o /tmp/unisense.sh https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh
+fetch -o /tmp/unisense.sh https://raw.githubusercontent.com/Rickytagn420/unisense-3.0/main/install.sh
 sh /tmp/unisense.sh
 ```
 
@@ -245,12 +245,12 @@ Options can be passed through the one-liner too: `fetch -o - …/install.sh | sh
 
 ```sh
 export GITHUB_TOKEN=github_pat_xxx
-curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh | sh
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://raw.githubusercontent.com/Rickytagn420/unisense-3.0/main/install.sh | sh
 ```
 
 ### Manual install
 
-1. Download `unisense.tar.gz` from the [latest release](https://github.com/ox1d3x3/unisense/releases/latest) and copy it to the firewall.
+1. Download `unisense.tar.gz` from the [latest release](https://github.com/Rickytagn420/unisense-3.0/releases/latest) and copy it to the firewall.
 2. `tar -xzf unisense.tar.gz && sh unisense/install.sh`
 
 ### As an OPNsense plugin package
@@ -428,7 +428,7 @@ Each browser keeps its own choice. To reset it, choose **System** and **Blue**, 
 ### Uninstalling
 
 ```sh
-fetch -o - https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh | sh -s -- --uninstall
+fetch -o - https://raw.githubusercontent.com/Rickytagn420/unisense-3.0/main/install.sh | sh -s -- --uninstall
 ```
 
 The GUI is switched back to the default **opnsense** theme first, then the Shield rules and aliases, every UniSense file, the IP databases and the scheduled jobs are removed. Device names stay in the configuration, so a reinstall picks them up again.
@@ -449,7 +449,7 @@ Yes. UniSense's files live in their own directories, which firmware updates do n
 <details>
 <summary><b>Which OPNsense versions are supported?</b></summary>
 
-UniSense is tested against the GUI markup of OPNsense **25.7, 26.1 and 26.7** (see [Testing](#testing)). It only adds CSS and a small script, so it does not affect how the firewall works — if something looks off after an update, switch back to the **opnsense** theme and [open an issue](https://github.com/ox1d3x3/unisense/issues).
+UniSense is tested against the GUI markup of OPNsense **25.7, 26.1 and 26.7** (see [Testing](#testing)). It only adds CSS and a small script, so it does not affect how the firewall works — if something looks off after an update, switch back to the **opnsense** theme and [open an issue](https://github.com/Rickytagn420/unisense-3.0/issues).
 </details>
 
 <details>
@@ -597,13 +597,13 @@ Issues and pull requests are welcome. For visual bugs, please include the OPNsen
 
 ## Changelog
 
-Release notes are on the [Releases](https://github.com/ox1d3x3/unisense/releases) page.
+Release notes are on the [Releases](https://github.com/Rickytagn420/unisense-3.0/releases) page.
 
 ---
 
 <div align="center">
 
-Made by [ox1d3x3](https://github.com/ox1d3x3) · Licensed under [BSD 2-Clause](./LICENSE) · Sibling of [UniWRT](https://github.com/ox1d3x3/uniwrt-luci) for OpenWrt
+Maintained at [Rickytagn420/unisense-3.0](https://github.com/Rickytagn420/unisense-3.0) (originally by [ox1d3x3](https://github.com/ox1d3x3/unisense)) · Licensed under [BSD 2-Clause](./LICENSE)
 
 Traffic Map: IP to Country Lite by [DB-IP](https://db-ip.com) (CC BY 4.0) · networks by [iptoasn.com](https://iptoasn.com) · map data [Natural Earth](https://www.naturalearthdata.com) · flags [FlagKit](https://github.com/madebybowtie/FlagKit) (MIT) — see [THIRD-PARTY.md](./THIRD-PARTY.md)
 

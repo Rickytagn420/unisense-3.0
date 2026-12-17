@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # UniSense for OPNsense — installer, updater and uninstaller
-# https://github.com/ox1d3x3/unisense
+# https://github.com/Rickytagn420/unisense-3.0
 #
 # Easiest: run this on the firewall as root (Shell, option 8):
 #

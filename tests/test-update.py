@@ -48,7 +48,7 @@ setv('1.18.1')
 t('installed version from the theme', up.current_version() == '1.18.1')
 
 # ---- the check
-REL = {'tag_name': 'v1.19.0', 'html_url': 'https://github.com/ox1d3x3/unisense/releases/tag/v1.19.0', 'published_at': '2026-12-16T12:00:00Z'}
+REL = {'tag_name': 'v1.19.0', 'html_url': 'https://github.com/Rickytagn420/unisense-3.0/releases/tag/v1.19.0', 'published_at': '2026-12-16T12:00:00Z'}
 st = up.check({}, 1000, get=lambda url, timeout=10: json.dumps(REL).encode())
 t('check: the newest release', st['latest'] == '1.19.0' and st['error'] is None and st['checked'] == 1000 and 'v1.19.0' in st['url'])
 

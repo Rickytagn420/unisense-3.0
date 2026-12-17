@@ -136,16 +136,16 @@ t "installer uses the files next to it" '[ -s "$B/www/js/unisense/networkmap.js"
 echo "GitHub downloads (mock server with GitHub's URL layout)"
 sh install.sh --uninstall --yes >/dev/null
 WEB="$W/web"
-mkdir -p "$WEB/codeload/refs/heads" "$WEB/releases" "$W/gh/unisense-main" "$W/gh/ox1d3x3-unisense-0123abc"
+mkdir -p "$WEB/codeload/refs/heads" "$WEB/releases" "$W/gh/unisense-3.0-main" "$W/gh/Rickytagn420-unisense-3.0-0123abc"
 # GitHub source tarballs: the whole repository inside "<repo>-<ref>/"
 git ls-files -co --exclude-standard | while IFS= read -r f; do
 	[ -f "$f" ] || continue
-	for d in unisense-main ox1d3x3-unisense-0123abc; do
+	for d in unisense-3.0-main Rickytagn420-unisense-3.0-0123abc; do
 		mkdir -p "$W/gh/$d/$(dirname "$f")" && cp -p "$f" "$W/gh/$d/$f"
 	done
 done
-tar -czf "$WEB/codeload/refs/heads/main" -C "$W/gh" unisense-main
-tar -czf "$WEB/api-tarball.tar.gz" -C "$W/gh" ox1d3x3-unisense-0123abc
+tar -czf "$WEB/codeload/refs/heads/main" -C "$W/gh" unisense-3.0-main
+tar -czf "$WEB/api-tarball.tar.gz" -C "$W/gh" Rickytagn420-unisense-3.0-0123abc
 PORT=$(( 20000 + $$ % 20000 ))
 ( cd "$WEB" && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 ) & SRV=$!
 trap 'kill "$SRV" 2>/dev/null || true' EXIT

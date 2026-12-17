@@ -293,7 +293,7 @@ def update_api(name, body):
         UPDATE.update(phase='running', t=time.time())
         return {'ok': True, 'started': True, 'version': nxt}
     st = {'ok': True, 'current': ver, 'latest': nxt, 'available': UPDATE['phase'] == 'idle',
-          'url': 'https://github.com/ox1d3x3/unisense/releases/tag/v' + nxt, 'checked': int(time.time()) - 3600,
+          'url': 'https://github.com/Rickytagn420/unisense-3.0/releases/tag/v' + nxt, 'checked': int(time.time()) - 3600,
           'error': None, 'running': False, 'last': None, 'auto': UPDATE.get('auto', True)}
     if UPDATE['phase'] == 'running':
         if time.time() - UPDATE['t'] < 3:
