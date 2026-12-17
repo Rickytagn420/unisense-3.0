@@ -186,6 +186,13 @@ def main():
     t('…and all 2,000 blocks were counted (the budget measured real work)', (out or '').strip().endswith('2000'), out)
     secs, mb, out = measure('import shield as S\nS.read_log(S.settings())', senv)
     budget('the next minute, nothing new', secs, mb, 1, 200, out)
+    secs, mb, out = measure('import shield as S, io, contextlib, json\nb = io.StringIO()\n'
+                            'with contextlib.redirect_stdout(b):\n    S.cmd_status()\n'
+                            'd = json.loads(b.getvalue())\n'
+                            'print(sum(h["in"] + h["out"] for h in d["timeline"]["hours"]), d["protection"]["max"])', senv)
+    budget('the Shield page\'s status, with the score and the 24-hour timeline', secs, mb, 2, 200, out)
+    t('…the timeline holds the same 2,000 blocks, and the score is out of 100',
+      (out or '').strip().endswith('2000 100'), out)
 
     print('Privacy: List health')
     try:

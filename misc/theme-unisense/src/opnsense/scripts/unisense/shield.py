@@ -146,6 +146,11 @@ DAYS_KEEP = 30
 READ_MAX = 32 * 1024 * 1024        # log bytes read per run
 FIRST_READ = 4 * 1024 * 1024       # on the very first run: the tail of today's log
 LOOKUP_TTL = 24 * H
+HOURS_KEEP = 7 * 24                # hourly block counts for the timeline: a week
+EVENTS_MAX = 60                    # what happened (new alerts, lists failing or back …), newest first
+SPIKE_MIN = 200                    # an hour with this many blocks from the Internet …
+SPIKE_X = 5                        # … and this many times the usual hour is an unusual wave
+SPIKE_BASE = 24                    # hours counted before anything is called unusual
 
 
 def log(msg):
@@ -873,6 +878,7 @@ def collect(st, cfg):
             threat[label] = bool(EXT_THREAT.search(table) or EXT_THREAT.search(src[label]))
     own = None
     files = log_files()
+    st.setdefault('since', int(now()))     # when counting began (the timeline says so until it is full)
     pos = st.setdefault('log', {})
     if not files or not rules:
         return 0
@@ -928,10 +934,20 @@ def record(st, hits, cfg):
     recent = st.setdefault('recent', [])
     alerts = st.setdefault('alerts', [])
     lists = None
+    hours = st.setdefault('hours', {})
     for h in hits:
         day = time.strftime('%Y-%m-%d', time.localtime(h['ts']))
         d = days.setdefault(day, {})
         d[h['kind']] = d.get(h['kind'], 0) + 1
+        # the hour the block happened in (a log read late still lands in its own hour)
+        b = hours.setdefault(str(int(h['ts'] // H)), [0, 0, 0])
+        if h['kind'].endswith('-out'):
+            b[1] += 1
+            if h['kind'] == 'threat-out' or h.get('threat'):
+                b[2] += 1
+        else:
+            b[0] += 1
+    prune_hours(st)
     look = tm.Lookup()
     for h in hits[-RECENT_MAX:]:
         cc, asn, org = look(h['remote']) if look.ready else ('', 0, '')
@@ -956,6 +972,9 @@ def record(st, hits, cfg):
                     lists = Lists([f for f in cfg['feeds'] if FEED_BY_ID[f]['kind'] == 'threat'])
                 a['lists'] = lists.find(h['remote'])
             alerts.append(a)
+            add_event(st, {'ts': int(h['ts']), 'kind': 'alert', 'device': h['device'], 'remote': h['remote'],
+                           'cc': cc, 'org': org, 'source': a.get('source') or ', '.join(
+                               FEED_BY_ID[f]['name'] for f in a['lists'] if f in FEED_BY_ID)})
         a['count'] += 1
         a['last'] = max(a['last'], h['ts'])
         a['port'] = h['port'] or a['port']
@@ -963,6 +982,108 @@ def record(st, hits, cfg):
     del alerts[ALERTS_MAX:]
     for k in sorted(days)[:-DAYS_KEEP]:
         del days[k]
+
+
+def add_event(st, ev):
+    """keep what happened, newest first (only changes: a new alert, a list failing or back …)"""
+    evs = st.setdefault('events', [])
+    evs.insert(0, ev)                     # newest first, also among events of the same second
+    evs.sort(key=lambda e: e['ts'], reverse=True)
+    del evs[EVENTS_MAX:]
+
+
+def prune_hours(st):
+    hours = st.get('hours')
+    if hours:
+        first = int(now() // H) - HOURS_KEEP
+        for k in [k for k in hours if int(k) < first]:
+            del hours[k]
+
+
+def timeline(st):
+    """the last 24 hours, hour by hour, and what happened in the last week"""
+    hours = st.get('hours', {})
+    cur = int(now() // H)
+    rows = []
+    for hr in range(cur - 23, cur + 1):
+        b = hours.get(str(hr), [0, 0, 0])
+        rows.append({'t': hr * H, 'in': b[0], 'out': b[1], 'threat': b[2]})
+    # an unusual wave from the Internet: far above the usual hour of the past week. Only once a day
+    # of hours has been counted: without that, a busy but normal WAN would look like a wave.
+    since = st.get('since', now())
+    counted = [hr for hr in range(cur - HOURS_KEEP, cur + 1) if hr * H >= since - H]
+    week = sorted(hours.get(str(hr), [0])[0] for hr in counted)
+    usual = week[len(week) // 2] if week else 0
+    spikes = []
+    if len(counted) > SPIKE_BASE:
+        spikes = [{'ts': hr * H, 'kind': 'spike', 'count': hours[str(hr)][0]} for hr in counted
+                  if str(hr) in hours and hours[str(hr)][0] >= max(SPIKE_MIN, SPIKE_X * usual)]
+    week_ago = now() - 7 * 86400
+    evs = [e for e in st.get('events', []) if e['ts'] >= week_ago] + spikes
+    evs.sort(key=lambda e: e['ts'], reverse=True)
+    return {'hours': rows, 'events': evs[:30], 'since': int(since), 'usual': usual}
+
+
+GRADES = ((90, 'excellent'), (75, 'good'), (50, 'fair'), (0, 'risk'))
+
+
+def protection(st, cfg, checks):
+    """a score out of 100: Shield's own state and the firewall settings that matter most.
+    Blocks never raise it (more blocks is not more protection); choices such as a console's
+    port forward are shown but cost nothing."""
+    chk = {c['id']: c for c in checks}
+    items = []
+
+    def add(iid, mx, got, title, detail, url='', action=''):
+        items.append({'id': iid, 'max': mx, 'got': int(round(got)), 'ok': got >= mx, 'title': title,
+                      'detail': detail, 'url': url, 'action': action})
+
+    c = chk.get('shield', {})
+    add('shield', 25, 25 if c.get('ok') else 0, 'Shield threat lists', c.get('detail', ''), '', 'enable')
+    t = now()
+    on = [f for f in cfg['feeds'] if cfg['enabled'] and FEED_BY_ID[f]['kind'] in ('threat', 'scanner')]
+    meta = st.get('feeds', {})
+    stale = [FEED_BY_ID[f]['name'] for f in on if meta.get(f, {}).get('error') or
+             t - meta.get(f, {}).get('updated', 0) > 3 * FEED_BY_ID[f]['every']]
+    if not on:
+        add('fresh', 10, 0, 'Lists up to date', 'No threat lists are on.', '', 'enable')
+    else:
+        add('fresh', 10, 10.0 * (len(on) - len(stale)) / len(on), 'Lists up to date',
+            'Every list refreshed on time.' if not stale else
+            'Not refreshed lately: %s. Check the Internet connection, or press Update lists now.' %
+            ', '.join(stale[:3]) + (' and %d more' % (len(stale) - 3) if len(stale) > 3 else ''), '', 'update')
+    errs = st.get('errors') or []
+    add('tables', 10, 0 if errs else 10, 'Block tables loaded',
+        'Every block table is in the firewall.' if not errs else errs[0][:200], '', 'update')
+    scan = any(FEED_BY_ID[f]['kind'] == 'scanner' for f in cfg['feeds']) and cfg['enabled']
+    add('scanner', 5, 5 if scan else 0, 'Scanner lists',
+        'Known port scanners are dropped before they reach you.' if scan else
+        'Turn on a scanner list (DShield or CINS Army) to drop known port scanners.', '', 'lists')
+    shown = visible_alerts(st)
+    day = [a for a in shown if a['last'] >= t - 86400]
+    week = [a for a in shown if a['last'] >= t - 7 * 86400]
+    if day:
+        n = len({a['device'] for a in day})
+        add('alerts', 20, 0, 'No device trying known-bad addresses',
+            '%d device%s tried to reach a known-bad address in the last 24 h. Check %s, then dismiss the alert.' %
+            (n, '' if n == 1 else 's', 'it' if n == 1 else 'them'), '', 'alerts')
+    elif week:
+        add('alerts', 20, 10, 'No device trying known-bad addresses',
+            'A device tried to reach a known-bad address this week. Dismiss the alert once you have checked it.',
+            '', 'alerts')
+    else:
+        add('alerts', 20, 20, 'No device trying known-bad addresses', 'No device has tried in the last week.')
+    for cid, mx in (('dnsbl', 10), ('https', 5), ('ssh', 5), ('bogons', 5), ('dnssec', 5)):
+        c = chk.get(cid)
+        if c:
+            add(cid, mx, mx if c['ok'] else 0, c['title'], c['detail'], c['url'])
+    c = chk.get('exposed')
+    if c:
+        add('exposed', 0, 0, c['title'], c['detail'], c['url'])
+        items[-1]['ok'] = c['ok']
+    score = sum(i['got'] for i in items)
+    grade = next(g for lim, g in GRADES if score >= lim)
+    return {'score': score, 'max': sum(i['max'] for i in items), 'grade': grade, 'items': items}
 
 
 # ---------------------------------------------------------------- commands
@@ -1013,6 +1134,7 @@ def read_log(cfg):
                 apply(cfg, st)            # a timed exception ran out: take it out of the tables
             gone = prune_domains(st)
             collect(st, cfg)
+            prune_hours(st)
             if json.dumps(st, sort_keys=True) != before:
                 save_json(STATE_FILE, st)
         except OSError:
@@ -1028,7 +1150,8 @@ def visible_alerts(st):
 
 
 def cmd_status():
-    cfg = settings()
+    root = config_root()
+    cfg = settings(root)
     st = read_log(cfg)
     tables = st.get('tables', {})
     shown = visible_alerts(st)
@@ -1047,6 +1170,7 @@ def cmd_status():
         'alerts_total': len(shown), 'requests_pending': pending_count(), 'keys': {'vt': bool(cfg['vtkey']), 'abuseipdb': bool(cfg['abusekey'])},
         'db': bool(tm.Lookup().geo4.n), 'errors': st.get('errors', []), 'home': home_country(),
         'allows': allow_list(st, cfg), 'external': ext,
+        'protection': protection(st, cfg, checkup_checks(root, cfg)), 'timeline': timeline(st),
     })
 
 
@@ -1099,6 +1223,10 @@ def apply(cfg, st, kill=False):
             write_flags(tables)        # the Traffic Map's list marks (kept as they were when the guard trips)
         except OSError as e:
             log('could not write the flag files: %s' % e)
+    if errors and not st.get('errors'):
+        add_event(st, {'ts': int(now()), 'kind': 'tables-error', 'error': errors[0][:200]})
+    elif not errors and st.get('errors'):
+        add_event(st, {'ts': int(now()), 'kind': 'tables-back'})
     newly = [c for c in cfg['countries'] if c not in st.get('countries', [])]
     killed = kill_states(set(newly)) if kill and newly else 0
     st['countries'] = cfg['countries']
@@ -1129,6 +1257,7 @@ def cmd_update(force=False):
             if have and not force and now() - m.get('checked', 0) < feed['every'] - 60:
                 continue
             m['checked'] = int(now())
+            was = m.get('error', '')
             try:
                 m['entries'] = update_feed(feed, m)
                 m['updated'] = int(now())
@@ -1137,6 +1266,10 @@ def cmd_update(force=False):
             except Exception as e:  # a list that is down must not stop the others
                 m['error'] = str(e)[:200] or e.__class__.__name__
                 log('%s: %s' % (fid, m['error']))
+            if m['error'] and not was:
+                add_event(st, {'ts': int(now()), 'kind': 'list-error', 'name': feed['name'], 'error': m['error']})
+            elif was and not m['error']:
+                add_event(st, {'ts': int(now()), 'kind': 'list-back', 'name': feed['name']})
         st['updated'] = int(now()) if done else st.get('updated', 0)
         errors, _ = apply(cfg, st)
         gone = prune_domains(st)          # the cron job ends timed website approvals too
@@ -1537,10 +1670,8 @@ def cmd_check(ip):
     return out(res)
 
 
-def cmd_checkup():
+def checkup_checks(root, cfg):
     """a few settings that matter most for a home firewall; read-only"""
-    root = config_root()
-    cfg = settings(root)
     checks = []
 
     def add(cid, ok, title, detail, url, level='warn'):
@@ -1554,16 +1685,20 @@ def cmd_checkup():
     ssh_on = text(sysn, 'ssh/enabled') in ('enabled', '1')
     ssh_root = text(sysn, 'ssh/permitrootlogin') == '1'
     ssh_pw = text(sysn, 'ssh/passwordauth') == '1'
-    add('ssh', not (ssh_on and ssh_root and ssh_pw), 'SSH root password login',
+    add('ssh', not (ssh_on and ssh_root and ssh_pw), 'No root password login over SSH',
         'SSH is off or uses keys.' if not ssh_on or not (ssh_root and ssh_pw) else
         'SSH allows root to log in with a password. Use a key, or turn password login off.',
         '/system_advanced_admin.php')
     wan = root.find('interfaces/wan') if root is not None else None
-    bogons = text(wan, 'blockbogons') == '1' and text(wan, 'blockpriv') == '1'
-    add('bogons', bogons, 'Private and bogon addresses on WAN',
-        'Spoofed and unroutable sources are dropped on WAN.' if bogons else
-        'Turn on "Block private networks" and "Block bogon networks" on the WAN interface (leave private '
-        'off if your modem gives you a private WAN address).', '/interfaces.php?if=wan')
+    # bogons decide it: "Block private networks" must stay off when the modem hands out a private WAN address
+    bogons = text(wan, 'blockbogons') == '1'
+    priv = text(wan, 'blockpriv') == '1'
+    add('bogons', bogons, 'Bogon addresses dropped on WAN',
+        ('Spoofed and unroutable sources are dropped on WAN.' if priv else
+         'Unroutable sources are dropped on WAN. "Block private networks" is off: right if your modem gives '
+         'you a private WAN address, otherwise turn it on too.') if bogons else
+        'Turn on "Block bogon networks" on the WAN interface (and "Block private networks", unless your modem '
+        'gives you a private WAN address).', '/interfaces.php?if=wan')
     ub = root.find('OPNsense/unboundplus') if root is not None else None
     unbound_on = text(ub, 'general/enabled') == '1'
     add('dnssec', not unbound_on or text(ub, 'general/dnssec') == '1', 'DNSSEC validation',
@@ -1579,10 +1714,10 @@ def cmd_checkup():
             dnsbl = True
     agh = text(root.find('OPNsense/unisense/privacy') if root is not None else None, 'provider') == 'adguard'
     if agh:
-        add('dnsbl', True, 'DNS blocklist', 'AdGuard Home blocks ads, trackers and malware domains (Lobby: Privacy).',
+        add('dnsbl', True, 'DNS blocklist for malware domains', 'AdGuard Home blocks ads, trackers and malware domains (Lobby: Privacy).',
             '/ui/unisense/privacy')
     else:
-        add('dnsbl', dnsbl or not unbound_on, 'DNS blocklist',
+        add('dnsbl', dnsbl or not unbound_on, 'DNS blocklist for malware domains',
             'Unbound blocks known malware and tracking domains.' if dnsbl else
             'Shield blocks bad addresses; ad, tracker and malware domains can be blocked too: turn on '
             'Lobby: Privacy.' if unbound_on else 'Unbound DNS is not in use.',
@@ -1606,11 +1741,17 @@ def cmd_checkup():
     forwards += len([r for r in (root.findall('OPNsense/Firewall/DNat/rule') if root is not None else [])
                      if text(r, 'disabled') != '1'])
     exposed = open_rules + forwards
-    add('exposed', exposed == 0, 'Open to the Internet',
+    add('exposed', exposed == 0, 'Nothing open to the whole Internet',
         'No WAN rule or port forward accepts connections from anywhere.' if exposed == 0 else
         '%d port forward(s) and %d WAN rule(s) accept connections from anywhere. Country blocking and the '
         'scanner lists protect them; limit the source where you can.' % (forwards, open_rules),
         '/ui/firewall/d_nat' if forwards else '/firewall_rules.php?if=wan', 'info')
+    return checks
+
+
+def cmd_checkup():
+    root = config_root()
+    checks = checkup_checks(root, settings(root))
     return out({'ok': True, 'checks': checks,
                 'score': len([c for c in checks if c['ok']]), 'total': len(checks)})
 

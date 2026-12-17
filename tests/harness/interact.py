@@ -1193,6 +1193,53 @@ def main():
         check(pg.is_hidden('[data-ush="lists-card"]') and pg.is_visible('[data-ush="alerts-card"]'), 'Overview shows activity, not settings')
         check(pg.locator('.ush-stat').count() == 4, 'four counters')
         check(pg.is_visible('[data-ush="alerts-card"]') and pg.locator('[data-ush="alerts"] tbody tr').count() == 2, 'device alerts listed')
+        # Phase 4: the protection score and the 24-hour timeline
+        ring = pg.locator('#ush-top .ush-ring')
+        check(ring.count() == 1 and ring.inner_text().strip() == '65' and 'is-fair' in (ring.get_attribute('class') or '') and
+              'Fair' in pg.inner_text('#ush-top .ush-grade'), 'status card: the score ring and its grade', pg.inner_text('#ush-top')[:80])
+        sc = pg.inner_text('[data-ush="checkup-card"]')
+        check('Protection score' in sc and '65' in sc and '/ 100' in sc, 'score card: score out of 100', sc[:120])
+        todo = pg.locator('[data-ush="checkup"] .is-todo')
+        check(todo.count() == 3 and '+20' in todo.first.inner_text() and 'known-bad' in todo.first.inner_text(),
+              'score card: what would raise it, biggest gain first', todo.first.inner_text()[:120] if todo.count() else '')
+        check(pg.locator('[data-ush="checkup"] .is-note').count() == 1 and 'no points' in pg.inner_text('[data-ush="checkup"] .is-note'),
+              'score card: open ports shown, but cost no points')
+        check('7 things already right' in pg.inner_text('details.ush-done summary') and not pg.is_visible('details.ush-done .is-ok'),
+              'score card: what is right is folded away')
+        cols = pg.locator('[data-ush="timeline"] .ush-tl-col')
+        check(cols.count() == 24 and pg.locator('[data-ush="timeline"] .ush-tl-col.is-spike').count() == 1 and
+              'from the Internet' in pg.inner_text('[data-ush="tl-legend"]'), 'timeline: 24 hours, the wave marked, a legend')
+        tip = cols.nth(18).get_attribute('title') or ''
+        check('640 from the Internet' in tip, 'timeline: each hour says what it holds', tip)
+        evs = pg.locator('.ush-tl-events li')
+        check(evs.count() == 5 and 'ps5' in evs.first.inner_text() and 'Unusual wave' in pg.inner_text('.ush-tl-events'),
+              'timeline: newest events, device by name, the wave explained', [evs.count(), evs.first.inner_text()[:80] if evs.count() else ''])
+        pg.click('[data-ush-action="tl-more"]'); pg.wait_for_timeout(200)
+        check(evs.count() == 7 and 'Block tables could not load' in pg.inner_text('.ush-tl-events') and
+              pg.inner_text('[data-ush-action="tl-more"]') == 'Show fewer', 'timeline: Show all lists the whole week')
+        pg.click('[data-ush-fix="alerts"]'); pg.wait_for_timeout(700)
+        top_alerts = pg.evaluate("document.querySelector('[data-ush=\\'alerts-card\\']').getBoundingClientRect().top")
+        check(-5 < top_alerts < 200, 'score card: Show takes you to the alerts', top_alerts)
+        pg.click('[data-ush-tab="privacy"]'); pg.wait_for_timeout(400)
+        pg.click('#ush-top .ush-ring'); pg.wait_for_timeout(800)
+        sel = pg.get_attribute('[data-ush-tab="overview"]', 'aria-selected')
+        top_sc = pg.evaluate("(function (r) { return [r.top, innerHeight - r.top]; })(document.querySelector('[data-ush=\\'checkup-card\\']').getBoundingClientRect())")
+        check(sel == 'true' and -5 < top_sc[0] and top_sc[1] > 150, 'the ring opens Overview at the score (in view), from any tab', [sel, top_sc])
+        pg.click('[data-ush-tab="settings"]'); pg.wait_for_timeout(500)
+        check(pg.is_hidden('[data-ush="timeline-card"]') and pg.is_hidden('[data-ush="checkup-card"]') and pg.is_visible('[data-ush="lists-card"]'),
+              'Settings tab: settings only, no timeline or score')
+        pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(500)
+        check(pg.is_visible('[data-ush="timeline-card"]'), 'back on Overview: the timeline again')
+        sh_items = pg.inner_text('[data-ush="checkup"]')
+        check('No root password login over SSH' in sh_items, 'score card: items read as goals', sh_items[:200])
+        urllib_post('/__shnew', b'1')
+        pn = ctx.new_page(); pe = []; watch(pn, pe)
+        pn.goto(f'{base}/shield.html'); pn.wait_for_selector('.ush-tl-col', timeout=15000); pn.wait_for_timeout(600)
+        check('Counting since' in pn.inner_text('[data-ush="timeline"]') and 'Nothing unusual' in pn.inner_text('.ush-tl-events'),
+              'just installed: the timeline says it is filling in, and that all is quiet', pn.inner_text('[data-ush="timeline"]')[:160])
+        check(not pe, 'no console errors (new timeline): ' + '; '.join(pe))
+        pn.close()
+        urllib_post('/__shnew', b'0')
         badge = pg.locator('#mainmenu a[href="/ui/unisense/shield"] .us-alert-badge')
         check(badge.count() == 1, 'unseen alerts counted on the Shield menu entry')
         check(pg.locator('[data-ush="recent"] tbody tr').count() > 10, 'recent blocks listed')
@@ -1216,7 +1263,7 @@ def main():
         check(pg.is_visible('[data-ush="lists"]') and pg.get_attribute('[data-ush="lists-card"] .utm-card-head', 'aria-expanded') == 'true',
               'a section opens in place')
         pg.evaluate("document.querySelectorAll('.ush-sec').forEach(function (c) { c.classList.add('is-open'); })")
-        check(pg.locator('.ush-feed').count() == 7 and pg.locator('.ush-feed.is-on').count() == 5, 'threat lists with their switches')
+        check(pg.locator('#ush .ush-feed').count() == 7 and pg.locator('#ush .ush-feed.is-on').count() == 5, 'threat lists with their switches')
         check(pg.locator('#ush .ush-chip').count() == 2, 'blocked countries as chips')
         pg.fill('[data-ush="add-cc"]', 'China (CN)')
         pg.click('[data-ush="add-form"] button'); pg.wait_for_timeout(800)

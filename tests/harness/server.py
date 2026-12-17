@@ -670,9 +670,78 @@ class Handler(SimpleHTTPRequestHandler):
                 'updated': now - 600, 'stats': {'today': days[-1]['counts'], 'week': week, 'days': days},
                 'alerts': unseen, 'alerts_total': 2, 'keys': {'vt': sh['vtkey'], 'abuseipdb': sh['abuseipdbkey']},
                 'db': True, 'errors': [], 'home': 'AU',
+                'protection': self.sh_protection(unseen), 'timeline': self.sh_timeline(),
                 'allows': [{'net': n + '/32', 'addr': n, 'dur': d, 'until': u, 'added': now, 'forever': False}
                            for n, (d, u) in sorted(sh['allows'].items())] +
                           [{'net': a, 'addr': a, 'dur': 'forever', 'until': 0, 'added': 0, 'forever': True} for a in sh['allowlist']]}
+
+    def sh_checks(self):
+        return [
+                {'id': 'https', 'ok': True, 'level': 'ok', 'title': 'Web GUI over HTTPS', 'detail': 'Logins to this page are encrypted.', 'url': '#'},
+                {'id': 'ssh', 'ok': False, 'level': 'warn', 'title': 'No root password login over SSH',
+                 'detail': 'SSH allows root to log in with a password. Use a key, or turn password login off.', 'url': '#'},
+                {'id': 'bogons', 'ok': True, 'level': 'ok', 'title': 'Bogon addresses dropped on WAN', 'detail': 'Spoofed and unroutable sources are dropped on WAN.', 'url': '#'},
+                {'id': 'dnssec', 'ok': True, 'level': 'ok', 'title': 'DNSSEC validation', 'detail': 'Forged DNS answers are rejected.', 'url': '#'},
+                {'id': 'dnsbl', 'ok': False, 'level': 'info', 'title': 'DNS blocklist for malware domains',
+                 'detail': 'Shield blocks bad addresses; Unbound can also block bad domain names. Turn on a blocklist under Services &gt; Unbound DNS &gt; Blocklist.', 'url': '#'},
+                {'id': 'shield', 'ok': True, 'level': 'ok', 'title': 'Shield threat lists', 'detail': 'Botnet and criminal networks are blocked for every device.', 'url': '#'},
+                {'id': 'exposed', 'ok': False, 'level': 'info', 'title': 'Nothing open to the whole Internet',
+                 'detail': '2 port forward(s) and 0 WAN rule(s) accept connections from anywhere. Country blocking and the scanner lists protect them; limit the source where you can.', 'url': '#'}]
+
+    def sh_protection(self, unseen):
+        sh = self.SH
+        chk = {c['id']: c for c in self.sh_checks()}
+        on = sh['enabled']
+        items = [
+            {'id': 'shield', 'max': 25, 'got': 25 if on else 0, 'title': 'Shield threat lists', 'detail': chk['shield']['detail'] if on else
+             'Turn on Shield with the recommended lists.', 'url': '', 'action': 'enable'},
+            {'id': 'fresh', 'max': 10, 'got': 10 if on else 0, 'title': 'Lists up to date',
+             'detail': 'Every list refreshed on time.' if on else 'No threat lists are on.', 'url': '', 'action': 'update'},
+            {'id': 'tables', 'max': 10, 'got': 10, 'title': 'Block tables loaded', 'detail': 'Every block table is in the firewall.', 'url': '', 'action': 'update'},
+            {'id': 'scanner', 'max': 5, 'got': 5 if on else 0, 'title': 'Scanner lists',
+             'detail': 'Known port scanners are dropped before they reach you.', 'url': '', 'action': 'lists'},
+            {'id': 'alerts', 'max': 20, 'got': 0, 'title': 'No device trying known-bad addresses',
+             'detail': '1 device tried to reach a known-bad address in the last 24 h. Check it, then dismiss the alert.', 'url': '', 'action': 'alerts'}]
+        for cid, mx in (('dnsbl', 10), ('https', 5), ('ssh', 5), ('bogons', 5), ('dnssec', 5)):
+            c = chk[cid]
+            items.append({'id': cid, 'max': mx, 'got': mx if c['ok'] else 0, 'title': c['title'], 'detail': c['detail'], 'url': c['url'], 'action': ''})
+        c = chk['exposed']
+        items.append({'id': 'exposed', 'max': 0, 'got': 0, 'title': c['title'], 'detail': c['detail'], 'url': c['url'], 'action': ''})
+        for x in items:
+            x['ok'] = x['got'] >= x['max'] if x['id'] != 'exposed' else c['ok']
+        score = sum(x['got'] for x in items)
+        grade = 'excellent' if score >= 90 else 'good' if score >= 75 else 'fair' if score >= 50 else 'risk'
+        return {'score': score, 'max': 100, 'grade': grade, 'items': items}
+
+    def sh_timeline(self):
+        now = int(time.time())
+        cur = now // 3600
+        rnd = random.Random(3)
+        hours = []
+        for hr in range(cur - 23, cur + 1):
+            i_n = rnd.randint(25, 90) + (40 if 1 <= (hr % 24) <= 6 else 0)
+            if hr == cur - 5:
+                i_n = 640                      # an unusual wave
+            o = rnd.choice([0, 0, 0, 1, 2])
+            th = 2 if hr == cur else 1 if hr == cur - 9 else 0
+            hours.append({'t': hr * 3600, 'in': i_n, 'out': o + th, 'threat': th})
+        since = now - 2 * 3600 if self.SH.get('tl_new') else now - 9 * 86400
+        if self.SH.get('tl_new'):
+            for h in hours[:-2]:
+                h['in'] = h['out'] = h['threat'] = 0
+        events = [
+            {'ts': now - 95, 'kind': 'alert', 'device': '192.168.1.42', 'remote': '50.16.16.211', 'cc': 'US', 'org': 'AMAZON-AES',
+             'source': 'abuse.ch Feodo Tracker'},
+            {'ts': (cur - 5) * 3600, 'kind': 'spike', 'count': 640},
+            {'ts': now - 3 * 3600, 'kind': 'list-back', 'name': 'CINS Army'},
+            {'ts': now - 4 * 3600 - 600, 'kind': 'list-error', 'name': 'CINS Army',
+             'error': 'Could not reach cinsscore.com (timed out).'},
+            {'ts': now - 26 * 3600, 'kind': 'alert', 'device': '192.168.20.15', 'remote': '1.10.16.9', 'cc': 'CN', 'org': 'CHINANET',
+             'source': 'Spamhaus DROP'},
+            {'ts': now - 3 * 86400, 'kind': 'tables-back'},
+            {'ts': now - 3 * 86400 - 900, 'kind': 'tables-error',
+             'error': 'unisense_threats: too many addresses for the firewall: raise Firewall Maximum Table Entries'}]
+        return {'hours': hours, 'events': events if not self.SH.get('tl_new') else [], 'since': since, 'usual': 55}
 
     def sh_status_ext(self, st):
         st['external'] = [{'table': '__qfeeds_malware_ip', 'name': 'Q-Feeds', 'entries': 134010},
@@ -771,17 +840,7 @@ class Handler(SimpleHTTPRequestHandler):
             time.sleep(0.6)
             return self._json({'ok': True, 'updated': ['feodo'], 'errors': []})
         if action == 'checkup':
-            return self._json({'ok': True, 'score': 4, 'total': 7, 'checks': [
-                {'id': 'https', 'ok': True, 'level': 'ok', 'title': 'Web GUI uses HTTPS', 'detail': 'Logins to this page are encrypted.', 'url': '#'},
-                {'id': 'ssh', 'ok': False, 'level': 'warn', 'title': 'SSH is not open to password logins as root',
-                 'detail': 'SSH allows root to log in with a password. Use a key, or turn password login off.', 'url': '#'},
-                {'id': 'bogons', 'ok': True, 'level': 'ok', 'title': 'WAN drops private and bogon addresses', 'detail': 'Spoofed and unroutable sources are dropped on WAN.', 'url': '#'},
-                {'id': 'dnssec', 'ok': True, 'level': 'ok', 'title': 'DNSSEC validation', 'detail': 'Forged DNS answers are rejected.', 'url': '#'},
-                {'id': 'dnsbl', 'ok': False, 'level': 'info', 'title': 'DNS blocklist for malware domains',
-                 'detail': 'Shield blocks bad addresses; Unbound can also block bad domain names. Turn on a blocklist under Services &gt; Unbound DNS &gt; Blocklist.', 'url': '#'},
-                {'id': 'shield', 'ok': True, 'level': 'ok', 'title': 'Shield threat lists', 'detail': 'Botnet and criminal networks are blocked for every device.', 'url': '#'},
-                {'id': 'exposed', 'ok': False, 'level': 'info', 'title': 'Nothing open to the whole Internet',
-                 'detail': '2 port forward(s) and 0 WAN rule(s) accept connections from anywhere. Country blocking and the scanner lists protect them; limit the source where you can.', 'url': '#'}]})
+            return self._json({'ok': True, 'score': 4, 'total': 7, 'checks': self.sh_checks()})
         if action in ('allow', 'unallow'):
             body = self.sh_body()
             addr = str(body.get('address', ''))
@@ -1069,6 +1128,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True})
         if self.path == '/__update':         # tests: back to "an update is available"
             UPDATE.update(phase='idle', t=0, auto=True)
+            return self._json({'ok': True})
+        if self.path == '/__shnew':          # tests: Shield only just started counting (the timeline is filling)
+            Handler.SH['tl_new'] = self.body == b'1'
             return self._json({'ok': True})
         if self.path == '/__updstale':       # tests: the last update check predates the newest release
             UPDATE['stale'] = self.body == b'1'

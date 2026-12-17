@@ -89,6 +89,53 @@ t "backup made" '[ -n "$(ls /conf/backup)" ]'
 t "nothing else in the config changed" 'stable "$S/config.orig.xml" | diff -q - "$(stable /conf/config.xml > "$S/now.xml"; echo "$S/now.xml")" >/dev/null'
 t "network map config section created" 'grep -q "<unisense>" /conf/config.xml'
 
+echo "dashboard: core's own DashboardController loads every widget"
+# 1.28.0 shipped a widget whose texts core could not translate, and the whole
+# Lobby: Dashboard failed with "Unexpected error". Run core's real loader on
+# core's widgets plus ours (only the login check is stubbed).
+mkdir -p "$S/opnsense/www/js/widgets/Metadata"
+cp -n "$CORE"/src/opnsense/www/js/widgets/*.js "$S/opnsense/www/js/widgets/" 2>/dev/null || true
+cp -n "$CORE"/src/opnsense/www/js/widgets/Metadata/*.xml "$S/opnsense/www/js/widgets/Metadata/" 2>/dev/null || true
+cat > "$S/dash.php" <<'PHP'
+<?php
+require_once 'script/load_phalcon.php';
+class UsDash extends \OPNsense\Core\Api\DashboardController
+{
+    public function getUserName() { return 'root'; }
+}
+$c = (new ReflectionClass('UsDash'))->newInstanceWithoutConstructor();
+$p = new ReflectionProperty('OPNsense\Core\Api\DashboardController', 'acl');
+$p->setAccessible(true);
+$p->setValue($c, new class { public function isPageAccessible($u, $e) { return true; } });
+if (property_exists('OPNsense\Core\Api\DashboardController', 'usermdl')) {        // 26.1 and later: no saved dashboard
+    $u = new ReflectionProperty('OPNsense\Core\Api\DashboardController', 'usermdl');
+    $u->setAccessible(true);
+    $u->setValue($c, new class { public function getUserByName($n) { return null; } });
+}
+try {
+    if (method_exists('OPNsense\Core\Api\DashboardController', 'getAvailableModules')) {   // 26.7 and later
+        $m = new ReflectionMethod('OPNsense\Core\Api\DashboardController', 'getAvailableModules');
+        $m->setAccessible(true);
+        $mods = $m->invoke($c);
+    } else {                                                                                   // 25.7, 26.1
+        $mods = $c->getDashboardAction()['modules'];
+    }
+} catch (Throwable $e) {
+    echo 'ERROR ', get_class($e), ': ', $e->getMessage(), "\n";
+    exit(1);
+}
+foreach ($mods as $mod) {
+    if (stripos($mod['id'], 'unisense') === 0) {
+        $bad = array_filter($mod['translations'], function ($v) { return !is_string($v); });
+        echo $mod['id'], ' ', count($mod['translations']), ($bad ? ' NONSTRING' : ''), "\n";
+    }
+}
+echo 'modules ', count($mods), "\n";
+PHP
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/dash.php" 2>&1)" || true
+t "core's DashboardController loads all widgets without an error" '! printf "%s" "$out" | grep -q -E "ERROR|Fatal|Warning|Deprecated"' show
+t "UniSense widgets are offered, every text a plain string" 'printf "%s" "$out" | grep -q "^unisenseinternet [0-9]" && printf "%s" "$out" | grep -q "^unisenseshield [0-9]" && ! printf "%s" "$out" | grep -q NONSTRING' show
+
 echo "Traffic Map cron jobs (real cron model)"
 t "configd restarted for the new actions" 'grep -q "service configd restart" "$S/calls"'
 t "cron job saved" 'grep -q "<command>unisense geoip update</command>" /conf/config.xml && grep -q "<origin>UniSense</origin>" /conf/config.xml'

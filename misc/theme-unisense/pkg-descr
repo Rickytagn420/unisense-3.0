@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.29.0
+
+* Shield: protection score out of 100 with what would raise it, and a
+  24-hour timeline of blocks and what happened this week
+* Tests: core's own dashboard loader runs on every widget (catches 1.28.0)
+
 1.28.1
 
 * Fix: Lobby Dashboard showed "Unexpected error" in 1.28.0 (a repeated

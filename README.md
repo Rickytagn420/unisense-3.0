@@ -169,7 +169,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Block countries** from the Traffic Map (one click on a country's connections) or the Shield page: connections from them are dropped and your devices get an instant refusal, so nothing hangs; open connections end straight away
 - **Threat lists that update themselves** — free public feeds of botnet command servers, hijacked/criminal networks and active attackers (Spamhaus DROP, abuse.ch Feodo Tracker, Emerging Threats, CINS Army, DShield; blocklist.de and Tor exits optional), checked every 15 minutes
 - **Alerts** when a device on your network tries to reach a known-bad address — usually the first sign of an infected device — with a red count on the menu
-- Live counters, the latest blocks, an **address check** (country, network, which lists, and VirusTotal / AbuseIPDB scores with a free API key) and a short **security checkup** of your settings
+- Live counters, the latest blocks, an **address check** (country, network, which lists, and VirusTotal / AbuseIPDB scores with a free API key), a **protection score** out of 100 with what would raise it, and a **24-hour timeline** of blocks and what happened
 - **Gaming-safe**: just firewall table lookups (no packet inspection, no added latency), and scanner lists only ever block inbound
 
 - **Alerts you can clear**: *Mark as seen* folds them into "Earlier alerts"; *Dismiss* hides one until that device tries again
@@ -369,7 +369,21 @@ Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Ev
 
 **Address check.** Type any IP (or click 🔍 next to a block or connection): its country and network, the lists it is on, and whether Shield blocks it. Add a free [VirusTotal](https://www.virustotal.com/gui/join-us) or [AbuseIPDB](https://www.abuseipdb.com/register) API key under *Reputation lookups* to see their scores too (the lookup is made by the firewall, only when you click; keys stay in the configuration).
 
-**Security checkup.** A read-only look at a few settings that matter on a home firewall: HTTPS for the GUI, SSH root password login, private/bogon blocking on WAN, DNSSEC, a DNS blocklist for malware domains, the threat lists, and what is open to the whole Internet. Each item links to the page where it is set.
+**Protection score.** The ring on the card at the top of Shield is a score out of 100; click it for what counts and what would raise it, biggest gain first, each with a button that fixes it or opens the page where it is set:
+
+| Counts | Points |
+|---|---|
+| Shield on with threat lists | 25 |
+| No device tried to reach a known-bad address (in the last 24 h: none; earlier this week: half) | 20 |
+| Every list refreshed on time | 10 |
+| Block tables loaded | 10 |
+| A DNS blocklist for malware domains (Lobby: Privacy, or AdGuard Home) | 10 |
+| A scanner list on | 5 |
+| HTTPS for the GUI · no SSH root password login · private/bogon blocking on WAN · DNSSEC | 5 each |
+
+What is open to the whole Internet (port forwards, WAN pass rules) is shown but costs nothing: a console's port forward is a choice. More blocks never raise the score. *Excellent* is 90 or more, *Good* 75, *Fair* 50, below that *At risk*.
+
+**Last 24 hours.** Blocks per hour from the Internet, by your devices and to known-bad addresses (hover an hour for its numbers), and **what happened this week**: a device trying a known-bad address, an unusual wave from the Internet (an hour with at least 200 blocks and five times the usual hour, once a full day has been counted), a list that stopped refreshing and when it came back, block tables that could not load. Only changes are recorded, so a list failing for a day is one line, not a hundred. On a fresh install it says when counting began and fills in over the day.
 
 **Profiles.** The *Profiles* tab groups devices you pick from the Network Map (for example the tablets your kids use). A profile can have:
 
