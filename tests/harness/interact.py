@@ -8,6 +8,7 @@ Usage: interact.py --core /path/to/core [--chrome /usr/bin/google-chrome]
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -1137,6 +1138,15 @@ def main():
         badge = pg.locator('#mainmenu a[href="/ui/unisense/shield"] .us-alert-badge')
         check(badge.count() == 1, 'unseen alerts counted on the Shield menu entry')
         check(pg.locator('[data-ush="recent"] tbody tr').count() > 10, 'recent blocks listed')
+        # other blocks on this firewall (Q-Feeds): counted, named, and no Shield "Allow" for them
+        qrow = pg.locator('[data-ush="recent"] tbody tr', has_text='45.9.20.15').first
+        check(qrow.count() == 1 and 'Q-Feeds' in qrow.inner_text() and qrow.locator('[data-ush-allow]').count() == 0 and
+              qrow.locator('.ush-ext-tag').count() == 1 and qrow.locator('[data-ush-check]').count() == 1,
+              'a Q-Feeds block in Recent: named by its source, Check but no Shield Allow')
+        lst = pg.inner_text('.ush-stat.is-list')
+        kn = re.search(r'([\d.]+)k', lst)
+        check('+ Q-Feeds' in lst and 'CrowdSec' not in lst and kn and float(kn.group(1)) >= 134,
+              f"block-list counter includes the firewall's other tables that hold addresses ({lst!r})")
         pg.click('[data-ush-filter="out"]'); pg.wait_for_timeout(200)
         rows = pg.locator('[data-ush="recent"] tbody tr').count()
         check(0 < rows < 5, f'filter: only your devices ({rows})')
@@ -1167,6 +1177,15 @@ def main():
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
         check(sent and sent[-1]['privacy']['level'] == 'light' and sent[-1]['privacy']['gaming'] == '1' and
               pg.get_attribute('[data-ush-preset="gaming"]', 'aria-checked') == 'true', 'a preset sets Privacy and shows as chosen', sent[-1:])
+        pg.fill('[data-ush="check-ip"]', '45.9.20.15')
+        pg.click('[data-ush="check-form"] button'); pg.wait_for_timeout(800)
+        res = pg.inner_text('[data-ush="check-result"]')
+        check('Blocked by Q-Feeds' in res and 'On this firewall' in res and 'Not blocked' not in res,
+              'check: an address only Q-Feeds blocks says so (not "Not blocked")', res[:200])
+        pg.fill('[data-ush="check-ip"]', '8.8.4.4')
+        pg.click('[data-ush="check-form"] button'); pg.wait_for_timeout(800)
+        res = pg.inner_text('[data-ush="check-result"]')
+        check('Not blocked' in res and 'not in Q-Feeds and CrowdSec' in res, 'check: on none of them, and which were asked', res[:200])
         pg.fill('[data-ush="check-ip"]', '50.16.16.211')
         pg.click('[data-ush="check-form"] button'); pg.wait_for_timeout(800)
         res = pg.inner_text('[data-ush="check-result"]')
@@ -1431,6 +1450,37 @@ def main():
         sw = pg.evaluate("document.documentElement.scrollWidth")
         check(sw <= 390, f'phone: no horizontal overflow ({sw})')
         check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+
+        print('Shield: an alert from Q-Feeds')
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/syslog.html'); pg.evaluate("fetch('/__qfeeds', {method: 'POST', body: '1'})")
+        pg.goto(f'{base}/shield.html'); pg.wait_for_timeout(2500)
+        qal = pg.locator('[data-ush="alerts"] tbody tr', has_text='45.9.20.77').first
+        check(qal.count() == 1 and 'Q-Feeds' in (qal.text_content() or '') and qal.locator('[data-ush-allow]').count() == 0
+              and qal.locator('[data-ush-check]').count() == 1, 'a Q-Feeds alert: the source as its list, Check but no Shield Allow')
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        pg.evaluate("fetch('/__qfeeds', {method: 'POST', body: '0'})")
+        ctx.close()
+
+        print('Privacy: AdGuard Home per day, and its Filtering switch')
+        _H2.PV.update({'provider': 'adguard', 'agh_url': 'http://192.168.1.5:3000', 'agh_user': 'admin', 'agh_pass': True, 'protection': True})
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/syslog.html'); pg.evaluate("fetch('/__aghdays', {method: 'POST', body: '1'})")
+        pg.goto(f'{base}/shield.html#privacy')
+        pg.wait_for_selector('[data-upv="chart"] .upv-bars span', timeout=10000); pg.wait_for_timeout(600)
+        bars = pg.locator('[data-upv="chart"] .upv-bars span')
+        first = bars.first.get_attribute('title') or ''
+        check(bars.count() == 30 and pg.inner_text('[data-upv="period"]').lower() == 'last 30 days' and 'last 30 days' in pg.inner_text('[data-upv="stats"]').lower()
+              and re.search(r'[A-Za-z]', first.split(':')[0] or ''),
+              f"daily statistics: 30 bars, 'last 30 days', dates on the bars ({first} {bars.count()} {pg.inner_text('[data-upv=\"period\"]')!r} {pg.inner_text('[data-upv=\"stats\"]')[:80]!r})")
+        swp = pg.locator('[data-upv-set="protection"]')
+        check(swp.count() == 1 and swp.is_checked() and not swp.is_disabled() and 'is-on' in (swp.locator('xpath=ancestor::li[1]').get_attribute('class') or ''),
+              'the Filtering switch shows that AdGuard Home is filtering')
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        pg.evaluate("fetch('/__aghdays', {method: 'POST', body: '0'})")
         ctx.close()
 
         # ------------------------------------------------------ tablet widths

@@ -169,7 +169,10 @@
         'vpn-out': { icon: 'fa-user-secret', label: 'VPN service', dir: 'out' },
         'vpnport-out': { icon: 'fa-user-secret', label: 'VPN port', dir: 'out' },
         'threat-out': { icon: 'fa-skull-crossbones', label: 'Threat list', dir: 'out' },
-        'scanner-in': { icon: 'fa-satellite-dish', label: 'Scanner list', dir: 'in' }
+        'scanner-in': { icon: 'fa-satellite-dish', label: 'Scanner list', dir: 'in' },
+        /* blocks by other parts of this firewall (Q-Feeds, CrowdSec, your aliases); the hit names its source */
+        'ext-in': { icon: 'fa-shield-virus', label: 'Firewall list', dir: 'in' },
+        'ext-out': { icon: 'fa-shield-virus', label: 'Firewall list', dir: 'out' }
     };
 
     /* -------------------------------------------------------------- state */
@@ -643,8 +646,8 @@
         }
         var today = st.stats.today;
         var week = st.stats.week;
-        var inK = ['country-in', 'threat-in', 'scanner-in'];
-        var outK = ['country-out', 'threat-out', 'vpn-out', 'vpnport-out'];
+        var inK = ['country-in', 'threat-in', 'scanner-in', 'ext-in'];
+        var outK = ['country-out', 'threat-out', 'vpn-out', 'vpnport-out', 'ext-out'];
         var sum = function (o, ks) {
             return ks.reduce(function (a, k) { return a + (o[k] || 0); }, 0);
         };
@@ -654,6 +657,12 @@
         Object.keys(st.tables || {}).forEach(function (k) {
             listed += st.tables[k].entries || 0;
         });
+        /* other blocking tables on this firewall (Q-Feeds, CrowdSec, aliases) protect you too */
+        var ext = (st.external || []).filter(function (x) { return x.entries > 0; });
+        ext.forEach(function (x) {
+            listed += x.entries;
+        });
+        var extNames = ext.map(function (x) { return x.name; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
         setHtml(q('stats'),
             stat('fa-shield-halved', t('attacks', 'Blocked from the Internet'), num(sum(today, inK)),
                 num(sum(week, inK)) + ' ' + t('thisWeek', 'this week'), 'is-in', weekBars(st.stats.days, inK)) +
@@ -663,7 +672,8 @@
                 total ? total + ' device ' + (total === 1 ? 'alert' : 'alerts') + ' kept' : 'all clear', unseen ? 'is-alert' : 'is-clear') +
             stat('fa-list-check', t('listed', 'Addresses on block lists'), num(listed),
                 plural(S.settings ? S.settings.feeds.length : 0, 'list', 'lists') + ' · ' +
-                plural(S.settings ? S.settings.countries.length : 0, 'country', 'countries'), 'is-list'));
+                plural(S.settings ? S.settings.countries.length : 0, 'country', 'countries') +
+                (extNames.length ? ' · + ' + extNames.join(', ') : ''), 'is-list'));
     }
 
     function renderLists() {
@@ -795,7 +805,11 @@
     }
 
     /* "Allow" (opens the duration menu) or, once allowed, a tag with the time left */
-    function allowBtn(ip) {
+    function allowBtn(ip, src) {
+        if (src) {               // blocked by another part of the firewall: a Shield exception would not change it
+            return '<span class="ush-tag ush-ext-tag" title="' + esc(t('extHelp', 'Blocked by %s on this firewall. Shield exceptions do not change it: allow it there.').replace('%s', src)) +
+                '"><i class="fa fa-shield-virus"></i> ' + esc(src) + '</span>';
+        }
         var a = allowedEntry(ip);
         if (a) {
             return '<span class="ush-allowed" title="Allowed ' + esc(left(a)) + '"><i class="fa fa-check"></i> ' + esc(left(a)) + '</span>';
@@ -843,11 +857,12 @@
                 rows.map(function (x) {
                     return '<tr class="' + (x['new'] ? 'is-new' : '') + '"><td>' + devHtml(x.device) + '</td>' +
                         '<td>' + remoteHtml(x.remote, x.cc, x.org) + (x.port ? '<small class="ush-port">' + esc(x.proto.toUpperCase() + ' ' + x.port) + '</small>' : '') + '</td>' +
-                        '<td>' + (x.lists || []).map(function (l) {
+                        '<td>' + (x.source ? '<span class="ush-tag is-both"><i class="fa fa-shield-virus"></i> ' + esc(x.source) + '</span>' : '') +
+                        (x.lists || []).map(function (l) {
                             return '<span class="ush-tag is-both">' + esc(feeds[l] || l) + '</span>';
                         }).join(' ') + '</td>' +
                         '<td class="ush-nowrap">' + esc(ago(x.last)) + '<small>' + esc(plural(x.count, 'try', 'tries')) + '</small></td>' +
-                        '<td class="ush-c-act">' + allowBtn(x.remote) + checkBtn(x.remote) +
+                        '<td class="ush-c-act">' + (x.source ? '' : allowBtn(x.remote)) + checkBtn(x.remote) +
                         '<button type="button" class="btn btn-default btn-xs ush-icon-btn" data-ush-action="dismiss" data-device="' + esc(x.device) +
                         '" data-remote="' + esc(x.remote) + '" title="' + esc(t('dismiss', 'Dismiss: hide until this device tries again')) +
                         '" aria-label="Dismiss"><i class="fa fa-xmark"></i></button></td></tr>';
@@ -881,12 +896,12 @@
                 var k = KIND[h.kind] || { icon: 'fa-ban', label: h.kind, dir: 'in' };
                 var out = k.dir === 'out';
                 return '<tr><td class="ush-nowrap utm-muted">' + esc(clock(h.ts)) + '</td>' +
-                    '<td><span class="ush-kind ' + (out ? 'is-out' : 'is-in') + '"><i class="fa ' + k.icon + ' fa-fw"></i><span>' + esc(k.label) +
+                    '<td><span class="ush-kind ' + (out ? 'is-out' : 'is-in') + '"><i class="fa ' + k.icon + ' fa-fw"></i><span>' + esc(h.src || k.label) +
                     '<small>' + (out ? esc(devName(h.device) || h.device) : 'inbound') + '</small></span></span></td>' +
                     '<td>' + remoteHtml(h.remote, h.cc, h.org) + '</td>' +
                     '<td class="ush-nowrap">' + esc((h.proto || '').toUpperCase() + (h.port ? ' ' + h.port : '')) + '</td>' +
                     '<td class="utm-c-hide utm-muted">' + esc(h.iface || '') + '</td>' +
-                    '<td class="ush-c-act">' + allowBtn(h.remote) + checkBtn(h.remote) + '</td></tr>';
+                    '<td class="ush-c-act">' + allowBtn(h.remote, h.src) + checkBtn(h.remote) + '</td></tr>';
             }).join('') + '</tbody></table></div>');
     }
 
@@ -902,6 +917,12 @@
                     '<small>' + esc(x.detail) + '</small></span>' +
                     (x.ok ? '' : '<a class="btn btn-default btn-xs" href="' + esc(x.url) + '">Open</a>') + '</li>';
             }).join('') + '</ul>');
+    }
+
+    /* "Q-Feeds and CrowdSec" from [{name}] (each name once) */
+    function extList(xs) {
+        var names = (xs || []).map(function (x) { return x.name; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
+        return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : (names[0] || '');
     }
 
     function pill(on, yes, no) {
@@ -927,15 +948,21 @@
         var al = allowedEntry(c.ip);
         rows.push(['Status', c.allowed ? '<span class="ush-pill is-good">Allowed · ' + esc(al ? left(al) : (c.allow_until === -1 ? 'always' : 'for now')) + '</span>' +
             (al ? ' <button type="button" class="btn btn-default btn-xs" data-ush-unallow="' + esc(al.net) + '">Block again</button>' : '') :
-            pill(c.blocked, 'Blocked by Shield', c.public ? 'Not blocked' : 'Private address') +
-            (c.blocked ? ' ' + allowBtn(c.ip) : '')]);
+            (c.blocked ? pill(true, 'Blocked by Shield') + ' ' + allowBtn(c.ip) :
+                (c.external || []).length ? pill(true, 'Blocked by ' + extList(c.external)) :
+                    pill(false, '', c.public ? 'Not blocked' : 'Private address'))]);
         if (c.cc) {
             rows.push(['Country', flag(c.cc) + ' ' + esc(countryName(c.cc)) + (c.country_blocked ? ' <span class="ush-tag is-both">blocked country</span>' : '')]);
         }
         if (c.org || c.asn) {
             rows.push(['Network', esc(c.org || '') + (c.asn ? ' <small class="utm-muted">AS' + esc(c.asn) + '</small>' : '')]);
         }
-        rows.push(['Block lists', c.lists.length ? c.lists.map(function (l) {
+        if ((c.external || []).length || ((S.status || {}).external || []).length) {
+            rows.push(['On this firewall', (c.external || []).length ? c.external.map(function (x) {
+                return '<span class="ush-tag is-both" title="' + esc('pf table ' + x.table) + '"><i class="fa fa-shield-virus"></i> ' + esc(x.name) + '</span>';
+            }).join(' ') : '<span class="utm-muted">not in ' + esc(extList((S.status || {}).external)) + '</span>']);
+        }
+        rows.push(['Shield lists', c.lists.length ? c.lists.map(function (l) {
             return '<span class="ush-tag ' + (l.kind === 'threat' ? 'is-both' : 'is-in') + '">' + esc(l.name) + (l.enabled ? '' : ' (off)') + '</span>';
         }).join(' ') : '<span class="utm-muted">on none of the lists</span>']);
         if (c.virustotal) {

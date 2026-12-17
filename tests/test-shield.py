@@ -43,6 +43,21 @@ a = sys.argv[1:]
 open(os.path.join(d, 'calls'), 'a').write(' '.join(a) + '\n')
 if a[:1] == ['-sm']:
     print('states        hard limit   400000\ntable-entries hard limit  %s' % os.environ.get('FAKE_PF_LIMIT', '1000000'))
+elif a[:1] == ['-sr']:
+    p = os.path.join(d, 'rules')
+    sys.stdout.write(open(p).read() if os.path.exists(p) else '')
+elif a[:1] == ['-sT']:
+    for n in sorted(os.listdir(d)):
+        if n.startswith('table-'):
+            print('-pa-r--\t%s\n\tAddresses:   %d' % (n[6:], len([l for l in open(os.path.join(d, n)) if l.strip()])))
+elif a[:1] == ['-t'] and a[3] == 'test':
+    import ipaddress
+    path = os.path.join(d, 'table-' + a[1])
+    if not os.path.exists(path):
+        sys.stderr.write('pfctl: Table does not exist.\n'); sys.exit(1)
+    ip = ipaddress.ip_address(a[4])
+    hit = any(l.strip() and ip in ipaddress.ip_network(l.strip(), strict=False) for l in open(path))
+    sys.exit(0 if hit else 2)
 elif a[:1] == ['-t']:
     path = os.path.join(d, 'table-' + a[1])
     if a[3] == 'show':
@@ -191,7 +206,8 @@ def run(work):
                       UNISENSE_IFCONFIG=str(work / 'ifconfig'), UNISENSE_DB_DIR=str(work / 'db'),
                       UNISENSE_SHIELD_DIR=str(work / 'db/shield'), UNISENSE_CONFIG_XML=str(work / 'config.xml'),
                       UNISENSE_STATES_FILE=str(work / 'states.txt'), UNISENSE_FILTER_LOG_DIR=str(logs),
-                      UNISENSE_CURL=str(work / 'no-curl'), UNISENSE_FLOW_CACHE=str(work / 'flow.json'))
+                      UNISENSE_CURL=str(work / 'no-curl'), UNISENSE_FLOW_CACHE=str(work / 'flow.json'),
+                      UNISENSE_RULES_DEBUG=str(work / 'rules.debug'))
     sys.path.insert(0, str(SCRIPTS))
     import trafficmap  # noqa: F401
     importlib.reload(trafficmap)
@@ -534,6 +550,80 @@ def run(work):
     t('DNS blocklist suggested (info only)', not k['dnsbl']['ok'] and k['dnsbl']['level'] == 'info')
     t('Shield threat lists on', k['shield']['ok'])
     t('one port forward reported', not k['exposed']['ok'] and '1 port forward' in k['exposed']['detail'], k['exposed'])
+
+    print('other blocks on this firewall (Q-Feeds, CrowdSec, aliases)')
+    QF_OUT, QF_IN, ALIAS = 'aaaaaaaa-0000-4000-8000-000000000001', '0b1c9f3e5d7a4c2e8f6a1b3c5d7e9f01', 'cccccccc-0000-4000-8000-000000000003'
+    SOCIAL = 'eeeeeeee-0000-4000-8000-000000000005'
+    (pf / 'rules').write_text(
+        'pass in quick on igc1 inet from <__lan_network> to any label "pass-lan"\n'
+        'block return in log quick on igc1 inet from any to <__qfeeds_malware_ip> label "%s"\n'
+        'block drop in log quick on igc0 inet from <__qfeeds_malware_ip> to any label "%s"\n'
+        'block drop in log quick on igc0 inet from <My_Blocklist> to any label "%s"\n'
+        'block drop in log quick on igc0 inet from ! <Friends> to any label "not-friends"\n'
+        'block drop in log quick on igc0 inet from <bogons> to any label "bogons"\n'
+        'block drop in log quick on igc0 inet from <unisense_threats> to any label "%s"\n'
+        'block drop in quick on igc0 inet from <crowdsec_blacklists> to any\n'
+        'block return in log quick on igc1 inet from <IoT_Devices> to any label "iot-lan"\n'
+        'block return in log quick on igc1 inet from <Kids> to <__qfeeds_malware_ip> label "kids-qf"\n'
+        'block return in log quick on igc1 inet from any to <Social_Media> label "%s"\n' % (QF_OUT, QF_IN, ALIAS, U['threat-in'], SOCIAL))
+    (work / 'rules.debug').write_text('# rules v1\n')
+    ext = S.parse_rules((pf / 'rules').read_text(), {'igc0'})
+    t('the rules: block rules on tables that are not Shield\'s own (no pass, negation, bogons, LAN-side device groups)',
+      ext['tables'] == {'__qfeeds_malware_ip': 'Q-Feeds', 'My_Blocklist': 'My_Blocklist', 'crowdsec_blacklists': 'CrowdSec',
+                        'Social_Media': 'Social_Media'} and
+      ext['rules'] == {QF_OUT: ['ext-out', '__qfeeds_malware_ip'], QF_IN: ['ext-in', '__qfeeds_malware_ip'],
+                       ALIAS: ['ext-in', 'My_Blocklist'], 'kids-qf': ['ext-out', '__qfeeds_malware_ip'],
+                       SOCIAL: ['ext-out', 'Social_Media']}, ext)
+    t('WAN interfaces from the configuration', 'igc0' in S.wan_devices(S.config_root()) and 'igc1' not in S.wan_devices(S.config_root()))
+    (pf / 'table-__qfeeds_malware_ip').write_text('45.9.20.0/24\n185.100.87.66/32\n')
+    (pf / 'table-My_Blocklist').write_text('194.26.29.0/24\n')
+    (pf / 'table-crowdsec_blacklists').write_text('')
+    c = call('check', '45.9.20.15')
+    t('check: listed in Q-Feeds on this firewall (pfctl -T test)', c['external'] == [{'table': '__qfeeds_malware_ip', 'name': 'Q-Feeds'}], c.get('external'))
+    c = call('check', '8.8.8.8')
+    t('check: on none of them', c['external'] == [], c.get('external'))
+    (pf / 'table-My_Blocklist').write_text('194.26.29.0/24\n10.10.0.0/24\n')
+    c = call('check', '10.10.0.20')
+    t('check: a private address is not tested against them', c['external'] == [], c.get('external'))
+    (pf / 'table-My_Blocklist').write_text('194.26.29.0/24\n')
+    calls0 = (pf / 'calls').read_text().count('-sr')
+    S.external()
+    S.external()
+    t('the rules are read once until they change', (pf / 'calls').read_text().count('-sr') == calls0)
+    os.utime(work / 'rules.debug', (time.time() + 5, time.time() + 5))
+    S.external()
+    t('…and again after a filter reload', (pf / 'calls').read_text().count('-sr') == calls0 + 1)
+    with open(logs / 'filter_20261125.log', 'a') as f:
+        f.write(filterlog('2026-11-25T09:00:01+08:00', QF_OUT, 'igc1', 'in', '10.10.0.20', '185.100.87.66') +
+                filterlog('2026-11-25T09:00:02+08:00', QF_IN, 'igc0', 'in', '45.9.20.15', '115.64.181.190') +
+                filterlog('2026-11-25T09:00:03+08:00', ALIAS, 'igc0', 'in', '194.26.29.7', '115.64.181.190') +
+                filterlog('2026-11-25T09:00:04+08:00', 'dddddddd-0000-4000-8000-00000000dead', 'igc0', 'in', '9.9.9.9', '115.64.181.190') +
+                filterlog('2026-11-25T09:00:05+08:00', SOCIAL, 'igc1', 'in', '10.10.0.21', '157.240.1.35') +
+                filterlog('2026-11-25T09:00:06+08:00', QF_OUT, 'igc1', 'in', '10.10.0.20', '10.10.0.99'))
+    hits = call('hits')['hits']
+    mine = [h for h in hits if h.get('src')]
+    t('their blocks are read from the log, with where they came from',
+      sorted((h['kind'], h['src'], h['remote']) for h in mine) ==
+      [('ext-in', 'My_Blocklist', '194.26.29.7'), ('ext-in', 'Q-Feeds', '45.9.20.15'), ('ext-out', 'Q-Feeds', '185.100.87.66'),
+       ('ext-out', 'Social_Media', '157.240.1.35')] and
+      not any(h['remote'] in ('9.9.9.9', '10.10.0.99') for h in hits), mine)
+    st = call('status')
+    t('…counted in the day (in and out); none with no Internet end', st['stats']['week'].get('ext-in') == 2 and st['stats']['week'].get('ext-out') == 2,
+      st['stats']['week'])
+    t('your own alias (Social_Media) is counted, not an alert', not [a for a in call('alerts')['alerts'] if a['remote'] == '157.240.1.35'])
+    al = [a for a in call('alerts')['alerts'] if a['remote'] == '185.100.87.66']
+    t('a device reaching a Q-Feeds address is an alert, named by its source',
+      len(al) == 1 and al[0]['source'] == 'Q-Feeds' and al[0]['device'] == '10.10.0.20' and al[0]['lists'] == [], al)
+    ex = {x['table']: x for x in st['external']}
+    t('status: the other blocking tables and their sizes',
+      ex['__qfeeds_malware_ip']['entries'] == 2 and ex['__qfeeds_malware_ip']['name'] == 'Q-Feeds' and ex['My_Blocklist']['entries'] == 1
+      and 'IoT_Devices' not in ex, st['external'])
+    t('orientation by the addresses: an alias on the "wrong" side is turned round',
+      S.ext_orient({'kind': 'ext-out', 'device': '45.9.20.15', 'remote': '10.10.0.20'}, set()) ==
+      {'kind': 'ext-in', 'device': '10.10.0.20', 'remote': '45.9.20.15'} and
+      S.ext_orient({'kind': 'ext-in', 'device': '115.64.181.190', 'remote': '45.9.20.15'}, {'115.64.181.190'})['remote'] == '45.9.20.15')
+    (pf / 'rules').write_text('')
+    os.utime(work / 'rules.debug', (time.time() + 10, time.time() + 10))
 
     print('switching the lists off')
     (work / 'config.xml').write_text(config_xml(enabled=False))

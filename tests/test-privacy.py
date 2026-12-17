@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -92,6 +93,9 @@ class AGH(BaseHTTPRequestHandler):
         p = self.path
         if p == '/control/status':
             return self._json({'protection_enabled': self.state['protection'], 'version': 'v0.107.55', 'running': True})
+        if p == '/control/stats' and self.state.get('days'):     # a 30-day statistics period: counted per day
+            return self._json({'time_units': 'days', 'num_dns_queries': 4644, 'num_blocked_filtering': 2945,
+                               'avg_processing_time': 0.3187, 'dns_queries': [150] * 30, 'blocked_filtering': [95] * 30})
         if p == '/control/stats':
             return self._json({'time_units': 'hours', 'num_dns_queries': 2000, 'num_blocked_filtering': 300,
                                'num_replaced_safebrowsing': 5, 'num_replaced_parental': 0, 'avg_processing_time': 0.0123,
@@ -193,7 +197,15 @@ def run(work, url):
     s = call('summary')
     t('totals incl. safe browsing, share, speed', s['ok'] and s['total'] == 2000 and s['blocked'] == 305 and
       s['pct'] == 15.2 and s['ms'] == 12.3 and s['protection'], s)
-    t('24 hourly points', len(s['series']) == 24 and s['series'][-1]['blocked'] == 2)
+    t('24 hourly points', len(s['series']) == 24 and s['series'][-1]['blocked'] == 2 and s['units'] == 'hours' and
+      s['period'] == 86400 and s['series'][1]['t'] - s['series'][0]['t'] == 3600)
+    AGH.state['days'] = True
+    d = call('summary')
+    t('statistics per day (a 30-day period): 30 daily points ending today, the period said',
+      d['units'] == 'days' and d['period'] == 30 * 86400 and len(d['series']) == 30 and
+      d['series'][1]['t'] - d['series'][0]['t'] == 86400 and time.localtime(d['series'][-1]['t'])[3:6] == (0, 0, 0) and
+      d['series'][-1]['t'] <= time.time() < d['series'][-1]['t'] + 86400 + 3600 and d['total'] == 4644, d.get('series', [])[-1:])
+    AGH.state['days'] = False
     t('top lists in the same shape', s['top_blocked'] == [{'domain': 'ads.x', 'count': 70}] and
       s['top_clients'][0]['client'] == '10.10.0.20')
     lg = call('log')

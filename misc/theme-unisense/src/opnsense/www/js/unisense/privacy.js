@@ -133,7 +133,7 @@
             '<div data-upv="setup"></div>' +
             '<div data-upv="dash" hidden>' +
             '<div class="utm-stats ush-stats" data-upv="stats"></div>' +
-            '<div class="utm-card upv-chart-card"><div class="utm-card-head"><b>' + esc(t('last24', 'last 24 hours')) + '</b>' +
+            '<div class="utm-card upv-chart-card"><div class="utm-card-head"><b data-upv="period">' + esc(t('last24', 'last 24 hours')) + '</b>' +
             '<span class="upv-legend"><i class="is-total"></i>queries<i class="is-blocked"></i>blocked</span></div><div class="upv-chart" data-upv="chart"></div></div>' +
             '<div class="ush-grid"><div class="ush-col">' +
             '<div class="upv-pair">' + card('top-blocked', t('topBlocked', 'Top blocked'), '', '') + card('top-domains', t('topDomains', 'Top domains'), '', '') + '</div>' +
@@ -329,7 +329,24 @@
         return '<span class="utm-dev"><b>' + esc(name || ip) + '</b>' + (name && ip ? '<small>' + esc(ip) + '</small>' : '') + '</span>';
     }
 
+    /* the Filtering switch is drawn with the settings, before AdGuard Home has answered:
+       keep it in step with what AdGuard Home says (without redrawing the form) */
+    function syncProtection() {
+        var d = S.sum;
+        var el = root.querySelector('[data-upv-set="protection"]');
+        if (!el || !d || d.provider !== 'adguard' || document.activeElement === el) {
+            return;
+        }
+        el.checked = !!d.protection;
+        el.disabled = !d.ok;
+        var li = el.closest('.ush-feed');
+        if (li) {
+            li.classList.toggle('is-on', !!d.protection);
+        }
+    }
+
     function renderDash() {
+        syncProtection();
         var s = S.settings;
         var d = S.sum;
         if (!s || s.provider === 'off') {
@@ -348,8 +365,15 @@
             return;
         }
         var top = (d.top_clients || [])[0];
+        /* AdGuard Home counts over its own statistics period: hours (24 h or more) or days */
+        var days = Math.round((d.period || 86400) / 86400);
+        var period = days <= 1 ? t('last24', 'last 24 hours') : t('lastDays', 'last %s days').replace('%s', days);
+        var pEl = q('period');
+        if (pEl) {
+            pEl.textContent = period;
+        }
         setHtml(q('stats'),
-            stat('fa-arrow-right-arrow-left', t('queries', 'DNS queries'), num(d.total), t('last24', 'last 24 hours'), 'is-in') +
+            stat('fa-arrow-right-arrow-left', t('queries', 'DNS queries'), num(d.total), period, 'is-in') +
             stat('fa-ban', t('blocked', 'Blocked'), num(d.blocked), d.pct + '% of all queries', 'is-out') +
             (d.provider === 'unbound' ? stat('fa-list-check', t('listed', 'Domains on block lists'), num(d.listed), levelName(s.level), 'is-list') :
                 stat('fa-gauge-high', t('speed', 'Average answer'), d.ms + ' ms', d.protection ? 'filtering on' : 'filtering OFF', d.protection ? 'is-list' : 'is-alert')) +
@@ -362,7 +386,10 @@
         setHtml(q('chart'), ser.length ? '<div class="upv-bars">' + ser.map(function (x) {
             var h = Math.round(100 * x.total / max);
             var b = x.total ? Math.round(100 * x.blocked / x.total) : 0;
-            var tm = new Date(x.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            var when = new Date(x.t * 1000);
+            var tm = d.units === 'days' ? when.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) :
+                (days > 1 ? when.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' : '') +
+                when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             return '<span style="height:' + Math.max(2, h) + '%" title="' + esc(tm + ': ' + x.total + ' queries, ' + x.blocked + ' blocked') + '">' +
                 '<i style="height:' + b + '%"></i></span>';
         }).join('') + '</div>' : '<div class="utm-empty">No queries yet.</div>');

@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.22
+
+* Shield: blocks by other firewall tables (Q-Feeds, CrowdSec, aliases) in
+  Check, recent blocks, counts and alerts; the log is read every minute
+* Privacy: AdGuard Home statistics per day; the Filtering switch shows its state
+
 1.21
 
 * Sidebar: the collapsed sidebar's hover menus no longer close or swap on the

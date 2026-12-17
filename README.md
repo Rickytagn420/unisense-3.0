@@ -327,6 +327,8 @@ Access is a separate privilege, **Lobby: Traffic Map**.
 
 ## Shield
 
+Shield also sees the rest of your firewall: block rules on tables such as **Q-Feeds**, **CrowdSec** or your own aliases show up in Check (with which table lists the address), in recent blocks, in the counts and as alerts, named by their source.
+
 **Lobby → Shield** blocks countries and known-bad addresses for every device on your network, and tells you when one of them tries to reach something it shouldn't.
 
 **Blocking a country.** On the Traffic Map, open a country's connections and click **Block** (it warns first if games or voice chat are using that country right now), or add it on the Shield page. Connections *from* that country are dropped; connections *to* it from your devices are refused at once (an immediate error instead of a time-out), and the ones already open are ended. Blocked countries are shaded red on the map. Countries come from the same DB-IP database as the Traffic Map, so it must be downloaded first.

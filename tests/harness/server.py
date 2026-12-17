@@ -669,6 +669,14 @@ class Handler(SimpleHTTPRequestHandler):
                            for n, (d, u) in sorted(sh['allows'].items())] +
                           [{'net': a, 'addr': a, 'dur': 'forever', 'until': 0, 'added': 0, 'forever': True} for a in sh['allowlist']]}
 
+    def sh_status_ext(self, st):
+        st['external'] = [{'table': '__qfeeds_malware_ip', 'name': 'Q-Feeds', 'entries': 134010},
+                          {'table': 'crowdsec_blacklists', 'name': 'CrowdSec', 'entries': 0}]
+        for k, v in (('ext-in', 37), ('ext-out', 1)):
+            st['stats']['today'][k] = v
+            st['stats']['week'][k] = v * 5
+        return st
+
     def sh_hits(self):
         now = int(time.time())
         rnd = random.Random(7)
@@ -682,6 +690,8 @@ class Handler(SimpleHTTPRequestHandler):
             hits.append({'ts': now - i * 37 - rnd.randint(0, 30), 'kind': kind, 'iface': 'WAN', 'proto': 'tcp',
                          'device': '115.64.181.190', 'remote': ip % rnd.randint(2, 250), 'port': rnd.choice(ports),
                          'sport': str(rnd.randint(30000, 65000)), 'cc': cc, 'org': org})
+        hits.insert(1, {'ts': now - 40, 'kind': 'ext-in', 'iface': 'WAN', 'proto': 'tcp', 'device': '115.64.181.190',
+                        'remote': '45.9.20.15', 'port': '22', 'sport': '41234', 'cc': 'NL', 'org': 'ROUTERHOSTING', 'src': 'Q-Feeds'})
         hits.insert(3, {'ts': now - 95, 'kind': 'threat-out', 'iface': 'LAN', 'proto': 'tcp', 'device': '192.168.1.42',
                         'remote': '50.16.16.211', 'port': '443', 'sport': '51544', 'cc': 'US', 'org': 'AMAZON-AES'})
         hits.insert(9, {'ts': now - 400, 'kind': 'country-out', 'iface': 'LAN', 'proto': 'udp', 'device': '192.168.1.20',
@@ -694,6 +704,9 @@ class Handler(SimpleHTTPRequestHandler):
                    'last': now - 95, 'count': 14, 'cc': 'US', 'org': 'AMAZON-AES', 'lists': ['feodo']},
                   {'device': '192.168.20.15', 'remote': '1.10.16.9', 'port': '8080', 'proto': 'tcp', 'first': now - 86400 * 2,
                    'last': now - 86400, 'count': 3, 'cc': 'CN', 'org': 'CHINANET', 'lists': ['spamhaus']}]
+        if Handler.SLOW.get('qfeeds'):       # tests: a device reached an address Q-Feeds blocks
+            alerts.append({'device': '192.168.1.31', 'remote': '45.9.20.77', 'port': '443', 'proto': 'tcp', 'first': now - 3 * 86400,
+                           'last': now - 2 * 86400, 'count': 2, 'cc': 'NL', 'org': 'ROUTERHOSTING', 'lists': [], 'source': 'Q-Feeds'})
         if Handler.SLOW.get('many'):         # tests: a device that keeps trying many bad addresses
             alerts = [{'device': '10.10.0.20', 'remote': '85.203.46.%d' % i, 'port': '443', 'proto': 'tcp',
                        'first': now - 7200, 'last': now - 60 - i * 30, 'count': 1, 'cc': 'GB', 'org': 'CDNEXT',
@@ -739,9 +752,9 @@ class Handler(SimpleHTTPRequestHandler):
             sh.setdefault('dismissed', set()).add(str(b.get('device')) + '|' + str(b.get('remote')))
             return self._json({'ok': True})
         if action == 'get':
-            return self._json({'settings': self.sh_settings(), 'status': self.sh_status()})
+            return self._json({'settings': self.sh_settings(), 'status': self.sh_status_ext(self.sh_status())})
         if action == 'status':
-            return self._json(self.sh_status())
+            return self._json(self.sh_status_ext(self.sh_status()))
         if action == 'hits':
             return self._json(self.sh_hits())
         if action == 'alerts':
@@ -781,9 +794,10 @@ class Handler(SimpleHTTPRequestHandler):
         if action.startswith('check/'):
             ip = action.split('/', 1)[1]
             bad = ip.startswith('50.16.') or ip.startswith('1.10.')
+            qf = [{'table': '__qfeeds_malware_ip', 'name': 'Q-Feeds'}] if ip.startswith('45.9.20.') else []
             return self._json({'ok': True, 'ip': ip, 'public': not ip.startswith('192.168.'), 'cc': 'US', 'asn': 14618, 'org': 'AMAZON-AES',
                                'lists': [{'id': 'feodo', 'name': 'abuse.ch Feodo Tracker', 'kind': 'threat', 'enabled': True}] if bad else [],
-                               'country_blocked': False, 'allowed': False, 'blocked': bad,
+                               'country_blocked': False, 'allowed': False, 'blocked': bad, 'external': qf,
                                'links': {'virustotal': 'https://www.virustotal.com/gui/ip-address/' + ip, 'abuseipdb': 'https://www.abuseipdb.com/check/' + ip},
                                'virustotal': {'ok': True, 'malicious': 9 if bad else 0, 'suspicious': 2 if bad else 0, 'harmless': 61, 'undetected': 22,
                                               'reputation': -14, 'owner': 'AMAZON-AES', 'ts': int(time.time())}})
@@ -852,7 +866,12 @@ class Handler(SimpleHTTPRequestHandler):
                  'top_clients': [{'client': '192.168.1.20', 'name': 'desktop', 'count': 14211}, {'client': '192.168.1.42', 'name': 'ps5', 'count': 6022},
                                  {'client': '192.168.20.15', 'name': '', 'count': 3120}, {'client': '192.168.1.31', 'name': 'iphone', 'count': 2011}]}
             if pv['provider'] == 'adguard':
-                d.update({'protection': pv['protection'], 'version': 'v0.107.55', 'ms': 11.8})
+                d.update({'protection': pv['protection'], 'version': 'v0.107.55', 'ms': 11.8, 'units': 'hours', 'period': 86400})
+                if Handler.SLOW.get('aghdays'):     # tests: AdGuard Home keeping 30 days, counted per day
+                    day0 = int(time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1)))
+                    d['series'] = [{'t': day0 - (29 - i) * 86400, 'total': 4000 + 150 * (i % 7), 'blocked': 900 + 40 * (i % 5)} for i in range(30)]
+                    tot30, blk30 = sum(x['total'] for x in d['series']), sum(x['blocked'] for x in d['series'])
+                    d.update(units='days', period=30 * 86400, total=tot30, blocked=blk30, pct=round(100.0 * blk30 / tot30, 1))
             return self._json(d)
         if action.startswith('log'):
             r = random.Random(9)
@@ -1008,6 +1027,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True})
         if self.path == '/__update':         # tests: back to "an update is available"
             UPDATE.update(phase='idle', t=0, auto=True)
+            return self._json({'ok': True})
+        if self.path == '/__qfeeds':         # tests: a Q-Feeds alert too
+            Handler.SLOW['qfeeds'] = self.body == b'1'
+            return self._json({'ok': True})
+        if self.path == '/__aghdays':        # tests: AdGuard Home answers per day
+            Handler.SLOW['aghdays'] = self.body == b'1'
             return self._json({'ok': True})
         if self.path == '/__many':           # tests: 60 alerts instead of 2
             Handler.SLOW['many'] = self.body == b'1'

@@ -477,8 +477,9 @@ def collect_events(st, cfg, new_macs, seen, ts):
     if alerts:
         cur['alerts'] = max(a['first'] for a in alerts)
         if ev['alerts']:
-            queue(st, 'alerts', ['%s tried to reach %s%s, which is on a threat list.' % (
-                a['device'], a['remote'], ' (%s)' % a['org'] if a.get('org') else '') for a in alerts])
+            queue(st, 'alerts', ['%s tried to reach %s%s, which %s.' % (
+                a['device'], a['remote'], ' (%s)' % a['org'] if a.get('org') else '',
+                'is on %s' % a['source'] if a.get('source') else 'is on a threat list') for a in alerts])
     try:
         sh.ingest()
     except Exception as e:
@@ -499,6 +500,12 @@ def collect_events(st, cfg, new_macs, seen, ts):
 def tick(cfg=None, ts=None):
     ts = now() if ts is None else ts
     cfg = settings() if cfg is None else cfg
+    # Shield's firewall-log reader, every minute (it otherwise runs with the 15-minute list
+    # refresh): new blocks and alerts are counted, and notified, within a minute
+    try:
+        sh.read_log(sh.settings())
+    except Exception:
+        pass
     with Locked():
         st = load_state()
         seen = neighbours()

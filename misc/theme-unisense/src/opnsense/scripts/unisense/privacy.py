@@ -217,11 +217,18 @@ def agh_summary(cfg):
     total = int(s.get('num_dns_queries', 0))
     blocked = int(s.get('num_blocked_filtering', 0)) + int(s.get('num_replaced_safebrowsing', 0)) + \
         int(s.get('num_replaced_parental', 0))
-    hours = s.get('dns_queries') or []
+    # AdGuard Home answers in hours or, with a longer statistics period, in days
+    units = s.get('time_units') if s.get('time_units') in ('hours', 'days') else 'hours'
+    step = 86400 if units == 'days' else 3600
+    vals = s.get('dns_queries') or []
     blk = s.get('blocked_filtering') or []
-    now = int(time.time()) // 3600 * 3600
-    series = [{'t': now - (len(hours) - 1 - i) * 3600, 'total': int(v), 'blocked': int(blk[i]) if i < len(blk) else 0}
-              for i, v in enumerate(hours)] if s.get('time_units', 'hours') == 'hours' else []
+    if units == 'days':
+        lt = time.localtime()
+        last = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+    else:
+        last = int(time.time()) // 3600 * 3600
+    series = [{'t': last - (len(vals) - 1 - i) * step, 'total': int(v), 'blocked': int(blk[i]) if i < len(blk) else 0}
+              for i, v in enumerate(vals)]
     clients = pairs(s.get('top_clients'), 'client')
     for c in clients:
         c['name'] = ''
@@ -230,6 +237,7 @@ def agh_summary(cfg):
         'version': st.get('version', ''), 'total': total, 'blocked': blocked,
         'pct': round(100.0 * blocked / total, 1) if total else 0.0,
         'ms': round(float(s.get('avg_processing_time', 0)) * 1000, 1), 'series': series,
+        'units': units, 'period': len(vals) * step if vals else 86400,
         'top_domains': pairs(s.get('top_queried_domains'), 'domain')[:10],
         'top_blocked': pairs(s.get('top_blocked_domains'), 'domain')[:10],
         'top_clients': clients[:10], 'url': cfg['url'],

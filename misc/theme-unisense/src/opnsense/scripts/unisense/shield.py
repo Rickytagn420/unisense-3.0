@@ -68,6 +68,7 @@ import trafficmap as tm  # noqa: E402  (IP databases, pf state parsing)
 SHIELD_DIR = os.environ.get('UNISENSE_SHIELD_DIR', os.path.join(tm.DB_DIR, 'shield'))
 STATE_FILE = os.path.join(SHIELD_DIR, 'state.json')
 LOOKUPS_FILE = os.path.join(SHIELD_DIR, 'lookups.json')
+EXT_FILE = os.path.join(SHIELD_DIR, 'external.json')
 REQUESTS_FILE = os.path.join(SHIELD_DIR, 'requests.json')
 PRIVACY_PHP = os.environ.get('UNISENSE_PRIVACY_PHP', '/usr/local/opnsense/scripts/unisense/setup_privacy.php')
 PRIVACY_PY = os.environ.get('UNISENSE_PRIVACY_PY', '/usr/local/opnsense/scripts/unisense/privacy.py')
@@ -76,7 +77,19 @@ CURL = os.environ.get('UNISENSE_CURL', '/usr/local/bin/curl')
 NOW = None  # tests pin the clock
 
 TABLES = {'country': 'unisense_geoblock', 'threat': 'unisense_threats', 'scanner': 'unisense_scanners', 'vpn': 'unisense_vpn'}
-KINDS = ('country-in', 'country-out', 'threat-in', 'threat-out', 'scanner-in', 'vpn-out', 'vpnport-out')
+KINDS = ('country-in', 'country-out', 'threat-in', 'threat-out', 'scanner-in', 'vpn-out', 'vpnport-out',
+         'ext-in', 'ext-out')
+# blocks by other parts of this firewall (Q-Feeds, CrowdSec, your own aliases): found in its rules
+EXT_KINDS = ('ext-in', 'ext-out')
+RULES_DEBUG = os.environ.get('UNISENSE_RULES_DEBUG', '/tmp/rules.debug')
+EXT_SKIP = re.compile(r'^(unisense_|bogons$|bogonsv6$|__\w+_network$|__\w+_address$)')
+EXT_NAMES = ((re.compile(r'^__qfeeds', re.I), 'Q-Feeds'), (re.compile(r'^crowdsec', re.I), 'CrowdSec'),
+             (re.compile(r'^sshlockout$'), 'SSH lockout'), (re.compile(r'^virusprot$'), 'Login lockout'),
+             (re.compile(r'^__spamhaus', re.I), 'Spamhaus'))
+EXT_TTL = 300                      # without rules.debug to watch: look at the rules again after 5 minutes
+# threat-intelligence tables: a device reaching one of them is an alert (your own aliases are only counted)
+EXT_THREAT = re.compile(r'qfeeds|crowdsec|spamhaus|malware|botnet|threat|feodo|abuse|blocklist|blacklist|'
+                        r'firehol|emerging|compromised|attack|c2', re.I)
 
 M = 60
 H = 3600
@@ -615,7 +628,125 @@ def parse_hit(line, rules):
     out_dir = kind.endswith('-out')
     return {'ts': int(ts), 'kind': kind, 'iface': f[4], 'proto': proto,
             'device': src if out_dir else dst, 'remote': dst if out_dir else src,
-            'port': dport, 'sport': sport}
+            'port': dport, 'sport': sport, 'rule': f[3]}
+
+
+# ------------------------------------------- other blocks on this firewall
+def ext_name(table):
+    for rx, name in EXT_NAMES:
+        if rx.search(table):
+            return name
+    return table.lstrip('_')
+
+
+def wan_devices(root):
+    """the devices of the WAN-type interfaces (a gateway, or DHCP/PPPoE addressing)"""
+    out = set()
+    ifs = root.find('interfaces') if root is not None else None
+    for el in (ifs if ifs is not None else []):
+        dev = text(el, 'if')
+        if dev and (el.tag.startswith('wan') or text(el, 'gateway') or text(el, 'gatewayv6') or
+                    text(el, 'ipaddr') in ('dhcp', 'pppoe', 'pptp', 'l2tp')):
+            out.add(dev)
+    return out
+
+
+def parse_rules(text, wan=None):
+    """pfctl -sr -> {'rules': {label: [kind, table]}, 'tables': {table: name}}: block rules on a table
+    that isn't Shield's own. The Internet end is the table: "to <t>" (your devices stopped, ext-out;
+    preferred when both ends are tables), else "from <t>" (ext-in) on a WAN interface or a floating
+    rule. A "from <t>" on a LAN interface is a group of your own devices: not counted."""
+    wan = set(wan or ())
+    rules, tables = {}, {}
+    for line in (text or '').splitlines():
+        if not line.startswith('block'):
+            continue
+        lab = re.search(r'label "([^"]+)"', line)
+        on = re.search(r'\bon (\S+)', line)
+        ends = {}
+        for m in re.finditer(r'\b(from|to) (! ?)?<([^>]+)>', line):
+            direction, neg, table = m.groups()
+            if not neg and not EXT_SKIP.search(table):
+                ends.setdefault(direction, table)
+        if 'to' in ends:
+            kind, table = 'ext-out', ends['to']
+        elif 'from' in ends and (not on or not wan or on.group(1) in wan or EXT_THREAT.search(ends['from'])):
+            kind, table = 'ext-in', ends['from']
+        else:
+            continue
+        tables[table] = ext_name(table)
+        if lab and lab.group(1) not in rules:
+            rules[lab.group(1)] = [kind, table]
+    return {'rules': rules, 'tables': tables}
+
+
+def ext_orient(h, own):
+    """an external block, by its addresses: the public end is the remote (the rule's side can't be
+    trusted for aliases); None when neither end is on the Internet"""
+    out_dir = h['kind'].endswith('-out')
+    src, dst = (h['device'], h['remote']) if out_dir else (h['remote'], h['device'])
+
+    def public(x):
+        try:
+            return ipaddress.ip_address(x).is_global and x not in own
+        except ValueError:
+            return False
+    ps, pd = public(src), public(dst)
+    if ps and not pd:
+        h.update(kind='ext-in', device=dst, remote=src)
+    elif pd and not ps:
+        h.update(kind='ext-out', device=src, remote=dst)
+    elif not (ps or pd):
+        return None
+    return h
+
+
+def external(force=False):
+    """the other blocking tables and their rules; read again only when the firewall rules change"""
+    try:
+        key = int(os.path.getmtime(RULES_DEBUG))
+    except OSError:
+        key = int(now() // EXT_TTL)
+    cache = load_json(EXT_FILE, {})
+    if not force and cache.get('key') == key and isinstance(cache.get('rules'), dict):
+        return cache
+    rc, so, _ = pfctl('-sr')
+    res = parse_rules(so, wan_devices(config_root())) if rc == 0 else {'rules': {}, 'tables': {}}
+    res['key'] = key
+    try:
+        save_json(EXT_FILE, res)
+    except OSError:
+        pass
+    return res
+
+
+def external_match(ip, ext=None):
+    """which of those tables hold this address (pfctl -T test: 0 = in it)"""
+    ext = external() if ext is None else ext
+    found = []
+    for table, name in sorted(ext.get('tables', {}).items()):
+        rc, _, _ = pfctl('-t', table, '-T', 'test', ip)
+        if rc == 0:
+            found.append({'table': table, 'name': name})
+    return found
+
+
+def external_sizes(ext=None):
+    """[{table, name, entries}] from pfctl -sT -vv (one call for all tables)"""
+    ext = external() if ext is None else ext
+    if not ext.get('tables'):
+        return []
+    rc, so, _ = pfctl('-sT', '-vv')
+    counts, cur = {}, None
+    for line in so.splitlines():
+        m = re.match(r'^\S+\s+(\S+)$', line)
+        if m and not line.startswith('\t'):
+            cur = m.group(1)
+            continue
+        m = re.match(r'^\s+Addresses:\s+(\d+)', line)
+        if m and cur:
+            counts[cur] = int(m.group(1))
+    return [{'table': t, 'name': n, 'entries': counts.get(t, 0)} for t, n in sorted(ext['tables'].items())]
 
 
 def log_files():
@@ -624,7 +755,18 @@ def log_files():
 
 def collect(st, cfg):
     """read the firewall log from where the last run stopped; count and keep Shield's blocks"""
-    rules = cfg['rules']
+    rules = dict(cfg['rules'])
+    src, threat = {}, {}
+    try:
+        ext = external()
+    except Exception:
+        ext = {}
+    for label, (kind, table) in (ext.get('rules') or {}).items():
+        if label not in rules:
+            rules[label] = kind
+            src[label] = (ext.get('tables') or {}).get(table) or table
+            threat[label] = bool(EXT_THREAT.search(table) or EXT_THREAT.search(src[label]))
+    own = None
     files = log_files()
     pos = st.setdefault('log', {})
     if not files or not rules:
@@ -655,6 +797,15 @@ def collect(st, cfg):
             if raw and uid.search(raw.decode('utf-8', 'replace')):
                 h = parse_hit(raw.decode('utf-8', 'replace'), rules)
                 if h:
+                    label = h.pop('rule', '')
+                    if label in src:
+                        if own is None:
+                            own = own_public()
+                        if not ext_orient(h, own):
+                            continue
+                        h['src'] = src[label]
+                        if threat[label]:
+                            h['threat'] = True
                     hits.append(h)
         budget -= cut
         pos['file'], pos['pos'] = path, off + cut
@@ -684,16 +835,21 @@ def record(st, hits, cfg):
     del recent[RECENT_MAX:]
     # alerts: one of your devices tried to reach a known-bad address
     for h in hits:
-        if h['kind'] != 'threat-out':
+        # alerts: Shield's threat lists, and threat-intelligence tables elsewhere on the firewall
+        # (Q-Feeds, CrowdSec …); your own aliases are counted, not alerted
+        if h['kind'] != 'threat-out' and not (h['kind'] == 'ext-out' and h.get('threat')):
             continue
         a = next((x for x in alerts if x['device'] == h['device'] and x['remote'] == h['remote']), None)
         if a is None:
-            if lists is None:
-                lists = Lists([f for f in cfg['feeds'] if FEED_BY_ID[f]['kind'] == 'threat'])
             cc, asn, org = look(h['remote']) if look.ready else ('', 0, '')
             a = {'device': h['device'], 'remote': h['remote'], 'port': h['port'], 'proto': h['proto'],
-                 'first': h['ts'], 'last': h['ts'], 'count': 0, 'cc': cc, 'org': org,
-                 'lists': lists.find(h['remote'])}
+                 'first': h['ts'], 'last': h['ts'], 'count': 0, 'cc': cc, 'org': org}
+            if h['kind'] == 'ext-out':
+                a['lists'], a['source'] = [], h.get('src') or 'Firewall'
+            else:
+                if lists is None:
+                    lists = Lists([f for f in cfg['feeds'] if FEED_BY_ID[f]['kind'] == 'threat'])
+                a['lists'] = lists.find(h['remote'])
             alerts.append(a)
         a['count'] += 1
         a['last'] = max(a['last'], h['ts'])
@@ -772,6 +928,10 @@ def cmd_status():
     tables = st.get('tables', {})
     shown = visible_alerts(st)
     unseen = len([a for a in shown if a['last'] > st.get('ack', 0)])
+    try:
+        ext = external_sizes()
+    except Exception:
+        ext = []
     return out({
         'ok': True, 'ts': int(now()), 'enabled': cfg['enabled'], 'countries': cfg['countries'],
         'allow': cfg['allow'], 'feeds': feed_info(st, cfg),
@@ -781,7 +941,7 @@ def cmd_status():
         'updated': st.get('updated', 0), 'stats': stats(st), 'alerts': unseen,
         'alerts_total': len(shown), 'requests_pending': pending_count(), 'keys': {'vt': bool(cfg['vtkey']), 'abuseipdb': bool(cfg['abusekey'])},
         'db': bool(tm.Lookup().geo4.n), 'errors': st.get('errors', []), 'home': home_country(),
-        'allows': allow_list(st, cfg),
+        'allows': allow_list(st, cfg), 'external': ext,
     })
 
 
@@ -1223,6 +1383,10 @@ def cmd_check(ip):
                                        (cfg['enabled'] and any(f in cfg['feeds'] for f in lists))),
            'links': {'virustotal': 'https://www.virustotal.com/gui/ip-address/' + ip,
                      'abuseipdb': 'https://www.abuseipdb.com/check/' + ip}}
+    try:
+        res['external'] = external_match(ip) if a.is_global else []
+    except Exception:
+        res['external'] = []
     if a.is_global:
         res.update(reputation(ip, cfg))
     return out(res)

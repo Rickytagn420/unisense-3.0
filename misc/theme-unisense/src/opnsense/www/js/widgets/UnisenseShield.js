@@ -86,8 +86,8 @@ export default class UnisenseShield extends BaseWidget {
         /* today: from the Internet (scans, threats, countries) and from your devices */
         const today = (st.stats && st.stats.today) || {};
         const sum = (c, keys) => keys.reduce((a, k) => a + ((c || {})[k] || 0), 0);
-        const IN = ['country-in', 'threat-in', 'scanner-in'];
-        const OUT = ['country-out', 'threat-out', 'vpn-out', 'vpnport-out'];
+        const IN = ['country-in', 'threat-in', 'scanner-in', 'ext-in'];
+        const OUT = ['country-out', 'threat-out', 'vpn-out', 'vpnport-out', 'ext-out'];
         const inb = sum(today, IN), out = sum(today, OUT);
         root.find('.uss-today').text(fmt(inb + out));
         root.find('.uss-split').text(`${fmt(inb)} ${T('inbound', 'in')} · ${fmt(out)} ${T('outbound', 'out')}`).attr('title', `${fmt(inb)} ${T('internet', 'from the Internet')} · ${fmt(out)} ${T('devices', 'your devices')}`);
