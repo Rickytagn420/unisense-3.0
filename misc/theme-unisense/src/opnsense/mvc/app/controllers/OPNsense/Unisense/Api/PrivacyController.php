@@ -42,7 +42,7 @@ use OPNsense\Unisense\Privacy;
 class PrivacyController extends ApiControllerBase
 {
     const FIELDS = ['provider', 'level', 'extras', 'gaming', 'allow', 'block', 'agh_url', 'agh_user', 'agh_pass',
-        'redirect', 'dot', 'interfaces', 'bp_enabled', 'bp_address', 'bp_ca'];
+        'redirect', 'dot', 'interfaces', 'bp_enabled', 'bp_address', 'bp_ca', 'services', 'safesearch'];
 
     private function runJson($action, $params = [], $timeout = 60)
     {
@@ -80,6 +80,10 @@ class PrivacyController extends ApiControllerBase
             'interfaces' => self::csv($mdl->interfaces),
             'bp_enabled' => (string)$mdl->bp_enabled === '1', 'bp_address' => (string)$mdl->bp_address,
             'bp_ca' => (string)$mdl->bp_ca,
+            'services' => array_values(array_filter(self::csv($mdl->services), function ($id) {
+                return isset(Privacy::SERVICES[$id]);
+            })),
+            'safesearch' => (string)$mdl->safesearch === '1',
         ];
     }
 
@@ -104,6 +108,11 @@ class PrivacyController extends ApiControllerBase
                 'unbound' => (string)$unbound->general->enabled === '1',
                 'policies' => count(iterator_to_array($unbound->dnsbl->blocklist->iterateItems())),
                 'cas' => Privacy::authorities(), 'domain' => Privacy::systemDomain(),
+                'services' => array_map(function ($id) {
+                    return ['id' => $id, 'name' => Privacy::SERVICES[$id][0], 'group' => Privacy::SERVICES[$id][1],
+                        'domains' => count(Privacy::SERVICES[$id][2])];
+                }, array_keys(Privacy::SERVICES)),
+                'safesearch_core' => Privacy::unboundSafeSearch($unbound),
             ],
         ];
     }
@@ -130,7 +139,7 @@ class PrivacyController extends ApiControllerBase
                     if (is_string($v)) {
                         $set[$f] = $v;          // true/false from settings(): unchanged
                     }
-                } elseif (in_array($f, ['gaming', 'redirect', 'dot', 'bp_enabled'])) {
+                } elseif (in_array($f, ['gaming', 'redirect', 'dot', 'bp_enabled', 'safesearch'])) {
                     $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
                 } elseif (is_array($v)) {
                     $v = array_values(array_unique(array_filter(array_map(function ($x) {
@@ -179,13 +188,38 @@ class PrivacyController extends ApiControllerBase
                 foreach (array_diff($now['block'] ?? [], $old['block'] ?? []) as $d) {
                     $flush[] = 'flush:' . $d;
                 }
+                foreach (($now['provider'] ?? '') === 'unbound' ? array_diff($now['services'] ?? [], $old['services'] ?? []) : [] as $id) {
+                    foreach (Privacy::SERVICES[$id][2] ?? [] as $d) {
+                        $flush[] = 'flush:' . $d;
+                    }
+                }
             }
         }
         if (count($applied)) {
             /* the saved settings are final; reloading Unbound and the firewall takes seconds: do it in the background */
             (new Backend())->configdpRun('unisense privacy apply', [implode(',', array_merge($applied, $flush))], true);
         }
-        return ['result' => 'saved', 'settings' => $this->settings(), 'applied' => $applied];
+        $now = $this->settings();
+        $sync = null;
+        if ($now['provider'] === 'adguard') {
+            /*
+             * AdGuard Home: add the services switched on; take out only the ones switched off here,
+             * so the ones picked in AdGuard Home itself stay. Safe Search: only when it changed here
+             * (or is on when AdGuard Home is chosen).
+             */
+            $moved = ($old['provider'] ?? '') !== 'adguard';
+            $drop = $moved ? [] : array_values(array_diff($old['services'] ?? [], $now['services']));
+            $safe = ($old['safesearch'] ?? false) != $now['safesearch'] || ($moved && $now['safesearch']) ?
+                ($now['safesearch'] ? 'on' : 'off') : 'keep';
+            if ($moved || count($drop) || $safe !== 'keep' || ($old['services'] ?? []) != $now['services']) {
+                $sync = $this->runJson('unisense privacy sync', [count($drop) ? implode(',', $drop) : '-', $safe], 30);
+            }
+        }
+        $out = ['result' => 'saved', 'settings' => $now, 'applied' => $applied];
+        if ($sync !== null) {
+            $out['adguard'] = $sync;
+        }
+        return $out;
     }
 
     /**

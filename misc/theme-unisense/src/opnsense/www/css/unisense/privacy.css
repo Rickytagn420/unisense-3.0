@@ -91,7 +91,8 @@
 .upv-list .utm-dev { flex: 1; min-width: 0; }
 
 /* ----------------------------------------------------------- the log */
-.upv-search { width: 220px; max-width: 40%; height: 28px; margin-left: 8px; }
+/* the theme's .form-control is full width: keep both on the header line */
+.utm-card-head .form-control.upv-search { flex: 0 1 180px; width: 180px; min-width: 110px; height: 28px; margin-left: 0; }
 .upv-log-wrap { max-height: 560px; overflow: auto; }
 .upv-log-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--utm-surface); }
 .upv-domain { max-width: 340px; overflow: hidden; color: var(--utm-heading); text-overflow: ellipsis; white-space: nowrap; }
@@ -163,3 +164,35 @@
 .upv-bp-status .fa { font-size: 8px; vertical-align: middle; margin-right: 4px; }
 .upv-bp-status .is-ok { color: var(--utm-ok-text, #2e9e5b); }
 .upv-bp-status .is-off { color: var(--utm-text-3); }
+
+/* blocked services: one tile per app, grouped; on = blocked */
+.upv-svc-group { margin-top: 12px; }
+.upv-svc-head { display: block; margin-bottom: 6px; color: var(--utm-text-3); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.upv-svcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; }
+.upv-svc {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--utm-line);
+  border-radius: var(--utm-radius-sm);
+  background: var(--utm-surface-2);
+  color: var(--utm-text-2);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s, color .15s;
+}
+.upv-svc > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--utm-heading); }
+.upv-svc > .fa-fw { color: var(--utm-text-3); }
+/* the state mark shows when blocked; off tiles keep the room for the name */
+.upv-svc-state { display: none; font-size: 11px; color: var(--utm-text-3); }
+.upv-svc:hover { border-color: var(--utm-text-3); }
+.upv-svc:hover .upv-svc-state, .upv-svc.is-on .upv-svc-state { display: inline-block; }
+.upv-svc.is-on { border-color: var(--us-crit, #f0383b); background: color-mix(in srgb, var(--us-crit, #f0383b) 9%, var(--utm-surface-2)); }
+.upv-svc.is-on > .fa-fw, .upv-svc.is-on .upv-svc-state { color: var(--us-crit, #f0383b); opacity: 1; }
+.upv-svc:focus-visible { outline: 2px solid var(--utm-accent); outline-offset: 2px; }
+.utm-card-head .form-control.upv-dev { flex: 0 1 150px; width: 150px; min-width: 100px; height: 28px; margin-left: 0; padding: 0 6px; }
+.upv-dev.is-set { border-color: var(--utm-accent); }

@@ -67,7 +67,10 @@ UNBOUND_XML = '''<model><items><dnsbl><blocklist type="ArrayField"><type type="O
 
 
 class AGH(BaseHTTPRequestHandler):
-    state = {'rules': ['||old.example^'], 'protection': True, 'calls': []}
+    state = {'rules': ['||old.example^'], 'protection': True, 'calls': [],
+             'svc_ids': ['amazon', 'tiktok'], 'schedule': {'time_zone': 'Australia/Perth', 'sun': {'start': 0, 'end': 3600000}},
+             'old_api': False, 'safe': {'enabled': False, 'bing': True, 'duckduckgo': True, 'ecosia': True, 'google': True,
+                                        'pixabay': True, 'yandex': True, 'youtube': False}}
 
     def log_message(self, *a):
         pass
@@ -108,6 +111,19 @@ class AGH(BaseHTTPRequestHandler):
                                          'status': 'NOERROR'},
                                         {'time': '2026-11-27T12:00:00Z', 'client': '10.10.0.30', 'question': {'name': 'ok.y', 'type': 'A'},
                                          'reason': 'NotFilteredNotFound', 'elapsedMs': '12', 'status': 'NOERROR'}]})
+        if p == '/control/blocked_services/all':
+            return self._json({'blocked_services': [{'id': x} for x in
+                               ['amazon', 'tiktok', 'instagram', 'youtube', 'facebook', 'snapchat', 'twitter', 'reddit']]})
+        if p == '/control/blocked_services/get' and self.state.get('broken'):
+            self.send_response(500)
+            self.end_headers()
+            return
+        if p == '/control/blocked_services/get' and not self.state['old_api']:
+            return self._json({'ids': self.state['svc_ids'], 'schedule': self.state['schedule']})
+        if p == '/control/blocked_services/list' and self.state['old_api']:
+            return self._json(self.state['svc_ids'])
+        if p == '/control/safesearch/status' and not self.state['old_api']:
+            return self._json(self.state['safe'])
         if p == '/control/filtering/status':
             return self._json({'enabled': True, 'user_rules': self.state['rules']})
         self.send_response(404)
@@ -122,12 +138,33 @@ class AGH(BaseHTTPRequestHandler):
             self.state['rules'] = body['rules']
         elif self.path == '/control/protection':
             self.state['protection'] = body['enabled']
+        elif self.path == '/control/blocked_services/set':
+            self.state['svc_ids'] = body
+        elif self.path in ('/control/safesearch/enable', '/control/safesearch/disable'):
+            self.state['safe']['enabled'] = self.path.endswith('enable')
+        self._json({})
+
+    def do_PUT(self):
+        if not self._auth():
+            return
+        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
+        self.state['calls'].append(('PUT ' + self.path, body))
+        if self.path == '/control/blocked_services/update' and not self.state['old_api']:
+            self.state['svc_ids'] = body['ids']
+            self.state['schedule'] = body['schedule']
+        elif self.path == '/control/safesearch/settings' and not self.state['old_api']:
+            self.state['safe'] = body
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
         self._json({})
 
 
-def config(provider, url='', user='', pw=''):
+def config(provider, url='', user='', pw='', services='', safesearch='0'):
     return f'''<?xml version="1.0"?><opnsense><OPNsense><unisense><privacy>
 <provider>{provider}</provider><agh_url>{url}</agh_url><agh_user>{user}</agh_user><agh_pass>{pw}</agh_pass>
+<services>{services}</services><safesearch>{safesearch}</safesearch>
 </privacy></unisense></OPNsense></opnsense>'''
 
 
@@ -163,6 +200,18 @@ def run(work, url):
     print('gaming-safe list')
     php = re.search(r'const GAMING = \[(.*?)\];', MODEL.read_text(), re.S).group(1)
     t('the same domains in Privacy.php and privacy.py', re.findall(r"'([^']+)'", php) == P.GAMING)
+
+    print('blocked services')
+    php = re.search(r'const SERVICES = \[(.*?)\n    \];', MODEL.read_text(), re.S).group(1)
+    php_svc = {m.group(1): re.findall(r"'([^']+)'", m.group(4)) for m in
+               re.finditer(r"'(\w+)' => \['((?:[^'\\]|\\.)*)', '(\w+)', \[(.*?)\]\]", php)}
+    t('the same services and domains in Privacy.php and privacy.py',
+      php_svc == {x['id']: x['domains'] for x in P.SERVICES}, sorted(set(php_svc) ^ {x['id'] for x in P.SERVICES}))
+    every = [d for x in P.SERVICES for d in x['domains']]
+    t('no service blocks a gaming-safe or connectivity domain',
+      not [d for d in every for g in P.GAMING if d == g or d.endswith('.' + g) or g.endswith('.' + d)])
+    t('service domains are valid names', all(P.DOMAIN.match(d) for d in every), [d for d in every if not P.DOMAIN.match(d)])
+    t('ids fit the model mask', all(re.match(r'^[a-z0-9_]{1,20}$', x['id']) for x in P.SERVICES) and len(P.SERVICES) <= 50)
 
     print('off')
     cfgp.write_text(config('off'))
@@ -226,6 +275,42 @@ def run(work, url):
     r2 = call('gaming')
     t('gaming-safe rules added once', r['added'] == len(P.GAMING) and r2['added'] == 0 and
       '@@||xboxlive.com^' in AGH.state['rules'])
+
+    print('adguard: blocked services and Safe Search')
+    cfgp.write_text(config('adguard', url, 'admin', 's3cret', services='youtube,instagram', safesearch='1'))
+    t('settings read the services', P.settings()['services'] == ['youtube', 'instagram'] and P.settings()['safesearch'])
+    r = call('sync', '-', 'on')
+    st = AGH.state
+    t('services added, own picks (amazon, tiktok) kept', r['ok'] and sorted(st['svc_ids']) == ['amazon', 'instagram', 'tiktok', 'youtube'],
+      st['svc_ids'])
+    t('schedule kept', st['schedule']['time_zone'] == 'Australia/Perth' and 'sun' in st['schedule'])
+    t('safe search on for every engine', st['safe']['enabled'] and st['safe']['youtube'] and st['safe']['google'])
+    n = len(st['calls'])
+    call('sync', '-', 'keep')
+    t('nothing to change: nothing written', not [c for c in st['calls'][n:] if c[0].startswith('PUT')], st['calls'][n:])
+    cfgp.write_text(config('adguard', url, 'admin', 's3cret', services='instagram'))
+    call('sync', 'youtube,tiktok', 'off')
+    t('switched-off services taken out (tiktok was picked there: only if switched off here)',
+      sorted(st['svc_ids']) == ['amazon', 'instagram'], st['svc_ids'])
+    t('safe search off', st['safe']['enabled'] is False)
+    st['safe']['enabled'] = True
+    call('sync', '-', 'keep')
+    t('keep leaves Safe Search alone', st['safe']['enabled'] is True)
+    cfgp.write_text(config('adguard', url, 'admin', 's3cret', services='chatgpt,snapchat'))
+    r = call('sync', '-', 'keep')
+    t('a service AdGuard Home lacks is reported, the rest set', r['unknown'] == ['chatgpt'] and 'snapchat' in st['svc_ids'], r)
+    st['old_api'] = True
+    st['svc_ids'] = ['amazon']
+    cfgp.write_text(config('adguard', url, 'admin', 's3cret', services='reddit'))
+    r = call('sync', '-', 'on')
+    t('older AdGuard Home: list and enable', r['ok'] and sorted(st['svc_ids']) == ['amazon', 'reddit'] and st['safe']['enabled'], st['svc_ids'])
+    st['old_api'] = False
+    st['broken'] = True
+    n = len(st['calls'])
+    r = call('sync', '-', 'on')
+    t('a server error is reported, no fall back to the old API', r['ok'] is False and '500' in r.get('error', '') and
+      not [c for c in st['calls'][n:] if c[0].endswith(('/list', '/set'))], r)
+    st['broken'] = False
     cfgp.write_text(config('adguard', url, 'admin', 'wrong'))
     s = call('summary')
     t('wrong password: says so', not s['ok'] and 'password' in s['error'], s)

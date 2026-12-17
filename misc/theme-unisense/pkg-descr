@@ -37,8 +37,10 @@ or email.
 Plugin Changelog
 ================
 
-1.23
+1.23.0
 
+* Privacy (upstream 1.23.0): blocked services (one switch per app) and
+  Safe Search, built in or with AdGuard Home; query log device filter
 * Network Map: automatic LAN discovery and version detection for both new
   UniFi OS instances (:11443, :1443, :443) and legacy UniFi Network
   controllers (:8443), plus a live site picker

@@ -335,7 +335,14 @@ if ($cmd === 'set') {
     echo json_encode($n === null ? null : [
         'enabled' => (string)$n->enabled, 'type' => (string)$n->type, 'allow' => (string)$n->allowlists,
         'wildcards' => (string)$n->wildcards, 'descr' => (string)$n->description, 'stats' => (string)$u->general->stats,
+        'safe' => \OPNsense\Unisense\Privacy::unboundSafeSearch($u) ? '1' : '0', 'safemark' => isset($m->managedIds()['safesearch']),
     ]), "\n";
+} elseif ($cmd === 'coresafe') {
+    $u = new \OPNsense\Unbound\Unbound();
+    \OPNsense\Unisense\Privacy::unboundSafeSearch($u, $argv[2] === '1');
+    $u->serializeToConfig();
+    Config::getInstance()->save();
+    echo "ok\n";
 } elseif ($cmd === 'pf') {
     $filter = new \OPNsense\Firewall\Filter();
     $id = $m->managedIds()['dot'] ?? '';
@@ -398,6 +405,19 @@ t "policy: hagezi PRO + threat intel + extras this core has" 'printf "%s" "$pol"
 t "policy: gaming-safe and your allows as patterns; your blocks as wildcards" 'printf "%s" "$pol" | grep -q "xboxlive" && printf "%s" "$pol" | grep -qF "^(.+\\\\.)?gigabyte\\\\.com$" && printf "%s" "$pol" | grep -q "\"wildcards\":\"tiktok.com\""' show
 # Unbound's dnsbl joins the allow patterns with "|" and tests them with re.match (anchored at the start)
 printf "%s" "$pol" > "$S/pol.json"
+pv set services youtube,instagram safesearch 1 >/dev/null
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+pol2="$(pv policy)"
+t "blocked services: their domains join your blocks; Safe Search on in Unbound (restart)" 'printf "%s" "$pol2" | grep -q "\"wildcards\":\"tiktok.com,youtube.com,youtu.be,.*cdninstagram.com" && printf "%s" "$pol2" | grep -q "\"safe\":\"1\",\"safemark\":true" && printf "%s" "$out" | grep -q stats' show
+t "unknown service refused" '[ "$(pv set services youtube,evil-app)" = invalid:services ] || [ "$(pv set services "youtube;x")" = invalid:services ]' show
+pv set services "" safesearch 0 >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+pol2="$(pv policy)"
+t "switched off: service domains gone, Safe Search back off (UniSense had turned it on)" 'printf "%s" "$pol2" | grep -q "\"wildcards\":\"tiktok.com\"" && printf "%s" "$pol2" | grep -q "\"safe\":\"0\",\"safemark\":false"' show
+pv coresafe 1 >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "Safe Search switched on in Unbound itself is left on" 'pv policy | grep -q "\"safe\":\"1\",\"safemark\":false"' show
+pv coresafe 0 >/dev/null
 t "allow patterns match subdomains the way Unbound's blocklist tests them" 'python3 -c "
 import json, re, sys
 p = json.load(open(sys.argv[1]))[\"allow\"]
@@ -463,7 +483,7 @@ if ($cmd === 'add' || $cmd === 'valid') {
     $n = $id ? $u->getNodeByReference('dnsbl.blocklist.' . $id) : null;
     echo json_encode($n === null ? null : ['enabled' => (string)$n->enabled, 'type' => (string)$n->type,
         'src' => (string)$n->source_nets, 'allow' => (string)$n->allowlists, 'descr' => (string)$n->description,
-        'address' => (string)$n->address]), "\n";
+        'address' => (string)$n->address, 'wild' => (string)$n->wildcards]), "\n";
 }
 PHP
 pr() { "$PHP" "$S/prof.php" "$@" 2>>"$S/priv.err"; }
@@ -480,6 +500,12 @@ t "addresses known: policy on, for those addresses only (one policy per IP famil
 t "stricter: home lists plus adult, gambling and VPN/proxy (social where the core has it)" 'printf "%s" "$pol" | grep -q "hgz011" && printf "%s" "$pol" | grep -q "oisd2" && printf "%s" "$pol" | grep -q "hgz019" && printf "%s" "$pol" | grep -q "hgz014"' show
 t "games and connectivity checks stay allowed; same block page" 'printf "%s" "$pol" | grep -q "xboxlive" && printf "%s" "$pol" | grep -q "allawnos" && printf "%s" "$pol" | grep -q "\"descr\":\"UniSense profile: Kids\""' show
 t "second sync changes nothing" '[ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" = unchanged ]'
+t "profile devices get your blocks too (they take the profile policy, not the home one)" 'printf "%s" "$pol" | grep -q "\"wild\":\"tiktok.com\""' show
+pv set services roblox >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "and the blocked services, on both IP families" 'pr policy "$uuid" | grep -q "\"wild\":\"tiktok.com,roblox.com" && pr policy "$uuid" prof6- | grep -q "roblox.com"' show
+pv set services "" >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 pr del "$uuid" >/dev/null
 out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 t "profile deleted: its policies go too" 'printf "%s" "$out" | grep -q dnsbl && [ "$(pr policy "$uuid")" = null ] && [ "$(pr policy "$uuid" prof6-)" = null ] && ! grep -q "UniSense profile: Kids" /conf/config.xml' show
@@ -577,7 +603,7 @@ $change = new ReflectionMethod($c, 'change');
 $change->setAccessible(true);
 $get = $c->getAction();
 echo json_encode(['extras' => $get['info']['extras'], 'ifs' => array_column($get['info']['interfaces'], 'name'),
-    'redirect' => $get['info']['redirect']]), "\n";
+    'redirect' => $get['info']['redirect'], 'services' => count($get['info']['services'])]), "\n";
 $r = $change->invoke($c, function ($s) { $s['allow'][] = 'Example.COM.'; $s['level'] = 'strict'; return $s; }, 't');
 echo $r['result'], ' ', implode(',', $r['settings']['allow']), ' ', $r['settings']['level'], ' ', implode('+', $r['applied']), "\n";
 $r = $change->invoke($c, function ($s) { $s['level'] = 'insane'; return $s; }, 't');
@@ -586,16 +612,32 @@ $r = $change->invoke($c, function ($s) { $s['agh_pass'] = 'pw1'; return $s; }, '
 echo $r['result'], ' ', json_encode($r['settings']['agh_pass']), "\n";
 $r = $change->invoke($c, function ($s) { $s['block'][] = 'www.ox1de.xyz'; return $s; }, 't');
 echo $r['result'], "\n";
+$r = $change->invoke($c, function ($s) { $s['services'] = ['tiktok']; $s['safesearch'] = true; return $s; }, 't');
+echo $r['result'], ' ', implode(',', $r['settings']['services']), ' ', json_encode($r['settings']['safesearch']), "\n";
+echo 'core-safe ', json_encode($c->getAction()['info']['safesearch_core']), "\n";
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'adguard'; $s['agh_url'] = 'http://192.168.1.5:3000'; return $s; }, 't');
+echo 'agh-move ', $r['result'], ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['services'] = ['youtube']; return $s; }, 't');
+echo 'agh-svc ', $r['result'], "\n";
+$r = $change->invoke($c, function ($s) { $s['level'] = 'light'; return $s; }, 't');
+echo 'agh-other ', isset($r['adguard']) ? 'synced' : 'not', "\n";
+$r = $change->invoke($c, function ($s) { $s['provider'] = 'unbound'; $s['services'] = []; $s['safesearch'] = false; return $s; }, 't');
+echo 'back ', $r['result'], "\n";
 PHP
 : > "$S/configd.log"
 out="$("$PHP" "$S/papi.php" 2>>"$S/priv.err")" || true
+printf "%s\n" "$out" > "$S/papi.out"
 t "what this core offers: extras, LAN interfaces, port forwards from 26.1" 'printf "%s\n" "$out" | sed -n 1p | grep -q "\"ifs\":\[\"lan\"\]" && printf "%s\n" "$out" | sed -n 1p | grep -q "\"bypass\""' show
 t "save: domain cleaned, level changed, Unbound policy updated" 'printf "%s\n" "$out" | sed -n 2p | grep -q "^saved gigabyte.com,example.com strict dnsbl"' show
 t "invalid level refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed privacy.level" ]' show
 t "password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved true" ] && grep -q "<agh_pass>pw1</agh_pass>" /conf/config.xml' show
 out="$(cat "$S/configd.log")"
 t "Unbound is reloaded in the background (one configd call, the save never waits)" 'grep -qE "unisense privacy apply .*dnsbl" "$S/configd.log" && ! grep -q "template reload OPNsense/Unbound" "$S/configd.log"' show
-t "a level change clears Unbound's whole cache; a new block clears just that name" 'grep -qE "unisense privacy apply .?dnsbl.*,flushall" "$S/configd.log" && grep -qE "unisense privacy apply .?dnsbl,flush:www.ox1de.xyz" "$S/configd.log" && [ "$(grep -c "flush" "$S/configd.log")" = 2 ]' show
+t "a level change clears Unbound's whole cache; a new block clears just that name" 'grep -qE "unisense privacy apply .?dnsbl.*,flushall" "$S/configd.log" && grep -qE "unisense privacy apply .?dnsbl,flush:www.ox1de.xyz.?$" "$S/configd.log" && ! grep -q "flush:youtube.com" "$S/configd.log"' show
+t "AdGuard Home: chosen -> services and Safe Search sent; a switch off sends only that one; other changes send nothing" 'grep -q "^agh-move saved synced$" "$S/papi.out" && grep -qE "unisense privacy sync .?-.? .?on" "$S/configd.log" && grep -qE "unisense privacy sync .?tiktok.? .?keep" "$S/configd.log" && grep -q "^agh-other not$" "$S/papi.out" && [ "$(grep -c "privacy sync" "$S/configd.log")" = 2 ]' show
+out="$(grep -iE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err" || true; cat "$S/papi.out")"
+t "Unbound Safe Search state offered; no PHP warnings from Privacy" 'grep -q "^core-safe true$" "$S/papi.out" && ! grep -qiE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err"' show
+t "a blocked service: saved, catalogue offered, just its names cleared from the cache" 'grep -q "^saved tiktok true$" "$S/papi.out" && grep -q "\"services\":15" "$S/papi.out" && grep -qE "unisense privacy apply .?dnsbl,stats,flush:tiktok.com,flush:tiktokv.com" "$S/configd.log"' show
 
 echo "uninstall (real php)"
 out="$(UNISENSE_PREFIX=/ UNISENSE_PHP="$PHP" sh install.sh --uninstall --yes 2>&1)" || true

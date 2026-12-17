@@ -116,7 +116,10 @@
         bypass: ['DNS-over-HTTPS, VPN and proxy services', 'Stops apps and browsers using their own encrypted DNS. Also blocks public VPN and proxy services: leave off if you use one.']
     };
 
-    var S = { settings: null, info: null, sum: null, log: null, names: {}, filter: 'all', search: '', timer: null, busy: false };
+    var S = { settings: null, info: null, sum: null, log: null, names: {}, filter: 'all', search: '', dev: '', timer: null, busy: false };
+    /* blocked services: generic icons per group (no brand logos) */
+    var SVC_GROUPS = [['social', 'Social', 'fa-users'], ['messaging', 'Messaging', 'fa-comment'], ['video', 'Video and streaming', 'fa-play'],
+        ['games', 'Games', 'fa-cubes'], ['ai', 'AI chat', 'fa-wand-magic-sparkles']];
 
     /* ------------------------------------------------------------ skeleton */
     function card(name, title, sub, body, head) {
@@ -140,15 +143,24 @@
             card('log', t('log', 'Query log'), '', '',
                 '<span class="ush-seg"><button type="button" class="is-active" data-upv-filter="all">All</button>' +
                 '<button type="button" data-upv-filter="blocked">Blocked</button></span>' +
-                '<input type="search" class="form-control upv-search" data-upv="search" placeholder="Filter by domain or device" aria-label="Filter the query log">') +
+                '<select class="form-control upv-dev" data-upv="dev" aria-label="Show one device"><option value="">All devices</option></select>' +
+                '<input type="search" class="form-control upv-search" data-upv="search" placeholder="Domain or device" aria-label="Filter the query log by domain or device">') +
             card('clients', t('topClient', 'Busiest device') + 's', '', '') +
             '</div><div class="ush-col">' +
             card('settings', t('blocking', 'Blocking'), '', '') +
+            card('services', t('services', 'Blocked services'), 'Block a whole app on every device with one switch. Gaming platforms are never on this list.', '') +
             card('rules', t('rules', 'Your rules'), 'Domains you allow are never blocked; domains you block are blocked with all their subdomains.', '') +
             card('bypass', t('bypass', 'Stop devices going around it'), 'Some devices and apps ignore your DNS: hard-coded servers (8.8.8.8), DNS-over-TLS, DNS-over-HTTPS.', '') +
             '</div></div></div>';
         root.addEventListener('click', onClick);
-        root.addEventListener('change', onChange);
+        root.addEventListener('change', function (e) {
+            if (e.target === q('dev')) {
+                S.dev = e.target.value;
+                renderLog();
+                return;
+            }
+            onChange(e);
+        });
         root.addEventListener('input', function (e) {
             if (e.target === q('search')) {
                 S.search = e.target.value.trim().toLowerCase();
@@ -272,6 +284,7 @@
         renderSetup();
         if (on) {
             renderSettings();
+            renderServices();
             renderRules();
             renderBypass();
             renderDash();
@@ -435,8 +448,12 @@
     }
 
     function renderLog() {
+        renderDevPick();
         var rows = (S.log || []).filter(function (r) {
             if (S.filter === 'blocked' && !r.blocked) {
+                return false;
+            }
+            if (S.dev && (r.ip || r.client) !== S.dev) {
                 return false;
             }
             if (S.search) {
@@ -452,7 +469,72 @@
                 '<td>' + (r.blocked ? '<span class="ush-tag is-both">Blocked</span>' + (r.list ? '<small>' + esc(r.list) + '</small>' : '') :
                     '<span class="utm-muted">' + esc(r.source || 'Allowed') + (r.ms ? ' · ' + esc(r.ms) + ' ms' : '') + '</span>') + '</td>' +
                 '<td class="ush-c-act">' + actBtn(r.domain, r.blocked ? 'allow' : 'block', true) + '</td></tr>';
-        }).join('') + '</tbody></table></div>' : '<div class="utm-empty">No queries' + (S.search || S.filter !== 'all' ? ' match.' : ' yet.') + '</div>');
+        }).join('') + '</tbody></table></div>' : '<div class="utm-empty">No queries' + (S.search || S.dev || S.filter !== 'all' ? ' match.' : ' yet.') + '</div>');
+    }
+
+    /* the device picker of the query log: every device seen in it, busiest first */
+    function renderDevPick() {
+        var sel = q('dev');
+        if (!sel) {
+            return;
+        }
+        var count = {};
+        var names = {};
+        (S.log || []).forEach(function (r) {
+            var ip = r.ip || r.client;
+            count[ip] = (count[ip] || 0) + 1;
+            names[ip] = r.name || S.names[ip] || (r.client !== ip ? r.client : '') || names[ip] || '';
+        });
+        if (S.dev && !count[S.dev]) {
+            count[S.dev] = 0;                // keep the choice while it has no queries in view
+        }
+        var ips = Object.keys(count).sort(function (a, b) {
+            return count[b] - count[a] || (names[a] || a).localeCompare(names[b] || b);
+        });
+        var key = ips.join(',');
+        if (sel.getAttribute('data-keys') !== key) {
+            sel.setAttribute('data-keys', key);
+            sel.innerHTML = '<option value="">All devices</option>' + ips.map(function (ip) {
+                return '<option value="' + esc(ip) + '">' + esc(names[ip] ? names[ip] + ' (' + ip + ')' : ip) + '</option>';
+            }).join('');
+        }
+        sel.value = S.dev;
+        sel.classList.toggle('is-set', !!S.dev);
+    }
+
+    function svcName(id) {
+        var x = ((S.info && S.info.services) || []).filter(function (v) {
+            return v.id === id;
+        })[0];
+        return x ? x.name : id;
+    }
+
+    function renderServices() {
+        var s = S.settings;
+        var catalog = (S.info && S.info.services) || [];
+        var on = s.services || [];
+        var html = '<ul class="ush-feeds"><li class="ush-feed' + (s.safesearch ? ' is-on' : '') + '">' + sw('safesearch', s.safesearch) +
+            '<span class="ush-feed-body"><span class="ush-feed-name"><i class="fa fa-magnifying-glass"></i> Safe Search</span><small>' +
+            esc(s.provider === 'adguard' ? 'Google, Bing, DuckDuckGo and YouTube show family-safe results (set in AdGuard Home).' :
+                'Google, Bing, DuckDuckGo and YouTube show family-safe results, for every device.') + '</small></span></li></ul>';
+        if (s.provider === 'unbound' && S.info && S.info.safesearch_core && !s.safesearch) {
+            html += '<p class="upv-note">Safe Search is already on in Unbound\'s own settings.</p>';
+        }
+        html += SVC_GROUPS.map(function (g) {
+            var items = catalog.filter(function (x) {
+                return x.group === g[0];
+            });
+            return items.length ? '<div class="upv-svc-group"><span class="upv-svc-head">' + esc(g[1]) + '</span><div class="upv-svcs">' + items.map(function (x) {
+                var is = on.indexOf(x.id) !== -1;
+                return '<button type="button" class="upv-svc' + (is ? ' is-on' : '') + '" data-upv-svc="' + esc(x.id) + '" aria-pressed="' + is + '"' +
+                    ' title="' + esc((is ? 'Blocked: ' : 'Block ') + x.name + ' (' + x.domains + ' domains)') + '">' +
+                    '<i class="fa ' + g[2] + ' fa-fw"></i><span>' + esc(x.name) + '</span><i class="fa ' + (is ? 'fa-ban' : 'fa-plus') + ' upv-svc-state"></i></button>';
+            }).join('') + '</div></div>' : '';
+        }).join('');
+        if (s.provider === 'adguard') {
+            html += '<p class="upv-note">Set in AdGuard Home\'s Blocked services; ones you picked there yourself stay as they are.</p>';
+        }
+        setHtml(q('services'), html + '<div class="ush-msg" data-upv="svc-msg"></div>');
     }
 
     function sw(name, on, disabled, title) {
@@ -583,7 +665,14 @@
             if (r && r.result === 'saved') {
                 S.settings = r.settings;
                 render();
-                msg(where, (r.applied || []).indexOf('dnsbl') !== -1 ? 'Saved. Unbound is loading the lists (a minute the first time).' : 'Saved.', 'is-ok');
+                var missing = (r.adguard && r.adguard.unknown) || [];
+                if (r.adguard && r.adguard.ok === false) {
+                    msg(where, 'Saved, but AdGuard Home did not take it: ' + errText(r.adguard), 'is-error');
+                } else if (missing.length) {
+                    msg(where, 'Saved. This AdGuard Home version does not know ' + missing.map(svcName).join(', ') + ': update AdGuard Home to block it.', 'is-error');
+                } else {
+                    msg(where, (r.applied || []).indexOf('dnsbl') !== -1 ? 'Saved. Unbound is loading the lists (a minute the first time).' : 'Saved.', 'is-ok');
+                }
                 setTimeout(loadData, 1500);
                 return true;
             }
@@ -672,7 +761,7 @@
             } else {
                 var b = {};
                 b[set] = el.checked ? '1' : '0';
-                save(b, set === 'gaming' ? 'settings-msg' : set === 'bp_enabled' ? 'bp-msg' : 'bypass-msg').then(set === 'bp_enabled' ? loadBlockPage : null);
+                save(b, set === 'gaming' ? 'settings-msg' : set === 'safesearch' ? 'svc-msg' : set === 'bp_enabled' ? 'bp-msg' : 'bypass-msg').then(set === 'bp_enabled' ? loadBlockPage : null);
             }
             return;
         }
@@ -721,6 +810,20 @@
             S.settings.level = lv.getAttribute('data-upv-level');      // highlight it at once
             renderSettings();
             save({ level: lv.getAttribute('data-upv-level') }, 'settings-msg');
+            return;
+        }
+        var sv = c('[data-upv-svc]');
+        if (sv && !S.busy) {
+            var id = sv.getAttribute('data-upv-svc');
+            var cur = (S.settings.services || []).filter(function (v) {
+                return v !== id;
+            });
+            if (!sv.classList.contains('is-on')) {
+                cur.push(id);
+            }
+            S.settings.services = cur;               // show it at once
+            renderServices();
+            save({ services: cur }, 'svc-msg');
             return;
         }
         var dm = c('[data-upv-domain]');
