@@ -1,7 +1,7 @@
 {
   "name": "unisense",
   "private": true,
-  "description": "UniSense — OPNsense theme inspired by UniFi OS",
+  "description": "UniSense — OPNsense theme inspired by UniFi OS with UniFi OS/Network topology sync",
   "license": "BSD-2-Clause",
   "scripts": {
     "build": "node scripts/build.mjs",

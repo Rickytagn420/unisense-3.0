@@ -10,8 +10,10 @@ browser. The firewall checks GitHub for a new UniSense release once a day
 (it can be switched off in the top bar's menu).
 
 It also adds Lobby: Network Map, a live topology of the internet, the
-firewall, its networks and every device, with per-device traffic and
-custom device names and icons.
+firewall, its networks and every device, with per-device traffic, custom
+device names and icons, and optional UniFi OS / legacy UniFi Network
+auto-discovery and topology sync (access points, switches, Wi-Fi/wired
+links, SSIDs, signal, and cross-VLAN nesting).
 
 Lobby: Traffic Map shows which countries the network is talking to on a
 live world map, with the top 20 countries and the networks behind them.
@@ -34,6 +36,17 @@ or email.
 
 Plugin Changelog
 ================
+
+unisense-3.0 (UniFi OS integration)
+
+* Network Map: automatic LAN discovery and fingerprinting of both new
+  UniFi OS instances (:11443, :1443, :443) and legacy UniFi Network
+  controllers (:8443)
+* Network Map: dual authentication support (X-API-KEY for Classic/Integration
+  v1 APIs and local username/password session login)
+* Network Map: automatic mapping of UniFi APs, switches, wired/Wi-Fi
+  client links, SSIDs, channel/signal, switch ports, and cross-VLAN tree
+  resolution when Group by network is off
 
 1.22
 
