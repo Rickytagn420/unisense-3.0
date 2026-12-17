@@ -549,6 +549,20 @@ def main():
         check('7c:2e:0d:de:ad:01' in pg.inner_text('.usn-panel') and pg.locator('[data-mac="7c:2e:0d:de:ad:01"].is-selected').count() == 1,
               'click a device: its panel, and it is highlighted on the map')
         pg.screenshot(path=str(out / 'interact-netmap-panel.png'))
+        p4 = ctx.new_page()
+        n403 = []
+        if p4:
+            p4.route('**/api/unisense/privacy/clients', lambda r, _q=None: (n403.append(1), r.fulfill(status=403, body='')))
+            p4.goto(f'{base}/networkmap.html'); p4.wait_for_selector('[data-mac="7c:2e:0d:de:ad:01"]', timeout=10000)
+            p4.wait_for_timeout(6000)
+            p4.locator('[data-mac="7c:2e:0d:de:ad:01"]').dispatch_event('click'); p4.wait_for_timeout(500)
+            check(len(n403) == 1 and 'DNS lookups, 24 h\n—' in p4.locator('.usn-panel .usn-info').inner_text().replace('\t', '\n'),
+                  f'no Privacy privilege: the map draws, asks once, the panel shows a dash ({len(n403)} asks)')
+            p4.close()
+        dns = pg.locator('.usn-panel .usn-info').inner_text()
+        check('6,022' in dns and '905 blocked (15%)' in dns and
+              pg.get_attribute('.usn-panel .usn-p-dnslink', 'href') == '/ui/unisense/shield#privacy&dev=192.168.1.42',
+              'device panel: DNS lookups (24 h) with the blocked share, and a link to its query log')
         pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
         pg.fill('#usn-name', '<b>bad'); pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(200)
         check('64 characters' in pg.inner_text('.usn-panel .usn-dialog-msg'), 'invalid names are rejected')
@@ -1340,6 +1354,12 @@ def main():
         pg.wait_for_timeout(200)
         check(pg.input_value('[data-upv="dev"]') == '192.168.1.42', 'log: the device choice stays after a refresh')
         pg.select_option('[data-upv="dev"]', ''); pg.wait_for_timeout(200)
+        p3 = ctx.new_page()
+        p3.goto(f'{base}/shield.html#privacy&dev=192.168.1.42'); p3.wait_for_timeout(3000)
+        devs3 = p3.locator('[data-upv="log"] tbody .utm-dev small').all_inner_texts()
+        check(p3.get_attribute('[data-ush-tab="privacy"]', 'aria-selected') == 'true' and p3.input_value('[data-upv="dev"]') == '192.168.1.42' and
+              devs3 and set(devs3) == {'192.168.1.42'}, f'from the Network Map (#privacy&dev=…): Privacy opens on that device {set(devs3)}')
+        p3.close()
         # blocked services and Safe Search
         svc = pg.locator('[data-upv="services"] .upv-svc')
         check(svc.count() == 15 and pg.locator('[data-upv="services"] .upv-svc-group').count() == 5 and
@@ -1416,6 +1436,8 @@ def main():
         check(pg.evaluate("location.hash") == '#profiles' and pg.is_hidden('#upr-new'), 'Profiles tab in the address; no new-device card there')
         txt = pg.inner_text('#upr')
         check('Kids' in txt and 'pixel-9' in txt and 'Rehenomas-iPad' in txt, 'profile with device names from the Network Map', txt[:300])
+        check('Blocks TikTok, Roblox 21:00–07:00' in txt and pg.locator('.upr-prof .upr-now').count() == 1,
+              f"the profile card says which services it blocks, when, and that it is on now {pg.inner_text('.upr-rules')!r}")
         check('Quarantined devices' in txt and 'Let back on' in txt, 'quarantined device listed with a way back')
         pg.click('.upr-prof [data-upr-menu]'); pg.wait_for_timeout(200)
         check(pg.locator('.upr-prof [data-upr-pause]').count() == 3, 'Pause offers 1 hour, until tomorrow, until I resume')
@@ -1435,11 +1457,22 @@ def main():
         pg.check('[data-upr-f="bedtime"]'); pg.wait_for_timeout(100)
         check(pg.is_visible('.upr-times'), 'bedtime shows school-night and weekend times')
         pg.fill('[data-upr-f="wd_from"]', '22:00')
+        check(pg.locator('[data-upr-svc]').count() == 15 and pg.locator('.upr-svc-times').is_hidden(),
+              'editor: the 15 service tiles; hours hidden until asked for')
+        pg.click('[data-upr-svc="youtube"]'); pg.click('[data-upr-svc="tiktok"]'); pg.click('[data-upr-svc="youtube"]')
+        check(pg.get_attribute('[data-upr-svc="tiktok"]', 'aria-pressed') == 'true' and
+              pg.get_attribute('[data-upr-svc="youtube"]', 'aria-pressed') == 'false' and
+              pg.inner_text('[data-upr="svc-count"]') == '1 chosen', 'service tiles toggle')
+        pg.check('[data-upr-f="svc_hours"]'); pg.wait_for_timeout(100)
+        pg.fill('[data-upr-f="svc_from"]', '20:30')
+        check(pg.locator('.upr-svc-times').is_visible(), 'Only between shows the times')
         pg.click('[data-upr="save"]'); pg.wait_for_timeout(900)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/profiles/save')]
         p = sent[-1]['profile'] if sent else {}
         check(p.get('name') == 'Gaming PC' and p.get('devices') == ['a4:83:e7:11:22:33'] and p.get('bedtime') is True and
               p.get('strict') is False and p.get('wd_from') == '22:00', f'new profile saved {p}')
+        check(p.get('services') == ['tiktok'] and p.get('svc_hours') is True and p.get('svc_from') == '20:30' and p.get('svc_to') == '07:00',
+              f"with its blocked services and hours {p.get('services')} {p.get('svc_hours')} {p.get('svc_from')}")
         check(pg.locator('.upr-prof').count() == 2 and pg.locator('[data-upr="editor"]').count() == 0, 'listed; the form closes')
         last = pg.locator('.upr-prof').nth(1)
         last.locator('[data-upr-del]').click(); pg.wait_for_timeout(200)

@@ -191,6 +191,13 @@
         if (p.strict) {
             rules.push('<i class="fa fa-filter"></i> Stricter browsing');
         }
+        if ((p.services || []).length) {
+            /* what the firewall has put in place, not just what the clock says */
+            var on = (st.services_applied || []).length > 0;
+            rules.push('<i class="fa fa-ban"></i> Blocks ' + esc(svcNames(p.services)) +
+                (p.svc_hours ? ' ' + esc(p.svc_from) + '–' + esc(p.svc_to) : '') +
+                (p.svc_hours && on ? ' <span class="upr-now">now</span>' : ''));
+        }
         if (p.bedtime) {
             rules.push('<i class="fa fa-moon"></i> Bedtime ' + esc(p.wd_from) + '–' + esc(p.wd_to) + ' school nights, ' + esc(p.we_from) + '–' + esc(p.we_to) + ' weekends');
         }
@@ -207,6 +214,33 @@
             '<div class="ush-row upr-acts">' + pause +
             '<button type="button" class="btn btn-default btn-xs" data-upr-edit="' + esc(p.uuid) + '"><i class="fa fa-pen"></i> Edit</button>' +
             '<button type="button" class="btn btn-default btn-xs" data-upr-del="' + esc(p.uuid) + '"><i class="fa fa-trash"></i> Delete</button></div></div>';
+    }
+
+    function svcNames(ids) {
+        var cat = (S.data && S.data.services) || [];
+        var names = ids.map(function (id) {
+            var x = cat.filter(function (c) { return c.id === id; })[0];
+            return x ? x.name : id;
+        });
+        return names.length > 3 ? names.slice(0, 3).join(', ') + ' +' + (names.length - 3) : names.join(', ');
+    }
+
+    /* the profile's own blocked services: a tile per app, and the hours they apply */
+    function svcEditor(p) {
+        var cat = (S.data && S.data.services) || [];
+        var unbound = S.data && S.data.provider === 'unbound';
+        return '<div class="ush-field upr-svc"><span>Blocked services <small class="utm-muted" data-upr="svc-count">' +
+            (p.services.length ? p.services.length + ' chosen' : 'none') + '</small></span>' +
+            '<small class="upr-svc-help">Apps blocked for these devices only, on top of the ones blocked for everyone.' +
+            (unbound ? '' : ' Needs Privacy blocking with Unbound (built in).') + '</small>' +
+            '<div class="upv-svcs">' + cat.map(function (x) {
+                var is = p.services.indexOf(x.id) !== -1;
+                return '<button type="button" class="upv-svc' + (is ? ' is-on' : '') + '" data-upr-svc="' + esc(x.id) + '" aria-pressed="' + is + '">' +
+                    '<span>' + esc(x.name) + '</span><i class="fa ' + (is ? 'fa-ban' : 'fa-plus') + ' upv-svc-state"></i></button>';
+            }).join('') + '</div>' +
+            '<label class="upr-inline"><input type="checkbox" data-upr-f="svc_hours"' + (p.svc_hours ? ' checked' : '') + '> Only between</label>' +
+            '<div class="upr-svc-times"' + (p.svc_hours ? '' : ' hidden') + '>' + timeField('svc_from', 'From', p.svc_from) + timeField('svc_to', 'Until', p.svc_to) + '</div>' +
+            '<small class="upr-svc-help">Every day; a time past midnight (21:00 until 07:00) runs into the next morning. Apps already open may keep working until they look up a new address, and a device can remember a blocked answer for up to an hour after the end.</small></div>';
     }
 
     function timeField(key, label, value) {
@@ -230,6 +264,7 @@
             }).join('') : '<div class="utm-empty">No devices found.</div>') + '</div></div>' +
             '<label class="upr-opt"><input type="checkbox" data-upr-f="strict"' + (p.strict ? ' checked' : '') + '><span><b>Stricter browsing</b>' +
             '<small>Also blocks adult sites, gambling, social media, and VPN or proxy apps, on top of your home blocking. Games stay online. Needs Privacy blocking with Unbound (built in).</small></span></label>' +
+            svcEditor(p) +
             '<label class="upr-opt"><input type="checkbox" data-upr-f="bedtime"' + (p.bedtime ? ' checked' : '') + '><span><b>Bedtime</b>' +
             '<small>No Internet between these times. The devices still connect to the Wi-Fi.</small></span></label>' +
             '<div class="upr-times"' + (p.bedtime ? '' : ' hidden') + '>' +
@@ -352,15 +387,30 @@
         }
         closeMenus();
         if (c('[data-upr="new"]')) {
-            S.edit = { name: '', devices: [], strict: true, bedtime: false, wd_from: '21:00', wd_to: '06:30', we_from: '22:30', we_to: '08:00' };
+            S.edit = { name: '', devices: [], strict: true, bedtime: false, wd_from: '21:00', wd_to: '06:30', we_from: '22:30', we_to: '08:00',
+                services: [], svc_hours: false, svc_from: '21:00', svc_to: '07:00' };
             S.filter = '';
             render();
             root.querySelector('[data-upr-f="name"]').focus();
         } else if ((b = c('[data-upr-edit]'))) {
             var p = S.data.settings.profiles.filter(function (x) { return x.uuid === b.getAttribute('data-upr-edit'); })[0];
             S.edit = JSON.parse(JSON.stringify(p));
+            S.edit.services = S.edit.services || [];
             S.filter = '';
             render();
+        } else if ((b = c('[data-upr-svc]'))) {
+            var id = b.getAttribute('data-upr-svc');
+            var at = S.edit.services.indexOf(id);
+            if (at === -1) {
+                S.edit.services.push(id);
+            } else {
+                S.edit.services.splice(at, 1);
+            }
+            var is = at === -1;
+            b.classList.toggle('is-on', is);
+            b.setAttribute('aria-pressed', String(is));
+            b.querySelector('.upv-svc-state').className = 'fa ' + (is ? 'fa-ban' : 'fa-plus') + ' upv-svc-state';
+            root.querySelector('[data-upr="svc-count"]').textContent = S.edit.services.length ? S.edit.services.length + ' chosen' : 'none';
         } else if (c('[data-upr="cancel"]')) {
             S.edit = null;
             render();
@@ -402,6 +452,9 @@
         }
         if (e.target.getAttribute('data-upr-f') === 'bedtime') {
             root.querySelector('.upr-times').hidden = !e.target.checked;
+        }
+        if (e.target.getAttribute('data-upr-f') === 'svc_hours') {
+            root.querySelector('.upr-svc-times').hidden = !e.target.checked;
         }
     });
     root.addEventListener('input', function (e) {

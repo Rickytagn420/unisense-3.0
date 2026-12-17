@@ -895,6 +895,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True, 'rows': rows})
         if action == 'test':
             return self._json({'ok': True, 'version': 'v0.107.55', 'protection': True})
+        if action == 'clients':
+            Handler.PV_CLIENT_CALLS = getattr(Handler, 'PV_CLIENT_CALLS', 0) + 1
+            if pv['provider'] == 'adguard':
+                return self._json({'ok': True, 'provider': 'adguard', 'top_only': True, 'period': 86400,
+                                   'clients': {'192.168.1.20': {'total': 14211, 'blocked': None}}})
+            return self._json({'ok': True, 'provider': 'unbound', 'period': 86400, 'clients': {
+                '192.168.1.20': {'total': 14211, 'blocked': 1820}, '192.168.1.31': {'total': 2011, 'blocked': 0},
+                '192.168.1.42': {'total': 6022, 'blocked': 905}}})
         if self.command != 'POST':
             return self._json({'ok': False, 'error': 'POST required'})
         body = self.sh_body()
@@ -927,7 +935,8 @@ class Handler(SimpleHTTPRequestHandler):
     PR = {
         'profiles': [{'uuid': '7a1c0000-0000-4000-8000-000000000001', 'name': 'Kids', 'paused_until': 0,
                       'devices': ['3c:5a:b4:77:88:99', '8c:85:90:00:00:09'], 'strict': True, 'bedtime': True,
-                      'wd_from': '21:00', 'wd_to': '06:30', 'we_from': '22:30', 'we_to': '08:00'}],
+                      'wd_from': '21:00', 'wd_to': '06:30', 'we_from': '22:30', 'we_to': '08:00',
+                      'services': ['tiktok', 'roblox'], 'svc_hours': True, 'svc_from': '21:00', 'svc_to': '07:00'}],
         'quarantine': [],
         'blocked': ['ec:71:db:00:00:02'],
         'self': 'a4:83:e7:11:22:33',
@@ -945,7 +954,8 @@ class Handler(SimpleHTTPRequestHandler):
         for p in pr['profiles']:
             pu = p['paused_until']
             state = 'paused' if pu == -1 or pu > now else 'on'
-            profs.append({'uuid': p['uuid'], 'state': state, 'until': pu, 'ips': []})
+            profs.append({'uuid': p['uuid'], 'state': state, 'until': pu, 'ips': [],
+                          'services_now': list(p.get('services') or []), 'services_applied': list(p.get('services') or [])})
         return {'ok': True, 'now': now, 'profiles': profs, 'new': pr['new'], 'quarantine': pr['quarantine'],
                 'devices': {'de:ad:be:ef:00:42': {'ips': ['192.168.1.88'], 'last': now, 'name': ''}},
                 'learned': True, 'channels': ['ntfy'] if pr['notify']['ntfy_url'] else []}
@@ -957,7 +967,8 @@ class Handler(SimpleHTTPRequestHandler):
         pr = self.PR
         parts = [unquote(x) for x in action.split('/')]
         if parts[0] == 'get':
-            return self._json({'settings': self.pr_settings(), 'status': self.pr_status()})
+            return self._json({'settings': self.pr_settings(), 'status': self.pr_status(), 'provider': self.PV['provider'],
+                               'services': [{'id': i, 'name': n, 'group': g} for i, n, g in self.PV_SERVICES]})
         if parts[0] == 'blocked':
             return self._json({'blocked': pr['blocked'], 'self': pr['self']})
         if self.command != 'POST':
@@ -971,7 +982,8 @@ class Handler(SimpleHTTPRequestHandler):
             if row is None:
                 row = {'uuid': '7a1c0000-0000-4000-8000-%012d' % (len(pr['profiles']) + 1), 'paused_until': 0}
                 pr['profiles'].append(row)
-            for k in ('name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to'):
+            for k in ('name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to',
+                      'services', 'svc_hours', 'svc_from', 'svc_to'):
                 if k in p:
                     row[k] = p[k]
             return self._json({'result': 'saved', 'settings': self.pr_settings()})

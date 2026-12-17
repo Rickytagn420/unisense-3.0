@@ -40,7 +40,9 @@ jobs:
       - name: Profiles backend (devices, bedtime, pause, notifications)
         run: python3 tests/test-profiles.py
       - name: Privacy backend (Unbound stats, AdGuard Home)
-        run: python3 tests/test-privacy.py
+        run: |
+          python3 -m pip install --quiet --break-system-packages duckdb || python3 -m pip install --quiet duckdb
+          python3 tests/test-privacy.py
       - name: Block page server (page, requests, HTTPS)
         run: python3 tests/test-blockpage.py
       - name: Network Map ports (ifconfig, bridges, PPPoE)

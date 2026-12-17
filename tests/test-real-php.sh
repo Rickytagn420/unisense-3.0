@@ -512,6 +512,25 @@ t "profile deleted: its policies go too" 'printf "%s" "$out" | grep -q dnsbl && 
 uuid="$(pr add name "Mum & Dad's" devices aa:aa:aa:aa:aa:01 strict 1)"
 out="$("$PHP" "$SETUPPRIV" sync 2>&1)" || true
 t "a name with & and an apostrophe goes through Unbound's model" 'printf "%s" "$out" | grep -q dnsbl && printf "%s" "$(pr policy "$uuid")" | grep -qF "UniSense profile: Mum & Dad'"'"'s"' show
+pr del "$uuid" >/dev/null
+ALLSVC=tiktok,instagram,facebook,snapchat,twitter,reddit,pinterest,whatsapp,telegram,youtube,netflix,disneyplus,twitch,roblox,chatgpt
+uuid="$(pr add name Teens devices aa:aa:aa:aa:aa:01 strict 0 services $ALLSVC)"
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+pol="$(pr policy "$uuid")"
+t "blocked services only (no stricter browsing): a policy with the home lists, your blocks and all 15 services" 'printf "%s" "$out" | grep -q dnsbl && printf "%s" "$pol" | grep -q "\"enabled\":\"1\"" && ! printf "%s" "$pol" | grep -q "oisd2" && printf "%s" "$pol" | grep -q "hgz011" && printf "%s" "$pol" | grep -q "\"wild\":\"tiktok.com,tiktokv.com" && printf "%s" "$pol" | grep -q "chatgpt.com" && printf "%s" "$pol" | grep -q "rbxinfra.net"' show
+pr del "$uuid" >/dev/null
+uuid="$(pr add name Teens devices aa:aa:aa:aa:aa:01 strict 0 services tiktok svc_hours 1 svc_from 21:00 svc_to 07:00)"
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "with hours, outside them: the policy stays, without the service" 'pr policy "$uuid" | grep -q "\"wild\":\"tiktok.com\"" && pr policy "$uuid" | grep -q "\"enabled\":\"1\""' show
+python3 - "$S/profiles/state.json" "$uuid" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); st['svc_active'] = {sys.argv[2]: ['tiktok']}; json.dump(st, open(sys.argv[1], 'w'))
+PY
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+t "inside the hours (profiles.py says so): the service is added; only the policy changes, no Unbound restart" 'pr policy "$uuid" | grep -q "\"wild\":\"tiktok.com,tiktokv.com" && [ "$out" = dnsbl ]' show
+pr del "$uuid" >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+uuid="$(pr add name "Mum & Dad's" devices aa:aa:aa:aa:aa:01 strict 1)"
 
 echo "Profiles API controller (real models, configd stand-in)"
 cat > "$S/prapi.php" <<'PHP'
@@ -547,6 +566,13 @@ $r = $change->invoke($c, function ($m) {
     return null;
 }, 't', true);
 echo $r['result'], "\n";
+$r = $change->invoke($c, function ($m) {
+    $n = $m->profiles->profile->Add();
+    $n->setNodes(['name' => 'Teens', 'devices' => 'aa:aa:aa:aa:aa:04', 'services' => 'tiktok,youtube', 'svc_hours' => '1']);
+    return null;
+}, 't');
+$p = end($r['settings']['profiles']);
+echo 'svc ', $r['result'], ' ', implode(',', $p['services']), ' ', json_encode($p['svc_hours']), ' ', $p['svc_from'], '-', $p['svc_to'], ' ', count($c->getAction()['services']), "\n";
 PHP
 sh_ delrule pause-out >/dev/null
 sh_ delrule block-to >/dev/null
@@ -555,6 +581,7 @@ out="$("$PHP" "$S/prapi.php" 2>>"$S/priv.err")" || true
 t "profile saved through the controller" '[ "$(printf "%s\n" "$out" | sed -n 1p)" = "saved 2 true" ]' show
 t "the paused and blocked device rules are put back when missing, and the firewall reloaded" '"$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"pause-out\":{" && "$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"block-to\":{" && grep -q "^filter reload" "$S/configd.log"' show
 t "the tick runs in the background after a save" 'grep -q "unisense profiles tick" "$S/configd.log"' show
+t "a profile's blocked services and hours saved; the catalogue offered" 'printf "%s\n" "$out" | grep -q "^svc saved tiktok,youtube true 21:00-07:00 15$"' show
 t "email password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = "saved true https://ntfy.sh/unisense-test" ] && grep -q "<smtp_pass>secret1</smtp_pass>" /conf/config.xml' show
 t "a bad ntfy address refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed profiles.ntfy_url" ]' show
 t "block: saved, and the tables filled before answering" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved aa:aa:aa:aa:aa:09" ] && grep -q "^unisense profiles tables" "$S/configd.log"' show

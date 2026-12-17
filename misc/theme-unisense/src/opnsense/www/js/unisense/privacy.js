@@ -117,6 +117,11 @@
     };
 
     var S = { settings: null, info: null, sum: null, log: null, names: {}, filter: 'all', search: '', dev: '', timer: null, busy: false };
+    /* #privacy&dev=10.10.0.20 (from the Network Map): open the query log on that device */
+    var hashDev = /[#&]dev=([0-9a-fA-F:.]{2,45})(?:&|$)/.exec(location.hash);
+    if (hashDev) {
+        S.dev = hashDev[1];
+    }
     /* blocked services: generic icons per group (no brand logos) */
     var SVC_GROUPS = [['social', 'Social', 'fa-users'], ['messaging', 'Messaging', 'fa-comment'], ['video', 'Video and streaming', 'fa-play'],
         ['games', 'Games', 'fa-cubes'], ['ai', 'AI chat', 'fa-wand-magic-sparkles']];
@@ -449,6 +454,13 @@
 
     function renderLog() {
         renderDevPick();
+        if (hashDev && S.log && !S.shown) {
+            S.shown = true;                  // came for this device's queries: show them
+            var lc = q('log-card');
+            if (lc && lc.scrollIntoView) {
+                lc.scrollIntoView({ block: 'start' });
+            }
+        }
         var rows = (S.log || []).filter(function (r) {
             if (S.filter === 'blocked' && !r.blocked) {
                 return false;

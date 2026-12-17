@@ -1317,3 +1317,9 @@
 .usn-use-dl { color: var(--usn-accent); font-weight: 650; }
 .usn-use-ul { color: var(--usn-ok-text, var(--usn-ok)); font-weight: 650; }
 .usn-tile.is-offline .usn-use { background: transparent; }
+
+/* device panel: DNS lookups (Privacy) */
+.usn-p-dnsblk { color: var(--usn-text-3); }
+.usn-p-dnsblk.is-blocked { color: var(--us-crit, #f0383b); }
+.usn-p-dnslink { margin-left: 6px; font-size: 12px; white-space: nowrap; }
+.usn-p-dnslink .fa { font-size: 10px; }

@@ -87,6 +87,12 @@ class PrivacyController extends ApiControllerBase
         ];
     }
 
+    /** DNS lookups per device address over the last 24 hours (the Network Map's device panel) */
+    public function clientsAction()
+    {
+        return $this->runJson('unisense privacy clients', [], 130);
+    }
+
     /**
      * settings + what this firewall offers (extras on this core, interfaces, NAT model)
      */

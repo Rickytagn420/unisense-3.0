@@ -37,30 +37,45 @@ use OPNsense\Base\BaseModel;
  * - scripts/unisense/profiles.py (every minute): finds each device by MAC, fills the
  *   unisense_paused table (pause, bedtime, quarantine), notices new devices, notifies
  * - Shield: the rule that refuses unisense_paused everything but the firewall
- * - Privacy: an extra Unbound policy per profile with stricter browsing
+ * - Privacy: an extra Unbound policy per profile with stricter browsing or blocked services
  */
 class Profiles extends BaseModel
 {
-    /** what devices the profiles' stricter browsing covers, by profile uuid => [mac, ...] */
-    public function strictProfiles()
+    /**
+     * the profiles that need their own DNS policy (stricter browsing, or blocked services), by uuid:
+     * [name, macs, strict, services: the ones blocked right now]. What is blocked right now
+     * is worked out by profiles.py every minute (its schedule), and read here.
+     */
+    public function policyProfiles()
     {
+        $now = self::state()['svc_active'] ?? [];
         $res = [];
         foreach ($this->profiles->profile->iterateItems() as $uuid => $p) {
             $macs = array_values(array_filter(explode(',', (string)$p->devices), 'strlen'));
-            if ((string)$p->strict === '1' && count($macs)) {
-                $res[$uuid] = ['name' => (string)$p->name, 'macs' => $macs];
+            $services = array_values(array_filter(explode(',', (string)$p->services), 'strlen'));
+            $strict = (string)$p->strict === '1';
+            if (count($macs) && ($strict || count($services))) {
+                $active = (string)$p->svc_hours === '1' ? array_values(array_intersect($services, (array)($now[$uuid] ?? []))) : $services;
+                $res[$uuid] = ['name' => (string)$p->name, 'macs' => $macs, 'strict' => $strict, 'services' => $active];
             }
         }
         return $res;
     }
 
-    /** the current addresses of devices, by MAC, as profiles.py last saw them */
-    public static function addresses()
+    /** what profiles.py last wrote */
+    public static function state()
     {
         $dir = getenv('UNISENSE_PROFILES_DIR') ?: '/var/db/unisense/profiles';
         $st = @json_decode((string)@file_get_contents($dir . '/state.json'), true);
+        return is_array($st) ? $st : [];
+    }
+
+    /** the current addresses of devices, by MAC, as profiles.py last saw them */
+    public static function addresses()
+    {
+        $st = self::state();
         $res = [];
-        foreach ((is_array($st) && is_array($st['devices'] ?? null)) ? $st['devices'] : [] as $mac => $d) {
+        foreach (is_array($st['devices'] ?? null) ? $st['devices'] : [] as $mac => $d) {
             $ips = [];
             /* {address: last seen} */
             foreach ((array)($d['ips'] ?? []) as $k => $v) {

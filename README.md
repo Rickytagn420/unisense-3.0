@@ -160,7 +160,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 
 **Shield** (Lobby → Shield)
 - **One clean page**: a status card (protected or not, blocked today, new alerts, waiting requests, one switch) with four presets, **Home**, **Gaming**, **Family** and **Strict**, then tabs: *Overview* (activity), *Privacy*, *Profiles*, *Requests* and *Settings*, where every setting folds away and says how it is set
-- **Device profiles**: pick devices from the Network Map, then add **stricter browsing** (adult, gambling, social, VPN/proxy), a **bedtime** (school nights and weekends) or **pause** them (1 hour, until tomorrow, until you resume). Followed by MAC address, so new IPs change nothing
+- **Device profiles**: pick devices from the Network Map, then add **stricter browsing** (adult, gambling, social, VPN/proxy), **blocked services** of their own (always, or e.g. TikTok 21:00–07:00), a **bedtime** (school nights and weekends) or **pause** them (1 hour, until tomorrow, until you resume). Followed by MAC address, so new IPs change nothing
 - **New-device alerts**: a device UniSense has never seen shows on Overview: *It's mine* or *Quarantine* (no Internet)
 - **Notifications** to your phone ([ntfy](https://ntfy.sh)) and/or by email: bad-address alerts, unblock requests, new devices, at most one message per kind each hour
 - **Block VPN apps** (optional): known VPN networks and the usual VPN ports, with Xbox and PlayStation party chat left alone
@@ -183,6 +183,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Ad and tracker blocking for every device**, like Pi-hole or AdGuard, built into the firewall: one switch, three levels (Light, Balanced, Strict) on the hagezi lists that ship with OPNsense, plus scams, pop-ups, gambling, social networks, adult content and DNS-over-HTTPS / VPN services
 - **Gaming-safe** by default: logins, stores, matchmaking, anti-cheat and voice for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord are never blocked
 - **Blocked services**: one switch blocks a whole app (TikTok, Instagram, YouTube, Netflix, Roblox and more) and **Safe Search** for Google, Bing, DuckDuckGo and YouTube
+- **DNS per device** in the Network Map's device panel: lookups in the last 24 hours and how many were blocked, with a link to that device's query log
 - A dashboard: queries and share blocked, the last 24 hours, top blocked domains, top domains, busiest devices, and a searchable query log with **Allow / Block** on every line
 - **Already run AdGuard Home?** Connect it instead: the same dashboard, allow / block and its filtering switch
 - **Stops devices going around it**: sends hard-coded DNS (8.8.8.8) to the firewall and refuses DNS-over-TLS to other servers
@@ -372,6 +373,7 @@ Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Ev
 **Profiles.** The *Profiles* tab groups devices you pick from the Network Map (for example the tablets your kids use). A profile can have:
 
 - **Stricter browsing:** on top of your home blocking, it also blocks adult sites, gambling, social media, and VPN or proxy apps, for those devices only. Gaming services and the phone/PC connectivity checks stay allowed. This needs Privacy's built-in blocking (Unbound): it is one more Unbound blocklist policy per profile, named **UniSense profile: …**, for the profile's addresses only.
+- **Blocked services:** apps blocked for those devices only (TikTok, YouTube, Roblox …), on top of the ones blocked for everyone. Always, or only between two times each day (21:00 until 07:00 runs into the morning). The profile card shows *now* while they are blocked. Needs Privacy's built-in blocking (Unbound), like stricter browsing. At the start and end of the hours Unbound reloads its lists (about a minute) and clears its cache; an app that is already open may keep working until it looks up a new address.
 - **Bedtime:** no Internet between two times, with separate times for school nights (Sunday to Thursday) and weekends (Friday and Saturday). A window can run past midnight.
 - **Pause:** for 1 hour, until tomorrow morning (06:00), or until you resume.
 

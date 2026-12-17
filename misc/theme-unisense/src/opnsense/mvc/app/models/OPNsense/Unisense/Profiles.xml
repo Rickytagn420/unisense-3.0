@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/profiles</mount>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <description>UniSense device profiles, new-device alerts and notifications</description>
     <items>
         <profiles>
@@ -27,6 +27,17 @@
                 <wd_to type="TextField"><Default>06:30</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 06:30.</ValidationMessage></wd_to>
                 <we_from type="TextField"><Default>22:30</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 22:30.</ValidationMessage></we_from>
                 <we_to type="TextField"><Default>08:00</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 08:00.</ValidationMessage></we_to>
+                <!-- blocked services for these devices (ids of Privacy::SERVICES): always, or only between svc_from and svc_to each day -->
+                <services type="TextField">
+                    <Mask>/^([a-z0-9_]{1,20}(,[a-z0-9_]{1,20}){0,49})?$/</Mask>
+                    <ValidationMessage>Unknown service.</ValidationMessage>
+                </services>
+                <svc_hours type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                </svc_hours>
+                <svc_from type="TextField"><Default>21:00</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 21:00.</ValidationMessage></svc_from>
+                <svc_to type="TextField"><Default>07:00</Default><Mask>/^([01][0-9]|2[0-3]):[0-5][0-9]$/</Mask><ValidationMessage>Use a time like 07:00.</ValidationMessage></svc_to>
                 <!-- 0 not paused, -1 until resumed, otherwise until this time (epoch) -->
                 <paused_until type="IntegerField">
                     <Default>0</Default>

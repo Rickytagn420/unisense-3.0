@@ -418,6 +418,8 @@ class Privacy extends BaseModel
             $profiles = new Profiles();
             $addrs = Profiles::addresses();
             $known = array_keys($unbound->dnsbl->blocklist->getTemplateNode()->type->getNodeData());
+            /* a device takes its profile's policy instead of the home one: it starts from the home lists */
+            $home = array_values(array_intersect(array_unique($this->listCodes($unbound)), $known));
             $codes = $this->listCodes($unbound);
             foreach (self::PROFILE_EXTRAS as $x) {
                 $codes = array_merge($codes, self::EXTRAS[$x]);
@@ -426,7 +428,12 @@ class Privacy extends BaseModel
             $allowed = array_merge(self::CONNECTIVITY, self::GAMING, self::csv($this->allow), self::approvedDomains());
             $allow = array_map([self::class, 'pattern'], $allowed);
             $this->profileClients['allow'] = array_values(array_unique(array_map('strtolower', $allowed)));
-            foreach ($profiles->strictProfiles() as $uuid => $p) {
+            $wild = self::csv($this->blockWildcards());
+            foreach ($profiles->policyProfiles() as $uuid => $p) {
+                $pwild = $wild;
+                foreach ($p['services'] as $id) {
+                    $pwild = array_merge($pwild, self::SERVICES[$id][2] ?? []);
+                }
                 $ips = [];
                 foreach ($p['macs'] as $mac) {
                     $ips = array_merge($ips, $addrs[strtolower($mac)] ?? []);
@@ -446,10 +453,10 @@ class Privacy extends BaseModel
                     $want[$prefix . $uuid] = [
                         /* no address known yet: off (a policy without addresses would cover everyone) */
                         'enabled' => count($list) ? '1' : '0',
-                        'type' => implode(',', $codes),
+                        'type' => implode(',', $p['strict'] ? $codes : $home),
                         'allowlists' => implode(',', $allow),
                         /* a device takes its profile's policy, not the home one: same blocks and services */
-                        'wildcards' => $this->blockWildcards(),
+                        'wildcards' => implode(',', array_values(array_unique($pwild))),
                         'source_nets' => implode(',', $list),
                         'description' => 'UniSense profile: ' . $p['name'] . ($prefix === 'prof6-' ? ' (IPv6)' : ''),
                         'address' => $this->blockPageWanted($remove) ? (string)$this->bp_address : '',

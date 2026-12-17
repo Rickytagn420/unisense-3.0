@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.24.0
+
+* Profiles: blocked services per profile, always or between two times
+* Network Map: DNS lookups per device (24 hours, share blocked) in the
+  device panel, with a link to its query log
+
 1.23.0
 
 * Privacy: blocked services (one switch per app) and Safe Search, built in

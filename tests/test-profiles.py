@@ -107,10 +107,12 @@ def config_xml(profiles='', quarantine='', extra='', provider='unbound'):
 
 
 def profile(uuid='p1', name='Kids', devices=KID + ',' + KID2, strict=1, bedtime=1, paused=0,
-            wd=('21:00', '06:30'), we=('22:30', '08:00')):
+            wd=('21:00', '06:30'), we=('22:30', '08:00'), services='', svc_hours=0, svc=('21:00', '07:00')):
     return (f'<profile uuid="{uuid}"><name>{name}</name><devices>{devices}</devices><strict>{strict}</strict>'
             f'<bedtime>{bedtime}</bedtime><wd_from>{wd[0]}</wd_from><wd_to>{wd[1]}</wd_to>'
-            f'<we_from>{we[0]}</we_from><we_to>{we[1]}</we_to><paused_until>{paused}</paused_until></profile>')
+            f'<we_from>{we[0]}</we_from><we_to>{we[1]}</we_to><paused_until>{paused}</paused_until>'
+            f'<services>{services}</services><svc_hours>{svc_hours}</svc_hours><svc_from>{svc[0]}</svc_from>'
+            f'<svc_to>{svc[1]}</svc_to></profile>')
 
 
 def local(y, mo, d, h, mi):
@@ -264,7 +266,7 @@ def run(work):
       st['learned'] and not st.get('new') and len(st['known']) == 3, st.get('new'))
     t('nothing paused in the afternoon: no table written', table() == [] and not any(c.startswith('-k') for c in calls()))
     t('strict profile: DNS policy resynced', privacy_calls() == ['sync apply'], privacy_calls())
-    t('state keeps the profile addresses', st['strict'] == {'p1': {'name': 'Kids', 'ips': ['10.10.0.50', '10.10.0.51', '2001:db8::50']}}, st['strict'])
+    t('state keeps the profile addresses', st['strict'] == {'p1': {'name': 'Kids', 'ips': ['10.10.0.50', '10.10.0.51', '2001:db8::50'], 'strict': True, 'svc': []}}, st['strict'])
     tick(T0 + 60, xml)
     t('no change: no resync', privacy_calls() == ['sync apply'])
     (pf / 'privacy-fail').write_text('1')
@@ -278,6 +280,38 @@ def run(work):
     tick(T0 + 120 + P.RETRY, renamed)
     t('…but after a while, and then recorded', len(privacy_calls()) == 3 and state()['strict']['p1']['name'] == 'Little ones'
       and 'strict_failed' not in state())
+    (pf / 'privacy-calls').write_text('sync apply\n')
+
+    print('blocked services per profile, with hours')
+    cfg_path.write_text(config_xml(profile(services='tiktok,youtube', svc_hours=1)))
+    p = P.settings()['profiles'][0]
+    t('services and hours read', p['services'] == ['tiktok', 'youtube'] and p['svc_hours'] and p['svc'] == (21 * 60, 7 * 60), p)
+    t('20:59: not yet', P.services_now(p, local(2026, 12, 7, 20, 59)) == [])
+    t('21:00: on', P.services_now(p, local(2026, 12, 7, 21, 0)) == ['tiktok', 'youtube'])
+    t('06:59 next morning: still on', P.services_now(p, local(2026, 12, 8, 6, 59)) == ['tiktok', 'youtube'])
+    t('07:00: off', P.services_now(p, local(2026, 12, 8, 7, 0)) == [])
+    t('a daytime window (09:00-15:00)', P.services_now(dict(p, svc=(540, 900)), local(2026, 12, 8, 10, 0)) and
+      not P.services_now(dict(p, svc=(540, 900)), local(2026, 12, 8, 15, 0)))
+    t('always (no hours): on all day', P.services_now(dict(p, svc_hours=False), local(2026, 12, 8, 12, 0)) == ['tiktok', 'youtube'])
+    t('no services: nothing', P.services_now(dict(p, services=[]), local(2026, 12, 7, 22, 0)) == [])
+    n0 = len(privacy_calls())
+    svc_xml = config_xml(profile(strict=0, bedtime=0, services='tiktok', svc_hours=1))
+    eve = local(2026, 12, 9, 20, 58)
+    tick(eve, svc_xml)
+    st = state()
+    t('a services-only profile gets a policy (resync), nothing active yet', len(privacy_calls()) == n0 + 1 and
+      st['svc_active'] == {'p1': []} and st['strict']['p1']['strict'] is False, (privacy_calls()[n0:], st.get('svc_active')))
+    tick(eve + 60, svc_xml)
+    t('20:59: no change, no resync', len(privacy_calls()) == n0 + 1)
+    tick(eve + 120, svc_xml)
+    t('21:00: the window opens: resync at once (no settle wait)', len(privacy_calls()) == n0 + 2 and
+      state()['svc_active'] == {'p1': ['tiktok']}, state().get('svc_active'))
+    tick(eve + 180, svc_xml)
+    t('21:01: nothing more', len(privacy_calls()) == n0 + 2)
+    tick(local(2026, 12, 10, 7, 0), svc_xml)
+    t('07:00: the window closes: resync, nothing active', len(privacy_calls()) == n0 + 3 and state()['svc_active'] == {'p1': []})
+    tick(local(2026, 12, 10, 7, 1), config_xml(profile(strict=0, bedtime=0)))
+    t('services taken away: policy goes (resync)', len(privacy_calls()) == n0 + 4 and state()['strict'] == {})
     (pf / 'privacy-calls').write_text('sync apply\n')
 
     print('bedtime and pause')

@@ -32,6 +32,7 @@ use OPNsense\Core\Backend;
 use OPNsense\Core\Config;
 use OPNsense\Firewall\Filter;
 use OPNsense\Unisense\Profiles;
+use OPNsense\Unisense\Privacy;
 use OPNsense\Unisense\Shield;
 
 /**
@@ -41,7 +42,8 @@ use OPNsense\Unisense\Shield;
  */
 class ProfilesController extends ApiControllerBase
 {
-    const PROFILE_FIELDS = ['name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to'];
+    const PROFILE_FIELDS = ['name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to',
+        'services', 'svc_hours', 'svc_from', 'svc_to'];
     const NOTIFY_FIELDS = ['newdevices', 'ntfy_url', 'ntfy_token', 'smtp_host', 'smtp_port', 'smtp_security',
         'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_to', 'ev_alerts', 'ev_requests', 'ev_devices'];
     const SECRETS = ['ntfy_token', 'smtp_pass'];
@@ -90,6 +92,10 @@ class ProfilesController extends ApiControllerBase
             $row['devices'] = self::macs($row['devices']);
             $row['strict'] = $row['strict'] === '1';
             $row['bedtime'] = $row['bedtime'] === '1';
+            $row['svc_hours'] = $row['svc_hours'] === '1';
+            $row['services'] = array_values(array_filter(explode(',', $row['services']), function ($id) {
+                return isset(Privacy::SERVICES[$id]);
+            }));
             $profiles[] = $row;
         }
         $notify = [];
@@ -173,7 +179,12 @@ class ProfilesController extends ApiControllerBase
     /** settings + devices, profile states and new devices */
     public function getAction()
     {
-        return ['settings' => $this->settings(), 'status' => $this->runJson('unisense profiles status', 30)];
+        $pv = new Privacy();
+        return ['settings' => $this->settings(), 'status' => $this->runJson('unisense profiles status', 30),
+            'provider' => (string)$pv->provider,
+            'services' => array_map(function ($id) {
+                return ['id' => $id, 'name' => Privacy::SERVICES[$id][0], 'group' => Privacy::SERVICES[$id][1]];
+            }, array_keys(Privacy::SERVICES))];
     }
 
     /** POST {profile: {uuid?, name, devices[], strict, bedtime, wd_from, ...}} */
@@ -196,7 +207,12 @@ class ProfilesController extends ApiControllerBase
                 $v = $in[$f];
                 if ($f === 'devices') {
                     $set[$f] = implode(',', self::macs($v));
-                } elseif ($f === 'strict' || $f === 'bedtime') {
+                } elseif ($f === 'services') {
+                    /* only the services Privacy knows; unknown ones are dropped */
+                    $set[$f] = implode(',', array_values(array_unique(array_filter((array)$v, function ($id) {
+                        return is_string($id) && isset(Privacy::SERVICES[$id]);
+                    }))));
+                } elseif ($f === 'strict' || $f === 'bedtime' || $f === 'svc_hours') {
                     $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
                 } else {
                     $set[$f] = trim((string)$v);

@@ -130,7 +130,7 @@
         });
     });
     window.addEventListener('hashchange', function () {
-        show(location.hash.slice(1) || 'overview', false);
+        show(location.hash.slice(1).split('&')[0] || 'overview', false);
     });
 
     /* ------------------------------------------------------------- requests */
@@ -299,6 +299,6 @@
         }, POLL_MS);
     }
 
-    show(location.hash.slice(1) || 'overview', false);
+    show(location.hash.slice(1).split('&')[0] || 'overview', false);
     load().then(poll);
 }());
