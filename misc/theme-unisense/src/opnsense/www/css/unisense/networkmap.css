@@ -2061,3 +2061,31 @@
   white-space: nowrap;
 }
 .usn-fp-lbl small { color: var(--usn-text-3); }
+.usn-fp-upload input[type="file"] { display: none; }
+.usn-fp-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.usn-fp-link-ap {
+  stroke: var(--usn-accent);
+  stroke-width: 0.45;
+  stroke-dasharray: 1.5 1.2;
+  opacity: .75;
+}
+.usn-fp-link-cli {
+  stroke: var(--usn-line-strong);
+  stroke-width: 0.3;
+  opacity: .65;
+}
+.usn-fp-link-cli.is-ok { stroke: var(--usn-ok); }
+.usn-fp-link-cli.is-warn { stroke: var(--usn-warn); }
+.usn-fp-link-cli.is-crit { stroke: var(--usn-crit); }
+.usn-fp-rftag {
+  fill: var(--usn-accent-strong);
+  font-size: 2.3px;
+  font-weight: 600;
+  text-anchor: middle;
+}

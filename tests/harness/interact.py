@@ -1746,8 +1746,21 @@ def main():
         check(pg.locator('.usn-table tbody tr').count() >= 5 and '-54 dBm' in pg.inner_text('.usn-table'),
               'UniFi: Device Table view shows rows and signal pill')
         pg.click('[data-usn-view="floor"]'); pg.wait_for_timeout(200)
-        check(pg.locator('.usn-fp-pin').count() >= 5 and pg.locator('.usn-fp-halo').count() >= 1,
-              'UniFi: Interactive Floorplan renders draggable pins and AP halo')
+        check(pg.locator('.usn-fp-pin').count() >= 5 and pg.locator('.usn-fp-halo').count() >= 1 and pg.locator('.usn-fp-link-cli').count() >= 1,
+              'UniFi: Interactive Floorplan auto-places pins by signal strength with RF links and AP halo')
+        fp_order = pg.evaluate("""(() => {
+            const p = window.UniSenseNetworkMap.autoPlaceFloorplan([
+                {mac:'aa:00:00:00:00:01', icon:'ap', online:true, ips:[], unifi:{kind:'ap', neighbors:{'aa:00:00:00:00:02': -60}}},
+                {mac:'aa:00:00:00:00:02', icon:'ap', online:true, ips:[], unifi:{kind:'ap', neighbors:{'aa:00:00:00:00:01': -60}}},
+                {mac:'bb:00:00:00:00:01', parent:'aa:00:00:00:00:01', online:true, ips:[], unifi:{kind:'client', link:'wifi', parent:'aa:00:00:00:00:01', signal:-42}},
+                {mac:'bb:00:00:00:00:02', parent:'aa:00:00:00:00:01', online:true, ips:[], unifi:{kind:'client', link:'wifi', parent:'aa:00:00:00:00:01', signal:-84}}
+            ]);
+            const ap = p['aa:00:00:00:00:01'];
+            const dNear = Math.hypot(p['bb:00:00:00:00:01'].x - ap.x, p['bb:00:00:00:00:01'].y - ap.y);
+            const dFar = Math.hypot(p['bb:00:00:00:00:02'].x - ap.x, p['bb:00:00:00:00:02'].y - ap.y);
+            return dNear < dFar;
+        })()""")
+        check(fp_order, 'UniFi: floorplan RF solver places stronger-signal client closer to AP than weaker client')
         pg.click('[data-usn-view="map"]'); pg.wait_for_timeout(200)
         pg.click('[data-usn="vpns"]'); pg.wait_for_timeout(300)
         check('WireGuard Peers' in pg.inner_text('[data-usn="unifi-modal"]') and 'wg0' in pg.inner_text('[data-usn="unifi-modal"]'),

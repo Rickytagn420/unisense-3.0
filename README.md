@@ -635,7 +635,7 @@ Issues and pull requests are welcome. For visual bugs, please include the OPNsen
 ## Changelog
 
 ### 1.31.0 — Interactive Floorplan, Inline Ping & WoL, Port Forward Wizard, VPN Monitor & Live Logs
-- **Interactive Floorplan View:** Added a **Floorplan** view mode inside Network Map (`networkmap.js`) with custom background image upload, draggable AP/client pins saved per device, AP coverage halos, and click-to-inspect panels.
+- **Interactive Floorplan View (RF Signal Auto-Population):** Added a **Floorplan** view mode inside Network Map (`networkmap.js`) that automatically positions APs relative to each other from **AP-to-AP neighbor RSSI** (`stat/rogueap` / `scan_table` / `uplink.rssi`) and distributes Wi-Fi clients around their AP at **signal-proportional radii** (`Auto-Arrange` & `Follow Live Signal`), with AP coverage halos, live RSSI link lines, custom floorplan upload, and manual drag overrides.
 - **Inline Device Diagnostics & 1-Step Port Forward:** Added live OPNsense **Ping** probe (`min / avg / max / loss`), direct **Wake-on-LAN** UDP magic packet button (`diag.py`), hourly **24h online/signal history strips** (`unifi.py`), and a **Quick Port Forward** creator in the device *Manage* tab (`NetworkmapController::portForwardAction`).
 - **VPN/WAN Monitor, MAC ACLs, UniFi OS Apps & Live System Logs:** Added the **VPN / WAN** modal showing Multi-WAN gateways and WireGuard peers, **SSID MAC Access Control (`mac_filter_list`)** editing in *Manage UniFi*, automatic detection of co-hosted UniFi OS apps (**Network**, **Protect**, **Access**, **Talk**), a global **Live System Logs (`Ctrl+J`)** drawer (System, Firewall, Unbound DNS, DHCP), and **1-click ZFS Boot Environment checkpoints** in the Appearance menu.
 

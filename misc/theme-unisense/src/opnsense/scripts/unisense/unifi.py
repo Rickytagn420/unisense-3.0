@@ -1119,7 +1119,11 @@ class UniFiClient:
             known = self._get_json(f'{self.prefix}/api/s/{self.site}/rest/user').get('data') or []
         except Exception:
             known = []
-        return normalize_classic(devices, clients, known)
+        try:
+            rogues = self._get_json(f'{self.prefix}/api/s/{self.site}/stat/rogueap').get('data') or []
+        except Exception:
+            rogues = []
+        return normalize_classic(devices, clients, known, raw_rogues=rogues)
 
     def fetch_with_api_key(self, api_key):
         hdrs = {'X-API-KEY': api_key}
@@ -1131,7 +1135,11 @@ class UniFiClient:
                 known = self._get_json(f'{self.prefix}/api/s/{self.site}/rest/user', headers=hdrs, use_opener=False).get('data') or []
             except Exception:
                 known = []
-            return normalize_classic(devices, clients, known)
+            try:
+                rogues = self._get_json(f'{self.prefix}/api/s/{self.site}/stat/rogueap', headers=hdrs, use_opener=False).get('data') or []
+            except Exception:
+                rogues = []
+            return normalize_classic(devices, clients, known, raw_rogues=rogues)
         except (PermissionError, FileNotFoundError):
             pass
 
@@ -1191,23 +1199,45 @@ def _radio_band(radio):
     return ''
 
 
-def normalize_classic(raw_devices, raw_clients, raw_known):
-    """Normalize UniFi Classic API stat/device + stat/sta + rest/user into {mac: device}."""
+def _norm_rssi_dbm(val):
+    """Normalize UniFi signal (-30..-95 dBm) or positive SNR rssi (1..75 -> SNR-95 dBm)."""
+    try:
+        v = int(val)
+    except (TypeError, ValueError):
+        return None
+    if -100 <= v <= -20:
+        return v
+    if 1 <= v <= 75:
+        return max(-95, min(-20, v - 95))
+    return None
+
+
+def normalize_classic(raw_devices, raw_clients, raw_known, raw_rogues=None):
+    """Normalize UniFi Classic API stat/device + stat/sta + rest/user (+ rogueap) into {mac: device}."""
     out_devs = {}
+    bssid_to_ap = {}
+    ap_macs = set()
 
     for d in raw_devices or []:
         mac = norm_mac(d.get('mac'))
         if not mac:
             continue
         kind = _infra_kind(d.get('type')) or 'ap'
+        if kind == 'ap':
+            ap_macs.add(mac)
+            bssid_to_ap[mac] = mac
         uplink = d.get('uplink') if isinstance(d.get('uplink'), dict) else {}
         up_mac = norm_mac(uplink.get('uplink_mac'))
         up_type = str(uplink.get('type') or '').lower()
         ssids = []
         for vap in d.get('vap_table') or []:
-            essid = str((vap or {}).get('essid') or '').strip()
+            v = vap or {}
+            essid = str(v.get('essid') or '').strip()
             if essid and essid not in ssids:
                 ssids.append(essid)
+            bm = norm_mac(v.get('bssid'))
+            if bm and kind == 'ap':
+                bssid_to_ap[bm] = mac
         radios = []
         for r in d.get('radio_table_stats') or d.get('radio_table') or []:
             if not isinstance(r, dict):
@@ -1254,6 +1284,8 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'upgrade_to_firmware': str(d.get('upgrade_to_firmware') or ''),
             'uplink_type': up_type,
             'uplink_speed': int(uplink.get('speed') or 0),
+            'uplink_rssi': _norm_rssi_dbm(uplink.get('rssi') if uplink.get('rssi') is not None else uplink.get('signal')),
+            'neighbors': {},
             'uptime': int(d.get('uptime') or 0),
             'locating': bool(d.get('locating')),
             'satisfaction': d.get('satisfaction'),
@@ -1267,6 +1299,57 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'clients': int(d.get('num_sta') or 0),
             'known_only': False,
         }
+
+    # Populate AP-to-AP neighbor signal strength map from wireless uplinks, scan tables & rogueap scans
+    def _record_nbr(a_mac, b_mac, dbm):
+        if not a_mac or not b_mac or a_mac == b_mac or dbm is None:
+            return
+        if a_mac not in out_devs or b_mac not in out_devs:
+            return
+        for src, dst in ((a_mac, b_mac), (b_mac, a_mac)):
+            nbrs = out_devs[src].setdefault('neighbors', {})
+            if dst not in nbrs or dbm > nbrs[dst]:
+                nbrs[dst] = dbm
+
+    prefix_groups = {}
+    for am in ap_macs:
+        prefix_groups.setdefault(am[:14], []).append(am)
+    unique_prefixes = {p: ms[0] for p, ms in prefix_groups.items() if len(ms) == 1}
+
+    def _resolve_ap(raw_bssid):
+        bm = norm_mac(raw_bssid)
+        if not bm:
+            return ''
+        if bm in bssid_to_ap:
+            return bssid_to_ap[bm]
+        return unique_prefixes.get(bm[:14], '')
+
+    for d in raw_devices or []:
+        am = norm_mac(d.get('mac'))
+        if not am or am not in ap_macs:
+            continue
+        upl = d.get('uplink') if isinstance(d.get('uplink'), dict) else {}
+        upm = norm_mac(upl.get('uplink_mac'))
+        urssi = _norm_rssi_dbm(upl.get('rssi') if upl.get('rssi') is not None else upl.get('signal'))
+        if upm in ap_macs and urssi is not None:
+            _record_nbr(am, upm, urssi)
+        for key_tbl in ('scan_table', 'neighbor_table'):
+            for sc in d.get(key_tbl) or []:
+                if not isinstance(sc, dict):
+                    continue
+                target = _resolve_ap(sc.get('bssid') or sc.get('mac'))
+                dbm = _norm_rssi_dbm(sc.get('signal') if sc.get('signal') is not None else sc.get('rssi'))
+                if target and dbm is not None:
+                    _record_nbr(am, target, dbm)
+
+    for rg in raw_rogues or []:
+        if not isinstance(rg, dict):
+            continue
+        scanner = norm_mac(rg.get('ap_mac'))
+        target = _resolve_ap(rg.get('bssid'))
+        dbm = _norm_rssi_dbm(rg.get('signal') if rg.get('signal') is not None else rg.get('rssi'))
+        if scanner in ap_macs and target and dbm is not None:
+            _record_nbr(scanner, target, dbm)
 
     known_map = {norm_mac(u.get('mac')): u for u in (raw_known or []) if norm_mac(u.get('mac'))}
     for c in raw_clients or []:

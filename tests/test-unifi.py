@@ -248,6 +248,14 @@ norm = unifi.normalize_classic(DEVICES, CLIENTS, KNOWN)
 t('normalizes AP mac, kind, radios and version', norm['aa:bb:cc:11:22:01']['kind'] == 'ap' and norm['aa:bb:cc:11:22:01']['ssids'] == ['HomeWiFi', 'IoT'] and norm['aa:bb:cc:11:22:01']['radios'][0]['band'] == '5G')
 t('normalizes wireless client parent, band, PHY rate and link', norm['11:22:33:44:55:01']['parent'] == 'aa:bb:cc:11:22:01' and norm['11:22:33:44:55:01']['link'] == 'wifi' and norm['11:22:33:44:55:01']['band'] == '5G' and norm['11:22:33:44:55:01']['tx_rate'] == 866000)
 t('marks historical rest/user as known_only', norm['99:88:77:66:55:44']['known_only'] is True and norm['99:88:77:66:55:44']['online'] is False)
+nbr_devs = [
+    {'_id': 'a1', 'mac': 'aa:bb:cc:11:22:01', 'type': 'uap', 'state': 1, 'name': 'Hallway AP', 'vap_table': [{'essid': 'Home', 'bssid': 'aa:bb:cc:11:22:02'}]},
+    {'_id': 'a2', 'mac': 'aa:bb:cc:11:33:01', 'type': 'uap', 'state': 1, 'name': 'Office AP', 'vap_table': [{'essid': 'Home', 'bssid': 'aa:bb:cc:11:33:02'}]},
+]
+nbr_norm = unifi.normalize_classic(nbr_devs, [], [], raw_rogues=[{'ap_mac': 'aa:bb:cc:11:22:01', 'bssid': 'aa:bb:cc:11:33:02', 'rssi': 34}])
+t('extracts AP-to-AP neighbor signal strength from stat/rogueap',
+  nbr_norm['aa:bb:cc:11:22:01']['neighbors'].get('aa:bb:cc:11:33:01') == -61 and
+  nbr_norm['aa:bb:cc:11:33:01']['neighbors'].get('aa:bb:cc:11:22:01') == -61, nbr_norm)
 
 # Live HTTPS mock tests (skip if openssl is not available, e.g. minimal Windows)
 try:
