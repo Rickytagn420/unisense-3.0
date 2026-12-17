@@ -89,6 +89,136 @@ class NetworkmapController extends ApiMutableModelControllerBase
     }
 
     /**
+     * Inline ICMP ping probe for a device IP
+     */
+    public function pingAction()
+    {
+        $ip = trim((string)($this->request->getQuery('ip', 'string', '') ?: $this->request->getPost('ip', 'string', '')));
+        if ($ip === '' && $this->request->isPost()) {
+            $body = json_decode($this->request->getRawBody(), true);
+            $ip = trim((string)($body['ip'] ?? ''));
+        }
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            return ['ok' => false, 'error' => 'Invalid IP address'];
+        }
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap ping', [$ip], false, 15)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'Ping probe failed'];
+    }
+
+    /**
+     * Send Wake-on-LAN magic packet to a device MAC
+     */
+    public function wolAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $body = json_decode($this->request->getRawBody(), true);
+        if (!is_array($body)) {
+            $body = $this->request->getPost();
+        }
+        $mac = strtolower(trim((string)($body['mac'] ?? '')));
+        $ip = trim((string)($body['ip'] ?? ''));
+        if (!preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $mac)) {
+            return ['ok' => false, 'error' => 'Invalid MAC address'];
+        }
+        if ($ip !== '' && !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            $ip = '';
+        }
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap wol', [$mac, $ip], false, 10)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'Wake-on-LAN failed'];
+    }
+
+    /**
+     * WireGuard & VPN telemetry
+     */
+    public function vpnStatusAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap vpn', false, 10)), true);
+        return is_array($out) ? $out : ['ok' => false, 'wireguard' => ['interfaces' => [], 'peers' => []]];
+    }
+
+    /**
+     * Tail OPNsense log stream safely (system, filter, resolver, dhcpd)
+     */
+    public function systemLogsAction()
+    {
+        $kind = strtolower(trim((string)$this->request->getQuery('kind', 'string', 'system')));
+        if (!in_array($kind, ['system', 'filter', 'resolver', 'dhcpd'], true)) {
+            return ['ok' => false, 'lines' => [], 'error' => 'Unknown log stream'];
+        }
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap logs', [$kind], false, 10)), true);
+        return is_array($out) ? $out : ['ok' => false, 'lines' => []];
+    }
+
+    /**
+     * Create a pre-change ZFS Boot Environment snapshot
+     */
+    public function createSnapshotAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $body = json_decode($this->request->getRawBody(), true);
+        $name = preg_replace('/[^A-Za-z0-9._-]/', '-', trim((string)($body['name'] ?? '')));
+        if ($name === '') {
+            $name = 'unisense-' . date('Ymd-His');
+        }
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap snapshot', [$name], false, 20)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'Snapshot failed'];
+    }
+
+    /**
+     * 1-step Port Forward creation into native OPNsense <nat><rule> + associated filter pass
+     */
+    public function portForwardAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $body = json_decode($this->request->getRawBody(), true);
+        if (!is_array($body)) {
+            return ['ok' => false, 'error' => 'Invalid JSON body'];
+        }
+        $proto = strtolower(trim((string)($body['protocol'] ?? 'tcp')));
+        if (!in_array($proto, ['tcp', 'udp', 'tcp/udp'], true)) {
+            return ['ok' => false, 'error' => 'Invalid protocol'];
+        }
+        $ext = (int)($body['ext_port'] ?? 0);
+        $int = (int)($body['int_port'] ?? $ext);
+        $target = trim((string)($body['target_ip'] ?? ''));
+        $descr = substr(preg_replace('/[<>]/', '', trim((string)($body['descr'] ?? 'UniSense Port Forward'))), 0, 80);
+        if ($ext < 1 || $ext > 65535 || $int < 1 || $int > 65535 || !filter_var($target, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            return ['ok' => false, 'error' => 'Invalid port or target IPv4 address'];
+        }
+        $cnf = Config::getInstance();
+        $cnf->lock();
+        try {
+            $obj = $cnf->object();
+            if (!isset($obj->nat)) {
+                $obj->addChild('nat');
+            }
+            $rule = $obj->nat->addChild('rule');
+            $rule->addChild('interface', 'wan');
+            $rule->addChild('protocol', $proto);
+            $dst = $rule->addChild('destination');
+            $dst->addChild('network', 'wanip');
+            $dst->addChild('port', (string)$ext);
+            $rule->addChild('target', $target);
+            $rule->addChild('local-port', (string)$int);
+            $rule->addChild('descr', $descr ?: 'UniSense Port Forward');
+            $rule->addChild('associated-rule-id', 'pass');
+            $cnf->save(['description' => 'UniSense 1-step Port Forward: ' . $descr]);
+            $cnf->unlock();
+        } catch (\Throwable $e) {
+            $cnf->unlock();
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+        (new Backend())->configdRun('filter reload', false, 15);
+        return ['ok' => true, 'ext_port' => $ext, 'target_ip' => $target, 'int_port' => $int];
+    }
+
+    /**
      * the firewall's physical ports, what runs over each, and who is behind which
      * (from the bridges' address tables)
      */

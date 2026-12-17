@@ -140,7 +140,7 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
             cookie = self.headers.get('Cookie', '')
             if flavor == 'unifi-os':
                 if self.path == '/api/system':
-                    self.send_json(200, {'name': 'UOS Server', 'hardware': {'shortname': 'UOSSERVER'}})
+                    self.send_json(200, {'name': 'UOS Server', 'hardware': {'shortname': 'UOSSERVER'}, 'apps': {'network': True, 'protect': True}})
                     return
                 if self.path == '/proxy/network/status':
                     self.send_json(401, {'error': {'code': 401, 'message': 'Unauthorized'}})
@@ -264,7 +264,7 @@ if has_openssl:
 
     d_uos = unifi.detect_controller(uos_url)
     d_leg = unifi.detect_controller(leg_url)
-    t('detects UniFi OS flavor + hardware', d_uos and d_uos['flavor'] == 'unifi-os' and d_uos['name'] == 'UOS Server', d_uos)
+    t('detects UniFi OS flavor, hardware + apps', d_uos and d_uos['flavor'] == 'unifi-os' and d_uos['name'] == 'UOS Server' and 'protect' in (d_uos.get('apps') or []), d_uos)
     t('detects legacy UniFi Network + version', d_leg and d_leg['flavor'] == 'unifi-legacy' and d_leg['version'] == '7.5.187', d_leg)
 
     res_local = unifi.fetch_topology({'enabled': True, 'url': uos_url, 'site': 'default', 'auth_mode': 'local', 'username': 'ai', 'password': 'pw', 'api_key': '', 'verify_tls': False})
@@ -293,7 +293,7 @@ if has_openssl:
     t('fetch_manage returns SSIDs, AP radios, usergroups and site settings',
       mg['wlans'][0]['name'] == 'IoT' and mg['devices'][0]['radios'][0]['channel'] == '36' and
       mg['site_settings']['mesh_enabled'] is True and mg['usergroups'][0]['name'] == 'Default', mg)
-    r_wlan = uc.apply_command(uos_cfg, {'op': 'wlan_save', 'id': '65a1b2c3d4e5f60123456003', 'name': 'IoT-New', 'enabled': True, 'vlan_enabled': True, 'vlan': '20', 'fast_roaming_enabled': True, 'is_guest': False})
+    r_wlan = uc.apply_command(uos_cfg, {'op': 'wlan_save', 'id': '65a1b2c3d4e5f60123456003', 'name': 'IoT-New', 'enabled': True, 'vlan_enabled': True, 'vlan': '20', 'fast_roaming_enabled': True, 'is_guest': False, 'mac_filter_enabled': True, 'mac_filter_policy': 'allow', 'mac_filter_list': ['11:22:33:44:55:01']})
     r_ap = uc.apply_command(uos_cfg, {'op': 'device_save', 'mac': 'aa:bb:cc:11:22:01', 'name': 'Hallway AP 2', 'led_override': 'off', 'radios': [{'radio': 'na', 'channel': '44', 'ht': '80', 'tx_power_mode': 'medium'}]})
     r_cli = uc.apply_command(uos_cfg, {'op': 'client_save', 'mac': '99:88:77:66:55:44', 'name': 'Kids Kindle', 'usergroup_id': '65a1b2c3d4e5f60123456009'})
     r_ug = uc.apply_command(uos_cfg, {'op': 'usergroup_save', 'name': 'Guest 20M', 'qos_rate_max_down': 20000, 'qos_rate_max_up': 10000})
@@ -336,8 +336,8 @@ if has_openssl:
         '11:22:33:44:55:01': {'kind': 'client', 'online': True, 'known_only': False, 'link': 'wifi', 'parent': 'aa:bb:cc:11:22:02'},
     }
     unifi._update_history(hdevs2, 1600)
-    t('roaming history tracks previous AP and roam timestamp',
-      hdevs2['11:22:33:44:55:01'].get('roamed_from') == 'Hallway AP' and hdevs2['11:22:33:44:55:01'].get('ap_since') == 1600, hdevs2['11:22:33:44:55:01'])
+    t('roaming history tracks previous AP, roam timestamp & 24h uptime history',
+      hdevs2['11:22:33:44:55:01'].get('roamed_from') == 'Hallway AP' and hdevs2['11:22:33:44:55:01'].get('ap_since') == 1600 and len(hdevs2['11:22:33:44:55:01'].get('uptime_hist') or []) >= 1, hdevs2['11:22:33:44:55:01'])
 
     uos.shutdown()
     leg.shutdown()

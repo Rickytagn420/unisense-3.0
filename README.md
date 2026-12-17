@@ -634,6 +634,11 @@ Issues and pull requests are welcome. For visual bugs, please include the OPNsen
 
 ## Changelog
 
+### 1.31.0 — Interactive Floorplan, Inline Ping & WoL, Port Forward Wizard, VPN Monitor & Live Logs
+- **Interactive Floorplan View:** Added a **Floorplan** view mode inside Network Map (`networkmap.js`) with custom background image upload, draggable AP/client pins saved per device, AP coverage halos, and click-to-inspect panels.
+- **Inline Device Diagnostics & 1-Step Port Forward:** Added live OPNsense **Ping** probe (`min / avg / max / loss`), direct **Wake-on-LAN** UDP magic packet button (`diag.py`), hourly **24h online/signal history strips** (`unifi.py`), and a **Quick Port Forward** creator in the device *Manage* tab (`NetworkmapController::portForwardAction`).
+- **VPN/WAN Monitor, MAC ACLs, UniFi OS Apps & Live System Logs:** Added the **VPN / WAN** modal showing Multi-WAN gateways and WireGuard peers, **SSID MAC Access Control (`mac_filter_list`)** editing in *Manage UniFi*, automatic detection of co-hosted UniFi OS apps (**Network**, **Protect**, **Access**, **Talk**), a global **Live System Logs (`Ctrl+J`)** drawer (System, Firewall, Unbound DNS, DHCP), and **1-click ZFS Boot Environment checkpoints** in the Appearance menu.
+
 ### 1.30.0 — Full UniFi Controller Suite, Live Flows, Channel Matrix & Room Grouping
 - **UniFi Controller Suite (`Manage UniFi` & Device Panel):** Added **Channel & Airtime Matrix** with neighbor spectrum scan (`stat/spectrumscan`), DFS tags, and **1-click Auto-Optimize Channels**; **Guest Hotspot Vouchers** (`create-voucher`, `delete-voucher`) + **Authorize / Revoke Guest** buttons; AP firmware status (`upgrade` + **Rolling Upgrade All**); AP `100M FE` / wireless mesh uplink health warnings; daily **SSID schedules**; inline **Pin Fixed IP (`fixed_ip`)**; Switch Port visual **faceplate LED strip** + PoE `On/Off` (`port_set`); and UniFi `.unf` backup trigger (`backup_trigger`) alongside OPNsense backup / ZFS boot-environment links.
 - **Live Flows, Quick Filters & Room Grouping:** Added per-device **Live Top 5 Flows** (`/api/unisense/networkmap/device_flows`) from OPNsense's `pf` state table inside the device panel, a global **Live Connections Drawer (`Ctrl+L`)**, topology quick preset pills (`Wi-Fi`, `2.4 GHz`, `Weak <-70`, `Unknown`), and persistent **Room / Location** tags with **Rooms** grouping.

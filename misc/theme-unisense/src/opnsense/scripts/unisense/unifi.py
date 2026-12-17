@@ -204,6 +204,7 @@ def detect_controller(base_url, verify_tls=False, timeout=2.0):
         'name': '',
         'hardware': '',
         'version': '',
+        'apps': [],
     }
 
     # 1. Check /api/system (present on UniFi OS consoles and self-hosted UniFi OS Server)
@@ -215,6 +216,23 @@ def detect_controller(base_url, verify_tls=False, timeout=2.0):
             info['flavor'] = 'unifi-os'
             info['name'] = str(data.get('name') or '')
             info['hardware'] = str(hw.get('shortname') or '') if isinstance(hw, dict) else ''
+            apps = []
+            for key in ('network', 'protect', 'access', 'talk', 'connect'):
+                raw_apps = data.get('apps') or data.get('applications') or {}
+                if isinstance(raw_apps, dict) and raw_apps.get(key):
+                    apps.append(key)
+                elif isinstance(raw_apps, list) and any(isinstance(a, dict) and str(a.get('name') or '').lower() == key for a in raw_apps):
+                    apps.append(key)
+            if not apps:
+                apps = ['network']
+                for app_name, probe in (('protect', '/proxy/protect/api/bootstrap'), ('access', '/proxy/access/api/v2/system')):
+                    try:
+                        ast, _, _ = http_raw(f'{base}{probe}', timeout=min(timeout, 0.8), verify_tls=verify_tls)
+                        if ast in (200, 401, 403):
+                            apps.append(app_name)
+                    except ConnectionError:
+                        pass
+            info['apps'] = apps
             return info
     except ConnectionError:
         return None
@@ -698,6 +716,7 @@ class UniFiClient:
                 'bss_transition': bool(w.get('bss_transition', True)),
                 'mac_filter_enabled': bool(w.get('mac_filter_enabled')),
                 'mac_filter_policy': str(w.get('mac_filter_policy') or 'allow'),
+                'mac_filter_list': [m for m in (norm_mac(x) for x in (w.get('mac_filter_list') or [])) if m],
                 'wlan_bands': [b for b in (w.get('wlan_bands') or []) if b in ('2g', '5g', '6g')],
                 'usergroup_id': str(w.get('usergroup_id') or ''),
                 'schedule_enabled': bool(w.get('schedule_enabled')),
@@ -847,6 +866,8 @@ class UniFiClient:
                 body['mac_filter_enabled'] = bool(cmd['mac_filter_enabled'])
             if 'mac_filter_policy' in cmd and cmd['mac_filter_policy'] in ('allow', 'deny'):
                 body['mac_filter_policy'] = cmd['mac_filter_policy']
+            if isinstance(cmd.get('mac_filter_list'), list):
+                body['mac_filter_list'] = [m for m in (norm_mac(x) for x in cmd['mac_filter_list']) if m][:128]
             if isinstance(cmd.get('wlan_bands'), list):
                 bands = [b for b in cmd['wlan_bands'] if b in ('2g', '5g', '6g')]
                 if bands:
@@ -1429,6 +1450,7 @@ def fetch_topology(cfg, force_discover=False):
             'name': ctrl.get('name') or '',
             'hardware': ctrl.get('hardware') or '',
             'version': ctrl.get('version') or '',
+            'apps': ctrl.get('apps') or [],
             'site': client.site,
             'auth': auth_used,
             'discovered': bool(ctrl.get('discovered')),
@@ -1439,38 +1461,49 @@ def fetch_topology(cfg, force_discover=False):
 
 
 def _update_history(devs, now):
-    """Track AP association start times and recent roams across polls."""
+    """Track AP association start times, recent roams, and 24h hourly online/signal history."""
     hist = read_json(HISTORY_CACHE)
+    hour_key = str(now // 3600)
+    cutoff_hr = (now // 3600) - 24
     changed = False
     for mac, d in devs.items():
         if d.get('kind') != 'client' or d.get('known_only') or not d.get('online'):
             continue
         ap = d.get('parent') or ''
-        if not ap or d.get('link') != 'wifi':
-            continue
-        ap_name = (devs.get(ap) or {}).get('name') or ap
-        cur = hist.get(mac)
-        if not isinstance(cur, dict):
-            hist[mac] = {'ap': ap, 'ap_name': ap_name, 'since': now, 'roamed_from': '', 'roamed_at': 0}
+        cur = hist.get(mac) if isinstance(hist.get(mac), dict) else {}
+        if ap and d.get('link') == 'wifi':
+            ap_name = (devs.get(ap) or {}).get('name') or ap
+            if not cur.get('ap'):
+                cur = {'ap': ap, 'ap_name': ap_name, 'since': now, 'roamed_from': '', 'roamed_at': 0, 'hours': cur.get('hours', {})}
+                changed = True
+            elif cur.get('ap') != ap:
+                cur = {
+                    'ap': ap,
+                    'ap_name': ap_name,
+                    'since': now,
+                    'roamed_from': cur.get('ap_name') or cur.get('ap') or '',
+                    'roamed_at': now,
+                    'hours': cur.get('hours', {}),
+                }
+                changed = True
+            elif not cur.get('since'):
+                cur['since'] = now
+                changed = True
+            d['ap_since'] = int(cur.get('since') or now)
+            if cur.get('roamed_from') and cur.get('roamed_at') and now - int(cur['roamed_at']) < 86400 * 7:
+                d['roamed_from'] = cur['roamed_from']
+                d['roamed_at'] = int(cur['roamed_at'])
+        hrs = cur.get('hours') if isinstance(cur.get('hours'), dict) else {}
+        sig_v = d.get('signal')
+        if hrs.get(hour_key) != (sig_v if isinstance(sig_v, int) else 1):
+            hrs[hour_key] = sig_v if isinstance(sig_v, int) else 1
+            for hk in list(hrs.keys()):
+                if hk.isdigit() and int(hk) < cutoff_hr:
+                    del hrs[hk]
+            cur['hours'] = hrs
             changed = True
-        elif cur.get('ap') != ap:
-            cur = {
-                'ap': ap,
-                'ap_name': ap_name,
-                'since': now,
-                'roamed_from': cur.get('ap_name') or cur.get('ap') or '',
-                'roamed_at': now,
-            }
-            hist[mac] = cur
-            changed = True
-        elif not cur.get('since'):
-            cur['since'] = now
-            changed = True
-        entry = hist[mac]
-        d['ap_since'] = int(entry.get('since') or now)
-        if entry.get('roamed_from') and entry.get('roamed_at') and now - int(entry['roamed_at']) < 86400 * 7:
-            d['roamed_from'] = entry['roamed_from']
-            d['roamed_at'] = int(entry['roamed_at'])
+        hist[mac] = cur
+        d['uptime_hist'] = [[int(hk), hrs[hk]] for hk in sorted(hrs.keys()) if hk.isdigit()][-24:]
     # prune stale entries (> 30 days since last seen)
     cutoff = now - 86400 * 30
     for m in list(hist.keys()):

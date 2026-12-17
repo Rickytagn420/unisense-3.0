@@ -1745,7 +1745,14 @@ def main():
         pg.click('[data-usn-view="table"]'); pg.wait_for_timeout(200)
         check(pg.locator('.usn-table tbody tr').count() >= 5 and '-54 dBm' in pg.inner_text('.usn-table'),
               'UniFi: Device Table view shows rows and signal pill')
+        pg.click('[data-usn-view="floor"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.usn-fp-pin').count() >= 5 and pg.locator('.usn-fp-halo').count() >= 1,
+              'UniFi: Interactive Floorplan renders draggable pins and AP halo')
         pg.click('[data-usn-view="map"]'); pg.wait_for_timeout(200)
+        pg.click('[data-usn="vpns"]'); pg.wait_for_timeout(300)
+        check('WireGuard Peers' in pg.inner_text('[data-usn="unifi-modal"]') and 'wg0' in pg.inner_text('[data-usn="unifi-modal"]'),
+              'UniFi: VPN & Multi-WAN modal shows gateways and WireGuard peers')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
         pg.click('[data-usn="uevents"]'); pg.wait_for_timeout(300)
         check('roamed to Hallway U6-Pro' in pg.inner_text('[data-usn="unifi-modal"]'), 'UniFi: recent events modal shows events')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
@@ -1753,6 +1760,8 @@ def main():
         panel_txt = pg.inner_text('.usn-panel')
         check('On AP for' in panel_txt and 'Garage AP' in panel_txt and pg.locator('[data-usn-uact="reconnect"]').count() == 1,
               'UniFi: Overview shows AP duration, roam history, and Reconnect Wi-Fi button')
+        pg.click('[data-usn-ping="192.168.20.15"]'); pg.wait_for_timeout(250)
+        check('Ping OK:' in pg.inner_text('[data-usn-diag-out]'), 'UniFi: inline Live Ping shows RTT summary inside device panel')
         pg.click('.usn-panel [data-usn-act="close"]'); pg.wait_for_timeout(200)
         pg.hover('[data-mac="24:62:ab:00:00:01"]'); pg.click('[data-mac="24:62:ab:00:00:01"] .usn-lock'); pg.wait_for_timeout(600)
         check(any(a.get('action') == 'block_sta' and a.get('mac') == '24:62:ab:00:00:01' for a in uacts),

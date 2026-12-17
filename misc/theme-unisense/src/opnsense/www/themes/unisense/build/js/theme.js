@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.30.0';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.31.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/Rickytagn420/unisense-3.0';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1201,7 +1201,8 @@
             '<button type="button" class="us-appearance-switch" role="menuitemcheckbox" data-us-toasts="1">' +
             '<span>Alert toasts</span><i class="us-sw" aria-hidden="true"></i></button>' +
             '<div class="us-backup-row"><a href="/diag_backup.php"><i class="fa fa-floppy-disk" aria-hidden="true"></i> Config Backups</a>' +
-            '<span data-us-bksum></span></div>' +
+            '<span data-us-bksum></span>' +
+            '<button type="button" class="us-update-link" data-us-snap hidden>+ Restore Pt</button></div>' +
             '<div class="us-update" data-us-update hidden></div>';
         menuPanel.innerHTML = html;
 
@@ -1238,6 +1239,26 @@
                 var curT = read(TOASTS_KEY) !== '0';
                 write(TOASTS_KEY, curT ? '0' : '1');
                 updateMenuState();
+            } else if (t.hasAttribute('data-us-snap')) {
+                var bksEl = menuPanel.querySelector('[data-us-bksum]');
+                t.disabled = true;
+                if (bksEl) { bksEl.textContent = 'snapshotting...'; }
+                var doSnap = function () {
+                    var req = (window.jQuery && window.jQuery.ajax) ?
+                        window.jQuery.ajax({ url: '/api/unisense/networkmap/create_snapshot', type: 'POST', contentType: 'application/json', data: '{}' }) : null;
+                    if (req && req.then) {
+                        req.then(function (r) {
+                            t.disabled = false;
+                            if (bksEl) { bksEl.textContent = (r && r.ok) ? ('Created ' + r.name) : ((r && r.error) || 'Failed'); }
+                        }, function () {
+                            t.disabled = false;
+                            if (bksEl) { bksEl.textContent = 'Snapshot failed'; }
+                        });
+                    } else {
+                        t.disabled = false;
+                    }
+                };
+                doSnap();
             } else if (t.hasAttribute('data-us-update-go')) {
                 window.UniSense.update.press(t);
             } else if (t.hasAttribute('data-us-update-reload')) {
@@ -2614,6 +2635,60 @@
         if (dr.__reloadFlows) { dr.__reloadFlows(); }
     }
 
+    function openLogsDrawer(initialKind) {
+        var ldr = document.querySelector('.us-logs-drawer');
+        if (!ldr) {
+            ldr = el('div', { 'class': 'us-flows-drawer us-logs-drawer', 'role': 'dialog', 'aria-label': 'Live System Logs' });
+            ldr.innerHTML = '<div class="us-flows-panel">' +
+                '<header class="us-inspector-head"><b><i class="fa fa-terminal" aria-hidden="true"></i> Live System Logs</b>' +
+                '<button type="button" class="us-inspector-close" aria-label="Close">&times;</button></header>' +
+                '<div class="us-flows-ctrls">' +
+                '  <select class="form-control input-sm" data-us-log-kind><option value="system">System</option><option value="filter">Firewall</option><option value="resolver">Unbound DNS</option><option value="dhcpd">DHCP</option></select>' +
+                '  <input type="search" class="form-control input-sm" data-us-log-q placeholder="Filter log lines...">' +
+                '  <button type="button" class="btn btn-default btn-xs" data-us-log-ref><i class="fa fa-arrows-rotate"></i></button>' +
+                '</div><div class="us-flows-body"><pre class="us-log-pre"></pre></div></div>';
+            document.body.appendChild(ldr);
+            var logLines = [];
+            var preEl = ldr.querySelector('.us-log-pre');
+            var selEl = ldr.querySelector('[data-us-log-kind]');
+            var qEl = ldr.querySelector('[data-us-log-q]');
+            function paintLogs() {
+                var q = (qEl.value || '').trim().toLowerCase();
+                var shown = q ? logLines.filter(function (l) { return l.toLowerCase().indexOf(q) !== -1; }) : logLines;
+                preEl.textContent = shown.length ? shown.join('\n') : 'No matching log lines.';
+            }
+            ldr.__reloadLogs = function () {
+                preEl.textContent = 'Loading logs...';
+                var x = new XMLHttpRequest();
+                x.open('GET', '/api/unisense/networkmap/system_logs?kind=' + encodeURIComponent(selEl.value || 'system'));
+                x.timeout = 8000;
+                x.onload = function () {
+                    try {
+                        var d = x.status === 200 ? JSON.parse(x.responseText) : null;
+                        logLines = (d && Array.isArray(d.lines)) ? d.lines : [];
+                    } catch (err) { logLines = []; }
+                    paintLogs();
+                };
+                x.onerror = x.ontimeout = function () { logLines = []; paintLogs(); };
+                x.send();
+            };
+            selEl.addEventListener('change', ldr.__reloadLogs);
+            qEl.addEventListener('input', paintLogs);
+            ldr.addEventListener('click', function (ev) {
+                if (ev.target === ldr || ev.target.closest('.us-inspector-close')) {
+                    ldr.hidden = true;
+                } else if (ev.target.closest('[data-us-log-ref]')) {
+                    ldr.__reloadLogs();
+                }
+            });
+        }
+        if (initialKind) {
+            ldr.querySelector('[data-us-log-kind]').value = initialKind;
+        }
+        ldr.hidden = false;
+        if (ldr.__reloadLogs) { ldr.__reloadLogs(); }
+    }
+
     function mountNotifCenter() {
         var navRight = document.querySelector('.page-head .navbar-right');
         if (!navRight || document.querySelector('.us-notif-item')) {
@@ -2634,7 +2709,9 @@
             '<div class="us-notif-menu" role="menu" hidden><div class="us-notif-head"><span class="us-appearance-title">Recent Activity</span>' +
             '<button type="button" class="us-update-link" data-us-notif-readall>Mark read</button></div>' +
             '<div class="us-notif-list"></div>' +
-            '<div class="us-notif-foot"><button type="button" class="btn btn-default btn-xs" data-us-notif-flows><i class="fa fa-arrow-right-arrow-left"></i> Live Flows (Ctrl+L)</button></div></div>';
+            '<div class="us-notif-foot">' +
+            '<button type="button" class="btn btn-default btn-xs" data-us-notif-flows><i class="fa fa-arrow-right-arrow-left"></i> Live Flows (Ctrl+L)</button>' +
+            '<button type="button" class="btn btn-default btn-xs" data-us-notif-logs><i class="fa fa-terminal"></i> Logs (Ctrl+J)</button></div></div>';
         var appItem = navRight.querySelector('.us-appearance-item');
         navRight.insertBefore(li, appItem || navRight.firstChild);
 
@@ -2711,11 +2788,15 @@
         }
 
         var bkEl = document.querySelector('[data-us-bksum]');
+        var snapBtn = document.querySelector('[data-us-snap]');
         if (bkEl) {
             fetchFeed('/api/unisense/networkmap/system_backup', function (res) {
                 if (res && res.ok) {
                     bkEl.textContent = (res.backup_count ? res.backup_count + ' saved' : 'ready') +
                         (res.zfs_be_count ? ' · ' + res.zfs_be_count + ' BEs' : '');
+                    if (snapBtn && res.zfs_be_count > 0) {
+                        snapBtn.hidden = false;
+                    }
                 }
             });
         }
@@ -2736,12 +2817,19 @@
             } else if (ev.target.closest('[data-us-notif-flows]')) {
                 nMenu.hidden = true;
                 openFlowsDrawer();
+            } else if (ev.target.closest('[data-us-notif-logs]')) {
+                nMenu.hidden = true;
+                openLogsDrawer();
             }
         });
         document.addEventListener('keydown', function (ev) {
-            if ((ev.ctrlKey || ev.metaKey) && String(ev.key || '').toLowerCase() === 'l') {
+            var k = String(ev.key || '').toLowerCase();
+            if ((ev.ctrlKey || ev.metaKey) && k === 'l') {
                 ev.preventDefault();
                 openFlowsDrawer();
+            } else if ((ev.ctrlKey || ev.metaKey) && k === 'j') {
+                ev.preventDefault();
+                openLogsDrawer();
             }
         });
         document.addEventListener('click', function () {
@@ -2827,6 +2915,7 @@
         },
         shieldBadge: shieldBadge,
         openFlows: openFlowsDrawer,
+        openLogs: openLogsDrawer,
         version: VERSION,
         update: Updater
     };

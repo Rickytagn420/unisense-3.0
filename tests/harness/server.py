@@ -502,6 +502,18 @@ class Handler(SimpleHTTPRequestHandler):
             ]})
         if name == 'system_backup':
             return self._json({'ok': True, 'backup_count': 4, 'zfs_be_count': 2})
+        if name == 'ping':
+            return self._json({'ok': True, 'ip': '192.168.1.42', 'sent': 4, 'recv': 4, 'loss_pct': 0.0, 'min_ms': 1.1, 'avg_ms': 1.4, 'max_ms': 1.8, 'samples': [1.1, 1.4, 1.5, 1.8]})
+        if name == 'wol':
+            return self._json({'ok': True, 'sent': True})
+        if name == 'vpn_status':
+            return self._json({'ok': True, 'wireguard': {'interfaces': [{'iface': 'wg0', 'peers': 1}], 'peers': [{'iface': 'wg0', 'pub': 'PEERKEY123…', 'endpoint': '198.51.100.2:51820', 'allowed': '10.9.0.2/32', 'handshake': int(time.time()) - 12, 'rx_bytes': 1048576, 'tx_bytes': 524288}]}})
+        if name == 'system_logs':
+            return self._json({'ok': True, 'kind': 'system', 'lines': ['Dec 17 09:20:00 kernel: re0: link state changed to UP']})
+        if name == 'create_snapshot':
+            return self._json({'ok': True, 'name': 'unisense-20261217'})
+        if name == 'port_forward':
+            return self._json({'ok': True, 'ext_port': body.get('ext_port', 80), 'target_ip': body.get('target_ip', '192.168.1.42')})
         if name == 'search_device':
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
         if self.command != 'POST':

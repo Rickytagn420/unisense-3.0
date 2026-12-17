@@ -566,13 +566,13 @@ main.page-content.col-lg-12 {
   justify-content: space-between;
   gap: 8px;
 }
-.us-notif-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--us-line); }
+.us-notif-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--us-line); flex-wrap: wrap; }
 .us-notif-menu {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
   z-index: 1060;
-  width: 280px;
+  width: 300px;
   padding: 10px;
   border: 1px solid var(--us-line);
   border-radius: var(--us-radius);
@@ -673,6 +673,19 @@ main.page-content.col-lg-12 {
   margin-bottom: 0;
   font-size: 12px;
   small { display: block; color: var(--us-text-3); }
+}
+.us-log-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--us-line);
+  border-radius: var(--us-radius-sm);
+  background: var(--us-surface-2);
+  color: var(--us-text);
+  font-family: var(--us-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 .us-fw-bar {
   display: flex;
