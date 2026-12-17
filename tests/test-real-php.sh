@@ -438,6 +438,55 @@ nat="$(pv nat)"
 out="$nat"
 t "plain DNS on LAN goes to the firewall (26.1 and later)" '[ "$nat" = n/a ] || [ "$nat" = "rdr-lan:lan tcp/udp !lanip:53 -> 127.0.0.1:53" ]' show
 t "second sync changes nothing" '[ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" = unchanged ]'
+# quick list updates: only a policy's wildcards changed -> edit Unbound's compiled list in place
+mkdir -p "$S/privq"
+pv set services tiktok >/dev/null
+out="$(UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+t "a service switched on: only wildcards changed, so a quick edit is prepared for that policy" '[ "$out" = dnsbl ] && python3 -c "
+import json, sys
+q = json.load(open(sys.argv[1]))
+assert len(q) == 1 and list(q.values())[0].startswith(\"tiktok.com,tiktokv.com\")
+" "$S/privq/quick.json"' show
+pv set level strict >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "the lists changed (a level): no quick edit, the full rebuild" '[ ! -e "$S/privq/quick.json" ]'
+pv set level balanced services "" >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+printf '#!/bin/sh\necho quick >> "%s/quick.log"\nexit 0\n' "$S" > "$S/quick-ok"; printf '#!/bin/sh\nexit 2\n' > "$S/quick-no"; chmod +x "$S/quick-ok" "$S/quick-no"
+: > "$S/configd.log"
+UNISENSE_DNSBL_QUICK="$S/quick-ok" UNISENSE_PRIVACY_DIR="$S/privq" UNISENSE_UNBOUND_CONTROL=/bin/true "$PHP" "$SETUPPRIV" apply dnsbl,quick >/dev/null 2>>"$S/priv.err"
+out="$(cat "$S/configd.log")"
+t "quick edit done: Unbound's lists are not read again (no unbound dnsbl), timed as quick" '[ -s "$S/quick.log" ] && ! grep -q "^unbound dnsbl" "$S/configd.log" && grep -q "\"quick\":true" "$S/privq/reload.json"' show
+: > "$S/configd.log"
+UNISENSE_DNSBL_QUICK="$S/quick-no" UNISENSE_PRIVACY_DIR="$S/privq" UNISENSE_UNBOUND_CONTROL=/bin/true "$PHP" "$SETUPPRIV" apply dnsbl,quick >/dev/null 2>>"$S/priv.err"
+out="$(cat "$S/configd.log")"
+t "quick edit unsure (exit 2): the full rebuild instead" 'grep -q "^unbound dnsbl" "$S/configd.log" && grep -q "\"quick\":false" "$S/privq/reload.json"' show
+pv set services tiktok >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err"
+mkdir -p "$S/ubdata"
+python3 - "$S/privq/quick.json" "$S/ubdata/dnsbl.json" <<'PY'
+import json, sys
+uuid = list(json.load(open(sys.argv[1])))[0]
+json.dump({'data': {'ads.example': [{'bl': 'hgz003', 'wildcard': False, 'idx': uuid}]},
+           'config': {'general': {'has_wildcards': False}, uuid: {'source_nets': [], 'passlist': '', 'address': '0.0.0.0'}}},
+          open(sys.argv[2], 'w'))
+PY
+printf '#!/bin/sh\necho "$*" >> "%s/uc.log"\n' "$S" > "$S/unbound-control"; chmod +x "$S/unbound-control"
+: > "$S/configd.log"; : > "$S/uc.log"
+UNISENSE_DNSBL="$S/ubdata/dnsbl.json" UNISENSE_PYTHON="$(command -v python3)" UNISENSE_PRIVACY_DIR="$S/privq" UNISENSE_REFLUSH_SECONDS=1 \
+    UNISENSE_UNBOUND_CONTROL="$S/unbound-control" "$PHP" "$SETUPPRIV" apply dnsbl,quick,flush:tiktok.com >/dev/null 2>>"$S/priv.err"
+out="$(cat "$S/configd.log" "$S/ubdata/dnsbl.json")"
+t "the installed dnsbl_quick.py, run by PHP: TikTok's names in Unbound's list, no rebuild" 'python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d[\"data\"][\"tiktok.com\"][0][\"wildcard\"] is True and d[\"config\"][\"general\"][\"has_wildcards\"] is True
+assert d[\"data\"][\"ads.example\"][0][\"bl\"] == \"hgz003\"
+" "$S/ubdata/dnsbl.json" && ! grep -q "^unbound dnsbl" "$S/configd.log" && [ ! -e "$S/privq/quick.json" ]' show
+sleep 3
+out="$(cat "$S/uc.log")"
+t "its names are cleared from the cache now, and again a minute later (when Unbound has loaded the list)" '[ "$(grep -c "flush_zone tiktok.com$" "$S/uc.log")" = 2 ]' show
+pv set services "" >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 pv set provider off >/dev/null
 out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 t "off: policy kept but disabled, rules removed" 'printf "%s" "$(pv policy)" | grep -q "\"enabled\":\"0\"" && [ "$(pv pf)" = none ] && { [ "$(pv nat)" = n/a ] || [ "$(pv nat)" = none ]; }' show
@@ -497,6 +546,15 @@ uuid="$(pr add name Kids devices aa:aa:aa:aa:aa:01,aa:aa:aa:aa:aa:02 strict 1)"
 out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 pol="$(pr policy "$uuid")"
 t "no address known yet: the profile policy is there but off (it would cover everyone)" 'printf "%s" "$pol" | grep -q "\"enabled\":\"0\"" && printf "%s" "$pol" | grep -q "\"src\":\"\""' show
+pv set block "tiktok.com,nowhere.example" >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "a block typed while a profile policy is off: the edit covers the policies Unbound has, not the switched-off one" 'python3 -c "
+import json, sys
+q = json.load(open(sys.argv[1]))
+assert sys.argv[2] not in q and len(q) == 1, q
+" "$S/privq/quick.json" "$uuid"' show
+pv set block "tiktok.com" >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 printf '{"devices":{"aa:aa:aa:aa:aa:01":{"ips":{"10.0.0.50":1,"2001:db8::50":1}},"aa:aa:aa:aa:aa:02":{"ips":{"10.0.0.51":1,"bogus":1}}}}' > "$S/profiles/state.json"
 out="$("$PHP" "$SETUPPRIV" sync 2>&1)" || true
 pol="$(pr policy "$uuid")"
@@ -687,7 +745,7 @@ t "invalid level refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed pri
 t "password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved true" ] && grep -q "<agh_pass>pw1</agh_pass>" /conf/config.xml' show
 out="$(cat "$S/configd.log")"
 t "Unbound is reloaded in the background (one configd call, the save never waits)" 'grep -qE "unisense privacy apply .*dnsbl" "$S/configd.log" && ! grep -q "template reload OPNsense/Unbound" "$S/configd.log"' show
-t "a level change clears Unbound's whole cache; a new block clears just that name" 'grep -qE "unisense privacy apply .?dnsbl.*,flushall" "$S/configd.log" && grep -qE "unisense privacy apply .?dnsbl,flush:www.ox1de.xyz.?$" "$S/configd.log" && ! grep -q "flush:youtube.com" "$S/configd.log"' show
+t "a level change clears Unbound's whole cache (full rebuild); a new block is a quick edit and clears just that name" 'grep -qE "unisense privacy apply .?dnsbl.*,flushall" "$S/configd.log" && grep -qE "unisense privacy apply .?dnsbl,quick,flush:www.ox1de.xyz.?$" "$S/configd.log" && ! grep -q "flush:youtube.com" "$S/configd.log"' show
 t "AdGuard Home: chosen -> services and Safe Search sent; a switch off sends only that one; other changes send nothing" 'grep -q "^agh-move saved synced$" "$S/papi.out" && grep -qE "unisense privacy sync .?-.? .?on" "$S/configd.log" && grep -qE "unisense privacy sync .?tiktok.? .?keep" "$S/configd.log" && grep -q "^agh-other not$" "$S/papi.out" && [ "$(grep -c "privacy sync" "$S/configd.log")" = 2 ]' show
 out="$(grep -iE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err" || true; cat "$S/papi.out")"
 t "List health: names as Unbound shows them; your own list by its address" 'grep -qE "^lists .*PRO.* \| https://lists.example/mine.txt$" "$S/papi.out" && grep -q "unisense privacy lists" "$S/configd.log"' show

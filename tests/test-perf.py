@@ -107,8 +107,8 @@ def main():
             'print(len(out))' % str(lst))
         budget('%dk addresses' % (n // 1000), secs, mb, max_s, max_mb, out)
 
-    print('Traffic Map: a minute\'s sample on a busy network')
     import importlib.util
+    print('Traffic Map: a minute\'s sample on a busy network')
     spec = importlib.util.spec_from_file_location('tmt', str(ROOT / 'tests/test-trafficmap.py'))
     tmt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tmt)
@@ -141,6 +141,51 @@ def main():
         measure("import trafficmap as tm\ntm.cmd_sample()", env)   # first: baseline
         secs, mb, out = measure("import trafficmap as tm\ntm.cmd_sample()", env)
         budget('%dk connections' % (n // 1000), secs, mb, max_s, max_mb, out)
+
+    print('Shield: reading a busy minute of the firewall log (every minute)')
+    spec = importlib.util.spec_from_file_location('tst', str(ROOT / 'tests/test-shield.py'))
+    tst = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tst)
+    sw = work / 'shield'
+    (sw / 'pf').mkdir(parents=True)
+    (sw / 'log').mkdir()
+    (sw / 'pfctl').write_text(tst.FAKE_PFCTL)
+    (sw / 'pfctl').chmod(0o755)
+    (sw / 'ifconfig.txt').write_text(tst.IFCONFIG)
+    (sw / 'ifconfig').write_text('#!/bin/sh\ncat "%s"\n' % (sw / 'ifconfig.txt'))
+    (sw / 'ifconfig').chmod(0o755)
+    (sw / 'states.txt').write_text(tst.STATES)
+    (sw / 'config.xml').write_text(tst.config_xml())
+    tst.write_geo(sw / 'db')
+    senv = {'FAKE_PF_DIR': str(sw / 'pf'), 'UNISENSE_PFCTL': str(sw / 'pfctl'), 'UNISENSE_IFCONFIG': str(sw / 'ifconfig'),
+            'UNISENSE_DB_DIR': str(sw / 'db'), 'UNISENSE_SHIELD_DIR': str(sw / 'db/shield'),
+            'UNISENSE_CONFIG_XML': str(sw / 'config.xml'), 'UNISENSE_STATES_FILE': str(sw / 'states.txt'),
+            'UNISENSE_FILTER_LOG_DIR': str(sw / 'log'), 'UNISENSE_CURL': str(sw / 'no-curl'),
+            'UNISENSE_FLOW_CACHE': str(sw / 'flow.json'), 'UNISENSE_RULES_DEBUG': str(sw / 'rules.debug'), 'TZ': 'Australia/Perth'}
+    rnd = random.Random(9)
+    import datetime
+    perth = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))   # the log's own zone, any runner
+    stamp = perth.strftime('%Y-%m-%dT%H:%M:')
+    kinds = [k for k in tst.U if k.endswith('-out') or k.endswith('-in')]
+    lines = []
+    for i in range(2000):
+        k = rnd.choice(kinds)
+        if k.endswith('-in'):
+            lines.append(tst.filterlog(stamp + '%02d+08:00' % (i % 60), tst.U[k], 'igc0', 'in',
+                                       '%d.%d.%d.%d' % (rnd.choice([45, 77, 185]), rnd.randint(0, 255), rnd.randint(0, 255), rnd.randint(1, 254)),
+                                       '115.64.181.190', str(rnd.randint(1024, 65000)), rnd.choice(['22', '23', '3389', '445'])))
+        else:
+            lines.append(tst.filterlog(stamp + '%02d+08:00' % (i % 60), tst.U[k], 'igc1', 'in', '10.10.0.%d' % rnd.randint(2, 60),
+                                       '1.10.16.%d' % rnd.randint(1, 250)))
+        lines.append(tst.filterlog(stamp + '%02d+08:00' % (i % 60), '99999999-9999-4999-8999-999999999999', 'igc0', 'in',
+                                   '1.2.3.4', '115.64.181.190'))
+    (sw / 'log' / ('filter_%s.log' % perth.strftime('%Y%m%d'))).write_text(''.join(lines))
+    secs, mb, out = measure('import shield as S\nst = S.read_log(S.settings())\n'
+                            'print(sum(sum(d.values()) for d in st.get("days", {}).values()))', senv)
+    budget('4,000 log lines (2,000 Shield blocks)', secs, mb, 3, 200, out)
+    t('…and all 2,000 blocks were counted (the budget measured real work)', (out or '').strip().endswith('2000'), out)
+    secs, mb, out = measure('import shield as S\nS.read_log(S.settings())', senv)
+    budget('the next minute, nothing new', secs, mb, 1, 200, out)
 
     print('Privacy: List health')
     try:

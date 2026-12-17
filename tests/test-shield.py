@@ -348,6 +348,17 @@ def run(work):
     t('Traffic Map knows the blocked countries', trafficmap.shield_countries() == ['SG'])
     t('pf counted in one call, never a -T show of whole tables', '-T show' not in (pf / 'calls').read_text() and
       '-sT -vv' in (pf / 'calls').read_text())
+    os.environ['UNISENSE_MEM_BYTES'] = '4000'
+    threats_before = table('unisense_threats')
+    (pf / 'table-unisense_geoblock').write_text('')          # after a reboot: pf's tables are empty
+    r = call('apply')
+    t('lists too big for the memory: refused with a reason, the list tables in pf left as they are',
+      r['ok'] is False and 'switch off a list' in r['errors'][0] and table('unisense_threats') == threats_before, r)
+    t('…while country blocking still loads (a reboot does not leave it empty)', '23.10.0.0/16' in (table('unisense_geoblock') or []),
+      table('unisense_geoblock'))
+    os.environ['UNISENSE_MEM_BYTES'] = str(8 << 30)
+    t('enough memory: applied as usual', call('apply')['ok'])
+    del os.environ['UNISENSE_MEM_BYTES']
     calls = (pf / 'calls').read_text()
     r = call('update')
     t('nothing due: no download, no table reload', r['updated'] == [] and

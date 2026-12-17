@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.27.0
+
+* Privacy: quick list updates (a service, a block or a profile's hours
+  edits Unbound's blocklist in place instead of reading every list)
+* Shield: a memory guard before building very large tables
+
 1.26.0
 
 * Top bar: an Internet status pill (Status: Online / Unstable / Offline)

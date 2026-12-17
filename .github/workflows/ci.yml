@@ -84,7 +84,7 @@ jobs:
           git clone -q --depth 1 --branch "stable/${{ matrix.core }}" --filter=blob:none --sparse \
             https://github.com/opnsense/core "$RUNNER_TEMP/core"
           git -C "$RUNNER_TEMP/core" sparse-checkout set --no-cone \
-            '/src/opnsense/www/' '/src/opnsense/mvc/' '/src/etc/' '/src/www/*.inc'
+            '/src/opnsense/www/' '/src/opnsense/mvc/' '/src/etc/' '/src/www/*.inc' '/src/opnsense/scripts/unbound/'
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -96,6 +96,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Quick list updates equal this core's own blocklist rebuild
+        run: |
+          pip install --quiet ujson
+          CI=1 python tests/test-dnsbl-quick.py "$RUNNER_TEMP/core"
       - name: Install test tools
         run: |
           pip install -r tests/harness/requirements.txt

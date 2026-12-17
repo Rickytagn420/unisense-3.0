@@ -96,7 +96,8 @@ try {
                     }
                 }
             }
-            Privacy::applyChanges(in_array('dnsbl', $changed) ? array_merge($changed, $flush) : $changed);
+            $quick = $mdl->quickWildcards() !== null ? ['quick'] : [];
+            Privacy::applyChanges(in_array('dnsbl', $changed) ? array_merge($changed, $quick, $flush) : $changed);
         }
     } elseif ($action === 'refresh') {
         /*
@@ -113,7 +114,7 @@ try {
     } elseif ($action === 'apply') {
         /* what a save in the GUI changed, applied in the background (configd: unisense privacy apply) */
         Privacy::applyChanges(array_values(array_filter(explode(',', $argv[2] ?? ''), function ($f) {
-            return in_array($f, ['dnsbl', 'stats', 'filter', 'nat', 'vip', 'blockpage', 'flushall']) ||
+            return in_array($f, ['dnsbl', 'stats', 'filter', 'nat', 'vip', 'blockpage', 'flushall', 'quick']) ||
                 preg_match('/^flush:[a-z0-9_.-]{1,253}$/', $f);
         })));
     } else {

@@ -266,7 +266,8 @@
         var dup = h.distinct ? Math.round(100 * (h.multi || 0) / h.distinct) : 0;
         var html = '<div class="upv-health-sum"><span><b>' + esc(num(h.distinct)) + '</b> domains blocked</span>' +
             '<span>' + esc(lists.length) + (lists.length === 1 ? ' list' : ' lists') + (dup ? ', ' + dup + '% on more than one' : '') + '</span>' +
-            (h.reload && h.reload.seconds !== undefined ? '<span>Last rebuild of the lists: <b>' + esc(h.reload.seconds) + ' s</b>, ' + esc(ago(h.reload.at)) + '</span>' : '') +
+            (h.reload && h.reload.seconds !== undefined ? '<span>' + (h.reload.quick ? 'Last list update (quick edit): <b>' : 'Last rebuild of the lists: <b>') +
+                esc(h.reload.seconds) + ' s</b>, ' + esc(ago(h.reload.at)) + '</span>' : '') +
             '</div>';
         var STATE = { ok: ['is-ok', 'Up to date'], old: ['is-old', 'Due for its daily refresh'], stale: ['is-warn', 'Not updating: the last download failed'],
             missing: ['is-bad', 'Never downloaded'], empty: ['is-bad', 'Empty'] };
@@ -782,7 +783,8 @@
                 } else if (missing.length) {
                     msg(where, 'Saved. This AdGuard Home version does not know ' + missing.map(svcName).join(', ') + ': update AdGuard Home to block it.', 'is-error');
                 } else {
-                    msg(where, (r.applied || []).indexOf('dnsbl') !== -1 ? 'Saved. Unbound is loading the lists (a minute the first time).' : 'Saved.', 'is-ok');
+                    msg(where, r.quick ? 'Saved. Unbound picks it up within a minute.' :
+                        (r.applied || []).indexOf('dnsbl') !== -1 ? 'Saved. Unbound is loading the lists (a minute the first time).' : 'Saved.', 'is-ok');
                     if ((r.applied || []).indexOf('dnsbl') !== -1) {
                         /* the lists changed: look at them again once Unbound has rebuilt them */
                         clearTimeout(S.healthTimer);

@@ -1408,7 +1408,8 @@ def main():
               pg.get_attribute('[data-upv-svc="youtube"]', 'aria-pressed') == 'true', f'switch a service on {sent[-1:]}')
         pg.click('[data-upv-svc="tiktok"]'); pg.wait_for_timeout(900)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
-        check(sent[-1] == {'privacy': {'services': ['youtube']}} and 'Saved' in pg.inner_text('[data-upv="svc-msg"]'), 'switch a service off')
+        check(sent[-1] == {'privacy': {'services': ['youtube']}} and 'Saved. Unbound picks it up within a minute.' in pg.inner_text('[data-upv="svc-msg"]'),
+              'switch a service off: a quick edit, "within a minute"')
         pg.click('[data-upv-set="safesearch"] + span'); pg.wait_for_timeout(900)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
         check(sent[-1] == {'privacy': {'safesearch': '1'}} and pg.is_checked('[data-upv-set="safesearch"]'), 'Safe Search switched on')

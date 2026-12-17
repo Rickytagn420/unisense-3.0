@@ -405,6 +405,8 @@ Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes
 
 **Gaming-safe** (on by default) keeps logins, stores, matchmaking, anti-cheat and voice working for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord, whatever the lists say. With AdGuard Home, one button adds the same allow rules there.
 
+**Quick list updates.** Switching a service, typing a block or a profile's hours starting or ending changes only UniSense's own wildcards, so UniSense edits Unbound's compiled blocklist in place (as a full rebuild would make it) and Unbound picks it up within a minute; only changing the lists themselves (the level, an extra) reads every list again.
+
 **Blocked services.** One switch per app blocks every domain it uses, for every device: TikTok, Instagram, Facebook, Snapchat, X, Reddit, Pinterest, WhatsApp, Telegram, YouTube, Netflix, Disney+, Twitch, Roblox and ChatGPT. Built in, they go into the **UniSense Privacy** policy; with AdGuard Home, into its own *Blocked services* (ones you picked there yourself stay). Gaming platforms are left off the list on purpose.
 
 **Safe Search** makes Google, Bing, DuckDuckGo and YouTube show family-safe results. Built in, it uses Unbound's own Safe Search switch (if you had it on already, UniSense leaves it on); with AdGuard Home, its Safe Search setting.

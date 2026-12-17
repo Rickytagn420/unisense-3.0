@@ -928,7 +928,8 @@ class Handler(SimpleHTTPRequestHandler):
                     pv[k] = bool(v)
                 else:
                     pv[k] = v
-            out = {'result': 'saved', 'settings': self.pv_settings(), 'applied': ['dnsbl']}
+            out = {'result': 'saved', 'settings': self.pv_settings(), 'applied': ['dnsbl'],
+                   'quick': set((body.get('privacy') or {}).keys()) <= {'services', 'block'}}
             if pv['provider'] == 'adguard' and ('services' in (body.get('privacy') or {}) or 'safesearch' in (body.get('privacy') or {})):
                 out['adguard'] = {'ok': True, 'services': pv['services']}
             return self._json(out)

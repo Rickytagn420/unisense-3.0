@@ -213,6 +213,8 @@ class PrivacyController extends ApiControllerBase
         $applied = array_keys(array_filter($res, function ($v, $k) {
             return $k !== 'errors' && $v;
         }, ARRAY_FILTER_USE_BOTH));
+        /* only a policy's own wildcards changed (a service, a block): edit the blocklist in place */
+        $quick = $mdl->quickWildcards() !== null ? ['quick'] : [];
         /*
          * Unbound answers from its cache without asking the blocklist: names it already knows
          * would keep working until they expire. Clear the newly blocked ones, or everything
@@ -239,7 +241,7 @@ class PrivacyController extends ApiControllerBase
         }
         if (count($applied)) {
             /* the saved settings are final; reloading Unbound and the firewall takes seconds: do it in the background */
-            (new Backend())->configdpRun('unisense privacy apply', [implode(',', array_merge($applied, $flush))], true);
+            (new Backend())->configdpRun('unisense privacy apply', [implode(',', array_merge($applied, $quick, $flush))], true);
         }
         $now = $this->settings();
         $sync = null;
@@ -257,7 +259,7 @@ class PrivacyController extends ApiControllerBase
                 $sync = $this->runJson('unisense privacy sync', [count($drop) ? implode(',', $drop) : '-', $safe], 30);
             }
         }
-        $out = ['result' => 'saved', 'settings' => $now, 'applied' => $applied];
+        $out = ['result' => 'saved', 'settings' => $now, 'applied' => $applied, 'quick' => count($quick) > 0];
         if ($sync !== null) {
             $out['adguard'] = $sync;
         }

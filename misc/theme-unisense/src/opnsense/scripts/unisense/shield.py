@@ -1050,15 +1050,55 @@ def cmd_status():
     })
 
 
+# about what building tables takes per list line (measured: a million lines ~ 420 MB)
+BYTES_PER_LINE = 450
+
+
+def free_memory():
+    """bytes the firewall can give a process (FreeBSD: hw.usermem; tests: UNISENSE_MEM_BYTES)"""
+    if os.environ.get('UNISENSE_MEM_BYTES'):
+        return int(os.environ['UNISENSE_MEM_BYTES'])
+    try:
+        r = subprocess.run(['/sbin/sysctl', '-n', 'hw.usermem'], capture_output=True, text=True, timeout=5)
+        return int(r.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0                      # unknown: no guard
+
+
+def memory_check(cfg):
+    """'' when the chosen lists fit in memory, else why not (the tables in pf stay as they are)"""
+    lines = 0
+    for fid in cfg['feeds'] if cfg['enabled'] else []:
+        try:
+            with open(feed_path(fid), 'rb') as f:
+                lines += sum(1 for _ in f)
+        except OSError:
+            pass
+    need, have = lines * BYTES_PER_LINE, free_memory()
+    if have and need > have // 2:
+        return ('the chosen lists hold %d addresses; building them needs about %d MB and this firewall can spare '
+                '%d MB: switch off a list (the list tables already in the firewall stay as they are)' %
+                (lines, need >> 20, (have // 2) >> 20))
+    return ''
+
+
 def apply(cfg, st, kill=False):
     own = own_public()
     prune_allows(st)
-    tables = build_tables(cfg, own, sorted(st.get('allows', {})))
-    errors = load_tables(tables, st)
-    try:
-        write_flags(tables)
-    except OSError as e:
-        log('could not write the flag files: %s' % e)
+    why = memory_check(cfg)
+    if why:
+        # the lists stay as pf has them; countries (from the IP database, not the lists) still load,
+        # so a reboot does not leave country blocking empty
+        log(why)
+        tables = build_tables(dict(cfg, feeds=[]), own, sorted(st.get('allows', {})))
+        errors = [why] + load_tables({TABLES['country']: tables[TABLES['country']]}, st)
+    else:
+        tables = build_tables(cfg, own, sorted(st.get('allows', {})))
+        errors = load_tables(tables, st)
+        try:
+            write_flags(tables)        # the Traffic Map's list marks (kept as they were when the guard trips)
+        except OSError as e:
+            log('could not write the flag files: %s' % e)
     newly = [c for c in cfg['countries'] if c not in st.get('countries', [])]
     killed = kill_states(set(newly)) if kill and newly else 0
     st['countries'] = cfg['countries']
