@@ -184,6 +184,49 @@ class NetworkmapController extends ApiMutableModelControllerBase
         return is_array($out) ? $out : ['ok' => false, 'controllers' => []];
     }
 
+    /**
+     * List UniFi sites from the configured or discovered controller
+     */
+    public function unifiSitesAction()
+    {
+        if ($this->request->isPost()) {
+            $body = json_decode($this->request->getRawBody(), true);
+            $input = is_array($body) && isset($body['unifi']) && is_array($body['unifi']) ? $body['unifi'] : (is_array($body) ? $body : null);
+            if (is_array($input)) {
+                $res = $this->saveUnifiInput($input);
+                if (($res['result'] ?? '') !== 'saved') {
+                    return array_merge(['ok' => false, 'sites' => []], $res);
+                }
+            }
+        }
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unifisites', false, 20)), true);
+        return is_array($out) ? $out : ['ok' => false, 'sites' => []];
+    }
+
+    /**
+     * Run a UniFi device or client control action (locate, unlocate, restart, reconnect)
+     */
+    public function unifiActionAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $body = json_decode($this->request->getRawBody(), true);
+        if (!is_array($body)) {
+            $body = $this->request->getPost();
+        }
+        $cmd = strtolower(trim((string)($body['action'] ?? '')));
+        $mac = strtolower(trim((string)($body['mac'] ?? '')));
+        if (!in_array($cmd, ['locate', 'unlocate', 'restart', 'reconnect'], true)) {
+            return ['ok' => false, 'error' => 'Unsupported action'];
+        }
+        if (!preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $mac)) {
+            return ['ok' => false, 'error' => 'Invalid MAC address'];
+        }
+        $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap unifiaction', [$cmd, $mac], false, 20)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
+    }
+
     public function getDeviceAction($uuid = null)
     {
         return $this->getBase('device', 'devices.device', $uuid);

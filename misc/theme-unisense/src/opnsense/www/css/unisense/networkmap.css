@@ -1420,3 +1420,152 @@
 @media (max-width: 560px) {
   .usn-grid-2 { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------- UniFi AP SVG, view toggle, table */
+.usn-tile-icon.is-ap-svg {
+  background: transparent;
+  padding: 0;
+}
+.usn-ap-art {
+  width: 34px;
+  height: 34px;
+  display: block;
+}
+.usn-ap-shell {
+  fill: var(--usn-surface-2);
+  stroke: var(--usn-line);
+  stroke-width: 1.5;
+}
+.usn-ap-ring {
+  fill: none;
+  stroke: var(--usn-text-3);
+  stroke-width: 2;
+  opacity: .45;
+}
+.usn-ap-center {
+  fill: var(--usn-surface-3);
+}
+.usn-ap-art.is-on .usn-ap-ring {
+  stroke: var(--usn-accent);
+  opacity: 1;
+}
+.usn-ap-art.is-locating .usn-ap-ring {
+  stroke: var(--usn-accent);
+  animation: usn-ap-locate .9s ease-in-out infinite;
+}
+@keyframes usn-ap-locate {
+  0%, 100% { opacity: 1; stroke-width: 2.5; }
+  50% { opacity: .2; stroke-width: 1.2; }
+}
+.usn-link.is-sig-weak .usn-link-base {
+  stroke: var(--usn-warn-text);
+}
+.usn-byap-btn.is-active,
+.usn-view-seg button.is-active {
+  border-color: var(--usn-accent);
+  background: var(--usn-accent-soft);
+  color: var(--usn-accent-strong);
+}
+.usn-byap-btn[hidden] { display: none; }
+.usn-view-seg {
+  display: inline-flex;
+  gap: 2px;
+}
+.usn-topo.is-table {
+  height: auto !important;
+  min-height: 260px;
+  background-image: none;
+  overflow: auto;
+}
+.usn-table-wrap[hidden] { display: none; }
+.usn-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.usn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.usn-table th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--usn-line);
+  background: var(--usn-surface-2);
+  color: var(--usn-text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+.usn-th-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.usn-th-btn.is-sorted { color: var(--usn-accent-strong); }
+.usn-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--usn-line-2);
+  vertical-align: middle;
+}
+.usn-table tbody tr {
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+.usn-table tbody tr:hover { background: var(--usn-hover); }
+.usn-table tbody tr.is-selected { background: var(--usn-accent-soft); }
+.usn-table tbody tr.is-offline { opacity: .68; }
+.usn-tbl-dev {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.usn-tbl-dev span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.usn-tbl-dev b { color: var(--usn-heading); font-weight: 650; }
+.usn-tbl-dev small,
+.usn-tbl-sub {
+  display: block;
+  color: var(--usn-text-3);
+  font-size: 11px;
+}
+.usn-tbl-ic {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--usn-surface-2);
+  color: var(--usn-accent-strong);
+}
+.usn-sig-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--usn-surface-2);
+  color: var(--usn-text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.usn-sig-pill.is-good { background: var(--usn-ok-soft); color: var(--usn-ok-text); }
+.usn-sig-pill.is-fair { background: var(--usn-warn-soft); color: var(--usn-warn-text); }
+.usn-sig-pill.is-weak { background: var(--usn-crit-soft); color: var(--usn-crit-text); }
+.usn-exp { color: var(--usn-text-3); font-weight: 600; }
+.usn-tbl-acts { text-align: right; }
+.usn-tbl-acts .usn-lock { opacity: 1; position: static; }
+.usn-p-uacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--usn-line-2);
+}

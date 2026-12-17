@@ -39,12 +39,14 @@ def t(name, cond, detail=''):
 
 DEVICES = [
     {'mac': 'aa:bb:cc:11:22:01', 'ip': '192.168.1.20', 'name': 'Hallway AP', 'model': 'U6-Pro',
+     'version': '6.6.77', 'uptime': 86400, 'locating': False,
+     'radio_table_stats': [{'radio': 'na', 'channel': 36, 'cu_total': 14}],
      'type': 'uap', 'state': 1, 'num_sta': 2, 'vap_table': [{'essid': 'HomeWiFi'}, {'essid': 'IoT'}]},
 ]
 CLIENTS = [
     {'mac': '11:22:33:44:55:01', 'ip': '192.168.20.45', 'name': 'Living Room TV', 'hostname': 'lgtv',
      'oui': 'LG', 'is_wired': False, 'ap_mac': 'AA-BB-CC-11-22-01', 'essid': 'IoT', 'radio': 'na',
-     'channel': 36, 'signal': -55, 'last_seen': 1765936800},
+     'channel': 36, 'signal': -55, 'tx_rate': 866000, 'rx_rate': 780000, 'satisfaction': 99, 'last_seen': 1765936800},
 ]
 KNOWN = [
     {'mac': '99:88:77:66:55:44', 'last_ip': '192.168.1.99', 'name': 'Old Kindle', 'oui': 'Amazon',
@@ -97,6 +99,12 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                 else:
                     self.send_json(401, {'meta': {'rc': 'error', 'msg': 'api.err.Invalid'}})
                 return
+            if self.path.endswith('/cmd/devmgr') and body.get('cmd') in ('set-locate', 'unset-locate', 'restart'):
+                self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
+                return
+            if self.path.endswith('/cmd/stamgr') and body.get('cmd') == 'kick-sta':
+                self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
+                return
             self.send_json(404, {'error': 'not found'})
 
         def do_GET(self):
@@ -111,6 +119,9 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                     return
                 authed_local = 'TOKEN=tok123' in cookie
                 authed_key = (key_hdr == api_key)
+                if self.path == '/proxy/network/api/self/sites' and authed_local:
+                    self.send_json(200, {'data': [{'name': 'default', 'desc': 'Default Site'}]})
+                    return
                 if self.path.startswith('/proxy/network/integration/v1/'):
                     if not authed_key:
                         self.send_json(401, {'error': {'code': 401, 'message': 'Unauthorized'}})
@@ -171,8 +182,8 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
 
 # Pure unit tests first (do not require openssl)
 norm = unifi.normalize_classic(DEVICES, CLIENTS, KNOWN)
-t('normalizes AP mac and kind', norm['aa:bb:cc:11:22:01']['kind'] == 'ap' and norm['aa:bb:cc:11:22:01']['ssids'] == ['HomeWiFi', 'IoT'])
-t('normalizes wireless client parent and link', norm['11:22:33:44:55:01']['parent'] == 'aa:bb:cc:11:22:01' and norm['11:22:33:44:55:01']['link'] == 'wifi')
+t('normalizes AP mac, kind, radios and version', norm['aa:bb:cc:11:22:01']['kind'] == 'ap' and norm['aa:bb:cc:11:22:01']['ssids'] == ['HomeWiFi', 'IoT'] and norm['aa:bb:cc:11:22:01']['radios'][0]['band'] == '5G')
+t('normalizes wireless client parent, band, PHY rate and link', norm['11:22:33:44:55:01']['parent'] == 'aa:bb:cc:11:22:01' and norm['11:22:33:44:55:01']['link'] == 'wifi' and norm['11:22:33:44:55:01']['band'] == '5G' and norm['11:22:33:44:55:01']['tx_rate'] == 866000)
 t('marks historical rest/user as known_only', norm['99:88:77:66:55:44']['known_only'] is True and norm['99:88:77:66:55:44']['online'] is False)
 
 # Live HTTPS mock tests (skip if openssl is not available, e.g. minimal Windows)
@@ -201,6 +212,13 @@ if has_openssl:
 
     res_leg = unifi.fetch_topology({'enabled': True, 'url': leg_url, 'site': 'default', 'auth_mode': 'auto', 'username': 'ai', 'password': 'pw', 'api_key': '', 'verify_tls': False})
     t('Legacy controller auto-auth falls back to local login', res_leg['controller']['flavor'] == 'unifi-legacy' and res_leg['controller']['auth'] == 'local', res_leg)
+
+    uos_cfg = {'enabled': True, 'url': uos_url, 'site': 'default', 'auth_mode': 'local', 'username': 'ai', 'password': 'pw', 'api_key': '', 'verify_tls': False}
+    sites_res = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).fetch_sites(uos_cfg)
+    t('fetch_sites lists controller sites', sites_res and sites_res[0]['name'] == 'default', sites_res)
+    act_loc = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'locate', 'aa:bb:cc:11:22:01')
+    act_kick = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'reconnect', '11:22:33:44:55:01')
+    t('UniFi write commands locate + reconnect succeed', act_loc.get('meta', {}).get('rc') == 'ok' and act_kick.get('meta', {}).get('rc') == 'ok')
 
     uos.shutdown()
     leg.shutdown()

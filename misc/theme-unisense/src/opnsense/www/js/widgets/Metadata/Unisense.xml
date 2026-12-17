@@ -59,6 +59,7 @@
         <link>/ui/diagnostics/systemhealth</link>
         <endpoints>
             <endpoint>/api/unisense/internet/status</endpoint>
+            <endpoint>/api/unisense/networkmap/unifi</endpoint>
             <endpoint>/api/diagnostics/traffic/interface</endpoint>
             <endpoint>/api/diagnostics/system/system_resources</endpoint>
             <endpoint>/api/diagnostics/cpu_usage/stream</endpoint>
@@ -138,6 +139,9 @@
             <secInterfaces>Interfaces</secInterfaces>
             <secGateways>Gateways</secGateways>
             <secServices>Services</secServices>
+            <secWifi>Wi-Fi / Access Points (UniFi)</secWifi>
+            <wifi>Wi-Fi &amp; Access Points</wifi>
+            <clientsShort>clients</clientsShort>
             <about>About this firewall</about>
             <hostName>Name</hostName>
             <updates>Updates</updates>

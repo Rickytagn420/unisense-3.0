@@ -41,12 +41,15 @@ Plugin Changelog
 
 * Network Map: automatic LAN discovery and version detection for both new
   UniFi OS instances (:11443, :1443, :443) and legacy UniFi Network
-  controllers (:8443)
+  controllers (:8443), plus a live site picker
 * Network Map: dual authentication support (X-API-KEY for Classic and
   Integration API v1, plus local username/password session login)
-* Network Map: automatic mapping of UniFi access points, switches,
-  wired/Wi-Fi client links, SSIDs, channel/signal, switch ports, and
-  cross-VLAN topology resolution when Group by network is off
+* Network Map: UniFi AP saucer SVG with LED status/locate ring, Wi-Fi
+  band/signal/SSID badges on client cards, sortable Device Table view,
+  By-AP grouping across VLANs, and Locate LED / Restart AP / Reconnect
+  Wi-Fi client actions in the device panel
+* Dashboard: Wi-Fi & Access Points section in the UniSense Dashboard
+  card showing online APs, connected clients, SSIDs, and radios
 * Fork maintenance: updated installer, updater, badges, and documentation
   links to Rickytagn420/unisense-3.0
 

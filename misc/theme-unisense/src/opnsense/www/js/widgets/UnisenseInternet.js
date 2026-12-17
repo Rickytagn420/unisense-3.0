@@ -22,7 +22,7 @@ const LIB = 2;              /* the speedgraph.js interface this card needs */
 
 export default class UnisenseInternet extends BaseWidget {
     static get ALL() {
-        return ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'firewall'];
+        return ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'wifi', 'firewall'];
     }
 
     constructor(config) {
@@ -40,6 +40,7 @@ export default class UnisenseInternet extends BaseWidget {
         this.style = 'spikes';
         this.cpuGraph = null;
         this.cpuType = '';
+        this.unifiOk = false;
     }
 
     async getWidgetOptions() {
@@ -53,6 +54,7 @@ export default class UnisenseInternet extends BaseWidget {
                 options: [['internet', T('secInternet', 'Internet')], ['system', T('secSystem', 'System: CPU, memory, disk, temperatures')],
                     ['info', T('secInfo', 'About this firewall: versions, updates, clock')], ['interfaces', T('secInterfaces', 'Interfaces')],
                     ['gateways', T('secGateways', 'Gateways')], ['services', T('secServices', 'Services')],
+                    ['wifi', T('secWifi', 'Wi-Fi / Access Points (UniFi)')],
                     ['firewall', T('secFirewall', 'Firewall')]].map(([value, label]) => ({ value, label })),
                 default: UnisenseInternet.ALL.slice()
             },
@@ -75,7 +77,8 @@ export default class UnisenseInternet extends BaseWidget {
         this.sections = UnisenseInternet.pick(cfg, (this.config && this.config.widget) || {});
         this.style = cfg.graph || 'spikes';
         root.find('[data-usd-sec]').each((i, el) => {
-            el.hidden = this.sections.indexOf(el.getAttribute('data-usd-sec')) === -1;
+            const sec = el.getAttribute('data-usd-sec');
+            el.hidden = this.sections.indexOf(sec) === -1 || (sec === 'wifi' && !this.unifiOk);
         });
         if (this.graph && typeof this.graph.setStyle === 'function') {
             this.graph.setStyle(this.style);
@@ -189,6 +192,11 @@ export default class UnisenseInternet extends BaseWidget {
             <div class="usd-head"><span><i class="fa fa-gears" aria-hidden="true"></i>${T('services', 'Services')}</span>
                 <a class="usd-chip" href="/ui/core/service" data-usd="svc-count" hidden></a></div>
             <div class="usd-svcs" data-usd="svcs"></div>
+          </section>
+          <section class="usd-sec" data-usd-sec="wifi" hidden>
+            <div class="usd-head"><span><i class="fa fa-wifi" aria-hidden="true"></i>${T('wifi', 'Wi-Fi & Access Points')}</span>
+                <a class="usd-chip" href="/ui/unisense/networkmap" data-usd="wifi-count" hidden></a></div>
+            <div class="usd-list usd-gws" data-usd="wifi" role="list"></div>
           </section>
           <section class="usd-sec" data-usd-sec="firewall">
             <div class="usi-fw">
@@ -406,6 +414,9 @@ export default class UnisenseInternet extends BaseWidget {
         }
         if (this.has('services')) {
             jobs.push(this.svcTick(root));
+        }
+        if (this.has('wifi')) {
+            jobs.push(this.wifiTick(root));
         }
         if (this.has('firewall')) {
             jobs.push(this.mbufTick(root));
@@ -627,6 +638,36 @@ export default class UnisenseInternet extends BaseWidget {
             .text(stopped.length ? `${stopped.length} ${T('stopped', 'stopped')}` : `${rows.length} ${T('running', 'running')}`);
         box.html(rows.map((x) => `<a class="usd-svc ${x.running ? 'is-up' : 'is-down'}" href="/ui/core/service" title="${this.esc(x.description)} (${x.running ? T('running', 'running') : T('stopped', 'stopped')})">` +
             `<i class="usd-dot"></i>${this.esc(x.description || x.name)}</a>`).join('') || `<span class="usd-none">${T('noSvcs', 'No services')}</span>`);
+    }
+
+    async wifiTick(root) {
+        const T = (k, f) => this.t(k, f);
+        const sec = root.find('[data-usd-sec="wifi"]');
+        const d = await this.get('/api/unisense/networkmap/unifi');
+        if (!d || !d.enabled || !d.ok || !d.devices) {
+            this.unifiOk = false;
+            sec.prop('hidden', true);
+            return;
+        }
+        const devs = Object.values(d.devices);
+        const aps = devs.filter((x) => x && (x.kind === 'ap' || x.kind === 'switch'));
+        const wifiClients = devs.filter((x) => x && x.kind === 'client' && !x.known_only && x.link === 'wifi' && x.online).length;
+        this.unifiOk = true;
+        sec.prop('hidden', !this.has('wifi'));
+        const upAps = aps.filter((x) => x.online).length;
+        root.find('[data-usd="wifi-count"]').prop('hidden', !aps.length && !wifiClients)
+            .text(`${upAps} / ${aps.length} ${T('up_', 'up')} · ${wifiClients} ${T('clientsShort', 'clients')}`);
+        const list = root.find('[data-usd="wifi"]');
+        aps.sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || String(a.name || '').localeCompare(String(b.name || '')));
+        list.html(aps.map((ap) => {
+            const radios = Array.isArray(ap.radios) ? ap.radios.map((r) => [r.band, r.channel ? `ch ${r.channel}` : ''].filter(Boolean).join(' ')).join(' · ') : '';
+            const ssids = Array.isArray(ap.ssids) && ap.ssids.length ? ap.ssids.join(', ') : (ap.model || '');
+            return `<a class="usd-row usd-gw ${ap.online ? 'is-up' : 'is-down'}" role="listitem" href="/ui/unisense/networkmap">` +
+                `<i class="usd-dot"></i><span class="usd-name"><b>${this.esc(ap.name || ap.mac)}</b><small>${this.esc(ssids)}</small></span>` +
+                `<span class="usd-num"><b>${this.esc(ap.clients || 0)}</b><small>${T('clientsShort', 'clients')}</small></span>` +
+                `<span class="usd-num"><b>${this.esc(ap.ip || '–')}</b><small>${this.esc(radios || ap.model || '')}</small></span>` +
+                `<span class="usd-state">${this.esc(ap.online ? T('up_', 'up') : 'offline')}</span></a>`;
+        }).join('') || `<span class="usd-none">${T('noDevices', 'No access points')}</span>`);
     }
 
     async mbufTick(root) {

@@ -267,7 +267,11 @@
         panelMsg: '',
         rules: null,        // its profiles (Shield), null: not asked yet, false: not available
         unifi: null,        // UniFi OS / UniFi Network status + discovered devices
-        unifiCfg: null      // last loaded UniFi settings
+        unifiCfg: null,     // last loaded UniFi settings
+        viewMode: 'map',    // 'map' | 'table'
+        groupByAp: false,   // group topology by UniFi AP / Wired when UniFi is enabled
+        tableSort: { col: 'online', dir: 1 },
+        confirmRestart: null
     };
 
     try {
@@ -280,6 +284,12 @@
         }
         if (typeof pref.group === 'boolean') {
             S.group = pref.group;
+        }
+        if (pref.viewMode === 'table' || pref.viewMode === 'map') {
+            S.viewMode = pref.viewMode;
+        }
+        if (typeof pref.groupByAp === 'boolean') {
+            S.groupByAp = pref.groupByAp;
         }
         var view = JSON.parse(window.localStorage.getItem('unisense.netmap.view2') || 'null');
         if (view && isFinite(view.x) && isFinite(view.y) && isFinite(view.k) && view.k >= 0.3 && view.k <= 2) {
@@ -296,7 +306,10 @@
 
     function savePrefs() {
         try {
-            window.localStorage.setItem('unisense.netmap', JSON.stringify({ showOffline: S.showOffline, live: S.live, group: S.group, collapsed: S.collapsed }));
+            window.localStorage.setItem('unisense.netmap', JSON.stringify({
+                showOffline: S.showOffline, live: S.live, group: S.group,
+                viewMode: S.viewMode, groupByAp: S.groupByAp, collapsed: S.collapsed
+            }));
         } catch (e) { /* ignore */ }
     }
 
@@ -749,6 +762,11 @@
             '    <label class="usn-switch"><input type="checkbox" data-usn="live"> <span>' + esc(t('live', 'Live traffic')) + '</span></label>' +
             '    <label class="usn-switch" title="' + esc(t('groupHint', 'Off: one list, with each device\'s network on its card')) + '"><input type="checkbox" data-usn="group"> <span>' +
             esc(t('group', 'Group by network')) + '</span></label>' +
+            '    <button type="button" class="btn btn-default btn-sm usn-byap-btn" data-usn="byap" hidden title="Group devices by Access Point across VLANs"><i class="fa fa-tower-broadcast" aria-hidden="true"></i> <span>By AP</span></button>' +
+            '    <span class="usn-view-seg" role="group" aria-label="View">' +
+            '      <button type="button" class="btn btn-default btn-sm" data-usn-view="map" title="Topology map"><i class="fa fa-sitemap" aria-hidden="true"></i></button>' +
+            '      <button type="button" class="btn btn-default btn-sm" data-usn-view="table" title="Device table"><i class="fa fa-table-list" aria-hidden="true"></i></button>' +
+            '    </span>' +
             '    <button type="button" class="btn btn-default btn-sm usn-unifi-btn" data-usn="unifi" title="' + esc(t('unifi', 'UniFi OS / Network')) + '">' +
             '<i class="fa fa-wifi" aria-hidden="true"></i> <span>UniFi</span><span class="usn-unifi-dot" aria-hidden="true"></span></button>' +
             '    <button type="button" class="btn btn-default btn-sm" data-usn="refresh" title="' + esc(t('refresh', 'Refresh')) + '" aria-label="' + esc(t('refresh', 'Refresh')) + '"><i class="fa fa-arrows-rotate"></i></button>' +
@@ -758,6 +776,7 @@
             '<div class="usn-topo" data-usn="topo" tabindex="0" role="group" aria-label="' + esc(t('mapLabel', 'Network map: drag to move, scroll to zoom')) + '">' +
             '  <div class="usn-world" data-usn="world"><svg class="usn-wires" data-usn="wires" aria-hidden="true"></svg>' +
             '    <div class="usn-nodes" data-usn="map"></div></div>' +
+            '  <div class="usn-table-wrap" data-usn="table" hidden></div>' +
             '  <div class="usn-pop" data-usn="pop" role="dialog" hidden></div>' +
             '  <div class="usn-zoom" data-usn="zoom">' +
             '    <button type="button" data-usn-zoom="fit" title="' + esc(t('fit', 'Show everything')) + '" aria-label="' + esc(t('fit', 'Show everything')) + '"><i class="fa fa-crosshairs"></i></button>' +
@@ -788,8 +807,27 @@
         grp.checked = S.group;
         grp.addEventListener('change', function () {
             S.group = grp.checked;
+            if (S.group) {
+                S.groupByAp = false;
+            }
             savePrefs();
-            renderMap();
+            renderAll();
+        });
+        root.querySelector('[data-usn="byap"]').addEventListener('click', function () {
+            S.groupByAp = !S.groupByAp;
+            if (S.groupByAp) {
+                S.group = false;
+                grp.checked = false;
+            }
+            savePrefs();
+            renderAll();
+        });
+        root.querySelectorAll('[data-usn-view]').forEach(function (vb) {
+            vb.addEventListener('click', function () {
+                S.viewMode = vb.getAttribute('data-usn-view');
+                savePrefs();
+                renderAll();
+            });
         });
         var live = root.querySelector('[data-usn="live"]');
         live.checked = S.live;
@@ -1288,6 +1326,24 @@
                 (since ? new Date(since * 1000).toLocaleDateString() : '') + ': ↓ ' + fmtBytesLong((u.all || [])[0]) + '  ↑ ' + fmtBytesLong((u.all || [])[1]));
     }
 
+    function apSaucerSvg(d) {
+        var locating = !!(d.unifi && d.unifi.locating);
+        var cls = 'usn-ap-art' + (d.online ? ' is-on' : '') + (locating ? ' is-locating' : '');
+        return '<svg class="' + cls + '" viewBox="0 0 36 36" aria-hidden="true" focusable="false">' +
+            '<circle class="usn-ap-shell" cx="18" cy="18" r="15"/>' +
+            '<circle class="usn-ap-ring" cx="18" cy="18" r="9.5"/>' +
+            '<circle class="usn-ap-center" cx="18" cy="18" r="3.5"/>' +
+            '</svg>';
+    }
+
+    function wifiSigClass(sig) {
+        var n = +sig;
+        if (!n || !isFinite(n)) {
+            return '';
+        }
+        return n >= -60 ? 'good' : n >= -72 ? 'fair' : 'weak';
+    }
+
     function tile(d, up, pos, fold) {
         var k = iconKey(d);
         var blocked = !!S.blocked[d.mac];
@@ -1297,18 +1353,35 @@
             netName = ifc ? ifc.name : t('upstream', 'Other');
         }
         var metaParts = [netName, d.ips[0] || '', d.vendor || ''];
-        if (d.unifi && d.unifi.essid && !up) {
-            metaParts.push(d.unifi.essid);
+        if (d.unifi && d.unifi.kind === 'ap') {
+            if (d.unifi.clients) {
+                metaParts.push(d.unifi.clients + ' ' + (d.unifi.clients === 1 ? 'client' : 'clients'));
+            }
+            if (Array.isArray(d.unifi.ssids) && d.unifi.ssids.length) {
+                metaParts.push(d.unifi.ssids.slice(0, 2).join(', '));
+            }
+        } else if (d.unifi && d.unifi.link === 'wifi') {
+            if (d.unifi.band) {
+                metaParts.push(d.unifi.band);
+            }
+            if (d.unifi.signal) {
+                metaParts.push(d.unifi.signal + ' dBm');
+            }
+            if (d.unifi.essid && (!up || S.netOnCard)) {
+                metaParts.push(d.unifi.essid);
+            }
         } else if (d.unifi && d.unifi.sw_port) {
             metaParts.push('Port ' + d.unifi.sw_port);
         }
         var meta = metaParts.filter(Boolean).map(esc).join(' · ');
+        var useApSvg = !!(d.unifi && d.unifi.kind === 'ap' && k === 'ap');
+        var iconHtml = useApSvg ? apSaucerSvg(d) : '<i class="fa ' + ICONS[k] + '" aria-hidden="true"></i>';
         return '<div class="usn-tile' + (d.online ? '' : ' is-offline') + (blocked ? ' is-blocked' : '') +
             (d.mac in S.pending ? ' is-pending' : '') + (S.selected === d.mac ? ' is-selected' : '') + animClass(d.mac) +
             '" data-mac="' + esc(d.mac) + '" data-usn-up="' + esc(up || '') + '"' + (pos ? ' style="' + pos + '"' : '') +
             ' role="button" tabindex="0" aria-haspopup="dialog"' +
             ' title="' + esc(label(d)) + '">' +
-            '<span class="usn-tile-icon"><i class="fa ' + ICONS[k] + '" aria-hidden="true"></i></span>' +
+            '<span class="usn-tile-icon' + (useApSvg ? ' is-ap-svg' : '') + '">' + iconHtml + '</span>' +
             '<span class="usn-tile-text"><span class="usn-tile-name"><span class="usn-tile-label">' + esc(label(d)) + '</span>' +
             '<span class="usn-live-ind' + (d.online ? ' is-on' : '') + '" role="img" aria-label="' +
             esc(d.online ? t('online', 'Online') : t('offline', 'Offline')) + '">' +
@@ -1577,18 +1650,55 @@
             groups.push({ id: 'other', net: null, online: unassigned.length, total: unassigned.length,
                 kids: deviceNodes(sortDevices(unassigned.map(function (m) { return S.devices[m]; }))) });
         }
-        /* one list instead of groups: resolve parents across all networks (so APs/switches connect cross-VLAN) */
-        S.netOnCard = !S.group && groups.length > 1;
-        if (!S.group && groups.length > 1) {
+        /* Group by AP (across VLANs) when enabled and UniFi is active */
+        var unifiOn = !!(S.unifi && S.unifi.ok && S.unifi.enabled);
+        if (S.groupByAp && unifiOn) {
+            S.netOnCard = true;
             S.kids = {};
-            var allDevs = sortDevices(macs.map(function (m) { return S.devices[m]; }));
-            var flat = deviceNodes(allDevs);
-            var online = 0, total = 0;
-            groups.forEach(function (g) {
-                online += g.online;
-                total += g.total;
+            var allList = sortDevices(macs.map(function (m) { return S.devices[m]; }));
+            var rootNodes = deviceNodes(allList);
+            var apGroups = [];
+            var direct = [];
+            rootNodes.forEach(function (rn) {
+                var ik = iconKey(rn.d);
+                if (ik === 'ap' || ik === 'switch' || rn.kids.length) {
+                    var cnt = 1 + countAll(rn);
+                    var onCnt = (rn.d.online ? 1 : 0) + (S.kids[rn.d.mac] || []).filter(function (km) { return S.devices[km] && S.devices[km].online; }).length;
+                    apGroups.push({
+                        id: 'ap:' + rn.d.mac,
+                        net: { id: 'ap-' + rn.d.mac, name: label(rn.d), addr4: (rn.d.unifi && rn.d.unifi.ssids && rn.d.unifi.ssids.join(', ')) || rn.d.ips[0] || '' },
+                        online: onCnt, total: cnt, kids: [rn]
+                    });
+                } else {
+                    direct.push(rn);
+                }
             });
-            groups = [{ id: 'all', net: null, online: online, total: total, kids: flat, nets: groups }];
+            if (direct.length) {
+                apGroups.push({
+                    id: 'direct',
+                    net: { id: 'direct', name: 'Wired / Direct', addr4: '' },
+                    online: direct.filter(function (n) { return n.d.online; }).length,
+                    total: direct.length,
+                    kids: direct
+                });
+            }
+            if (apGroups.length) {
+                groups = apGroups;
+            }
+        } else {
+            /* one list instead of groups: resolve parents across all networks (so APs/switches connect cross-VLAN) */
+            S.netOnCard = !S.group && groups.length > 1;
+            if (!S.group && groups.length > 1) {
+                S.kids = {};
+                var allDevs = sortDevices(macs.map(function (m) { return S.devices[m]; }));
+                var flat = deviceNodes(allDevs);
+                var online = 0, total = 0;
+                groups.forEach(function (g) {
+                    online += g.online;
+                    total += g.total;
+                });
+                groups = [{ id: 'all', net: null, online: online, total: total, kids: flat, nets: groups }];
+            }
         }
         /* cables never cross: devices in the order of their sockets (ETH0 sits rightmost, so
            its cables take the top lanes), the rest after them in their own order */
@@ -2311,7 +2421,9 @@
         var color = mac ? cableColor(mac) : (inPort ? 'slate' : '');
         var blocked = mac && S.blocked[mac];
         var anim = mac ? animClass(mac) : '';
+        var sig = mac && c.d.unifi && c.d.unifi.link === 'wifi' ? wifiSigClass(c.d.unifi.signal) : '';
         var cls = ' is-' + (c.link || 'cable') + (blocked ? ' is-blocked is-cut' : '') +
+            (sig ? ' is-sig-' + sig : '') +
             (mac && !c.d.online ? ' is-off' : '') + (mac && S.selected === mac ? ' is-selected' : '') + (inPort ? ' is-port' : '') +
             (color ? ' has-color' : '') + anim;
         var pts = wirePoints(p, c);
@@ -2339,7 +2451,10 @@
         }
         return '<g class="usn-link' + cls + '" data-usn-wire="' + esc(key) + '"' + (inPort ? ' data-usn-port-of="' + esc(inPort.name) + '"' : '') +
             (mac ? ' data-usn-cable="' + esc(mac) + '"' : '') + (color ? ' style="--usn-cable:' + CABLE_COLORS[color] + '"' : '') + '>' + body +
-            (mac ? '<path class="usn-link-hit" d="' + d + '"><title>' + esc(label(c.d) + ' · ' + t('cableTip', 'click for its cable: colour, port, disconnect')) +
+            (mac ? '<path class="usn-link-hit" d="' + d + '"><title>' + esc(label(c.d) +
+                (c.d.unifi && c.d.unifi.essid ? ' · ' + c.d.unifi.essid : '') +
+                (c.d.unifi && c.d.unifi.signal ? ' (' + c.d.unifi.signal + ' dBm)' : '') +
+                ' · ' + t('cableTip', 'click for its cable: colour, port, disconnect')) +
                 '</title></path>' : '') + '</g>';
     }
 
@@ -2368,7 +2483,23 @@
         var wires = root.querySelector('[data-usn="wires"]');
         var world = root.querySelector('[data-usn="world"]');
         var box = root.querySelector('[data-usn="topo"]');
+        var tblWrap = root.querySelector('[data-usn="table"]');
         if (!map || !wires || !world || !box) {
+            return;
+        }
+        var isTbl = S.viewMode === 'table';
+        box.classList.toggle('is-table', isTbl);
+        world.hidden = isTbl;
+        if (tblWrap) {
+            tblWrap.hidden = !isTbl;
+        }
+        var zoomEl = root.querySelector('[data-usn="zoom"]');
+        if (zoomEl) {
+            zoomEl.hidden = isTbl;
+        }
+        if (isTbl) {
+            renderTableView(tblWrap);
+            updateRates();
             return;
         }
         if (S.failed) {
@@ -2673,17 +2804,141 @@
 
     function renderUnifiBtn() {
         var btn = root.querySelector('[data-usn="unifi"]');
-        if (!btn) {
+        var u = S.unifi;
+        var unifiOn = !!(u && u.enabled);
+        if (btn) {
+            btn.classList.remove('is-ok', 'is-warn');
+            if (unifiOn) {
+                btn.classList.add(u.ok && !u.stale ? 'is-ok' : 'is-warn');
+                var c = u.controller || {};
+                btn.title = (c.name || c.url || 'UniFi') + (u.error ? ' · ' + u.error : '');
+            } else {
+                btn.title = t('unifi', 'UniFi OS / Network');
+            }
+        }
+        var byAp = root.querySelector('[data-usn="byap"]');
+        if (byAp) {
+            byAp.hidden = !(u && u.ok && u.enabled);
+            byAp.classList.toggle('is-active', !!S.groupByAp);
+            byAp.setAttribute('aria-pressed', S.groupByAp ? 'true' : 'false');
+        }
+        root.querySelectorAll('[data-usn-view]').forEach(function (vb) {
+            var active = vb.getAttribute('data-usn-view') === S.viewMode;
+            vb.classList.toggle('is-active', active);
+            vb.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+    }
+
+    function fmtUptimeShort(sec) {
+        sec = +sec || 0;
+        if (sec <= 0) {
+            return '';
+        }
+        var d = Math.floor(sec / 86400);
+        var h = Math.floor((sec % 86400) / 3600);
+        var m = Math.floor((sec % 3600) / 60);
+        return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm';
+    }
+
+    function renderTableView(wrap) {
+        if (!wrap) {
             return;
         }
-        var u = S.unifi;
-        btn.classList.remove('is-ok', 'is-warn');
-        if (u && u.enabled) {
-            btn.classList.add(u.ok && !u.stale ? 'is-ok' : 'is-warn');
-            var c = u.controller || {};
-            btn.title = (c.name || c.url || 'UniFi') + (u.error ? ' · ' + u.error : '');
-        } else {
-            btn.title = t('unifi', 'UniFi OS / Network');
+        if (S.failed) {
+            setHtml(wrap, '<div class="alert alert-warning">' + esc(t('error', 'Could not load network data.')) + '</div>');
+            return;
+        }
+        var list = Object.keys(S.devices).filter(function (m) { return matches(S.devices[m]); }).map(function (m) { return S.devices[m]; });
+        var sortCol = S.tableSort.col;
+        var dir = S.tableSort.dir;
+        list.sort(function (a, b) {
+            var av, bv;
+            if (sortCol === 'name') {
+                av = label(a).toLowerCase();
+                bv = label(b).toLowerCase();
+                return av.localeCompare(bv) * dir;
+            }
+            if (sortCol === 'ip') {
+                return (ipSortKey(a.ips[0]) - ipSortKey(b.ips[0])) * dir;
+            }
+            if (sortCol === 'signal') {
+                av = (a.unifi && a.unifi.signal) ? +a.unifi.signal : -999;
+                bv = (b.unifi && b.unifi.signal) ? +b.unifi.signal : -999;
+                return (bv - av) * dir;
+            }
+            if (sortCol === 'usage') {
+                av = S.usage && S.usage[a.mac] ? ((S.usage[a.mac].day || [0, 0])[0] + (S.usage[a.mac].day || [0, 0])[1]) : 0;
+                bv = S.usage && S.usage[b.mac] ? ((S.usage[b.mac].day || [0, 0])[0] + (S.usage[b.mac].day || [0, 0])[1]) : 0;
+                return (bv - av) * dir;
+            }
+            if (a.online !== b.online) {
+                return (a.online ? -1 : 1) * dir;
+            }
+            return (ipSortKey(a.ips[0]) - ipSortKey(b.ips[0])) || label(a).localeCompare(label(b));
+        });
+        if (!list.length) {
+            setHtml(wrap, '<div class="usn-empty">' + esc(S.query ? t('noMatch', 'No devices match your search.') : t('noDevices', 'No devices found.')) + '</div>');
+            return;
+        }
+        var th = function (col, title) {
+            var active = sortCol === col;
+            var icon = active ? (dir > 0 ? ' <i class="fa fa-caret-down"></i>' : ' <i class="fa fa-caret-up"></i>') : '';
+            return '<th><button type="button" class="usn-th-btn' + (active ? ' is-sorted' : '') + '" data-usn-sort="' + col + '">' + esc(title) + icon + '</button></th>';
+        };
+        var rowsHtml = list.map(function (d) {
+            var k = iconKey(d);
+            var up = parentOf(d.mac);
+            var lt = linkType(d.mac, up && S.devices[up] ? up : '');
+            var net = S.interfaces.filter(function (i) { return i.id === d.ifid; })[0];
+            var u = d.unifi || {};
+            var sigCls = wifiSigClass(u.signal);
+            var connText = up && S.devices[up] ? label(S.devices[up]) : (u.kind === 'ap' ? (u.clients || 0) + ' clients' : (net ? net.name : 'Network'));
+            var subConn = [u.essid, u.band, u.tx_rate ? Math.round(u.tx_rate / 1000) + ' Mbps' : '', u.sw_port ? 'Port ' + u.sw_port : ''].filter(Boolean).join(' · ');
+            var day = S.usage && S.usage[d.mac] && S.usage[d.mac].day ? S.usage[d.mac].day : null;
+            var useText = day ? ('↓' + fmtBytesShort(day[0]) + ' ↑' + fmtBytesShort(day[1])) : '—';
+            var blocked = !!S.blocked[d.mac];
+            return '<tr class="' + (d.online ? '' : 'is-offline') + (blocked ? ' is-blocked' : '') + (S.selected === d.mac ? ' is-selected' : '') + '" data-mac="' + esc(d.mac) + '">' +
+                '<td><div class="usn-tbl-dev"><span class="usn-tbl-ic"><i class="fa ' + ICONS[k] + '" aria-hidden="true"></i></span>' +
+                '<span><b>' + esc(label(d)) + '</b><small>' + esc(d.vendor || d.hostname || d.mac) + '</small></span></div></td>' +
+                '<td><span class="usn-chip ' + (blocked ? 'usn-chip-crit' : d.online ? 'usn-chip-ok' : 'usn-chip-neutral') + '">' +
+                esc(blocked ? t('blocked', 'Blocked') : d.online ? t('online', 'Online') : t('offline', 'Offline')) + '</span>' +
+                (u.signal ? ' <span class="usn-sig-pill is-' + sigCls + '">' + esc(u.signal) + ' dBm</span>' : '') +
+                (u.satisfaction !== undefined && u.satisfaction !== null ? ' <small class="usn-exp">' + esc(u.satisfaction) + '%</small>' : '') + '</td>' +
+                '<td><span class="usn-chip usn-chip-neutral usn-chip-link is-' + lt + '">' + esc(connText) + '</span>' +
+                (subConn ? '<small class="usn-tbl-sub">' + esc(subConn) + '</small>' : '') + '</td>' +
+                '<td><code>' + esc(d.ips[0] || '—') + '</code><small class="usn-tbl-sub">' + esc(d.mac) + '</small></td>' +
+                '<td>' + esc(net ? net.name : (d.ifname || '—')) + '</td>' +
+                '<td><span class="usn-tile-rate"></span><small class="usn-tbl-sub">' + esc(useText) + '</small></td>' +
+                '<td class="usn-tbl-acts">' + lockButton(d, blocked) + '</td></tr>';
+        }).join('');
+        setHtml(wrap, '<table class="usn-table"><thead><tr>' +
+            th('name', 'Device') + th('online', 'Status') + '<th>Connection</th>' + th('ip', 'IP / MAC') +
+            '<th>Network</th>' + th('usage', 'Traffic / 24h') + '<th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table>');
+        if (!wrap.__usnBound) {
+            wrap.__usnBound = true;
+            wrap.addEventListener('click', function (e) {
+                var sb = e.target.closest ? e.target.closest('[data-usn-sort]') : null;
+                if (sb) {
+                    var col = sb.getAttribute('data-usn-sort');
+                    if (S.tableSort.col === col) {
+                        S.tableSort.dir = -S.tableSort.dir;
+                    } else {
+                        S.tableSort = { col: col, dir: 1 };
+                    }
+                    renderTableView(wrap);
+                    return;
+                }
+                var lk = e.target.closest ? e.target.closest('[data-usn-block]') : null;
+                if (lk) {
+                    e.stopPropagation();
+                    toggleBlock(lk.getAttribute('data-usn-block'));
+                    return;
+                }
+                var tr = e.target.closest ? e.target.closest('tr[data-mac]') : null;
+                if (tr) {
+                    openDevice(tr.getAttribute('data-mac'));
+                }
+            });
         }
     }
 
@@ -2799,6 +3054,7 @@
         }
         var same = S.selected === mac;
         S.selected = mac;
+        S.confirmRestart = null;
         S.panelTab = tab || (same ? S.panelTab : 'overview') || 'overview';
         S.panelMsg = '';
         if (!same) {
@@ -2861,7 +3117,28 @@
                     esc(t('viaNetwork', 'Directly to') + ' ' + (net ? net.name : t('network', 'the network')))],
                 [t('port', 'Firewall port'), portText(mac)],
                 [t('throughThis', 'Through this'), (S.kids[mac] || []).length ? String(countUnder(mac)) + ' ' + esc(t('devices', 'devices').toLowerCase()) : '&mdash;']
-            ].concat(unifiOverviewRows(d)));
+            ].concat(unifiOverviewRows(d))) + unifiPanelActions(d);
+    }
+
+    function unifiPanelActions(d) {
+        var u = d.unifi;
+        if (!u || !(S.unifi && S.unifi.ok && S.unifi.enabled)) {
+            return '';
+        }
+        var btns = [];
+        if (u.kind === 'ap') {
+            var loc = !!u.locating;
+            btns.push('<button type="button" class="btn btn-default btn-sm' + (loc ? ' btn-primary' : '') + '" data-usn-uact="' +
+                (loc ? 'unlocate' : 'locate') + '" data-usn-umac="' + esc(d.mac) + '"><i class="fa fa-lightbulb"></i> ' +
+                (loc ? 'Stop locating' : 'Locate LED') + '</button>');
+            var confirming = S.confirmRestart === d.mac;
+            btns.push('<button type="button" class="btn btn-default btn-sm' + (confirming ? ' btn-danger' : '') + '" data-usn-uact="restart" data-usn-umac="' + esc(d.mac) + '">' +
+                '<i class="fa fa-power-off"></i> ' + (confirming ? 'Click again to restart' : 'Restart AP') + '</button>');
+        } else if (u.kind === 'client' && u.link === 'wifi' && u.online) {
+            btns.push('<button type="button" class="btn btn-default btn-sm" data-usn-uact="reconnect" data-usn-umac="' + esc(d.mac) + '">' +
+                '<i class="fa fa-arrows-rotate"></i> Reconnect Wi-Fi</button>');
+        }
+        return btns.length ? '<div class="usn-p-uacts">' + btns.join('') + '</div>' : '';
     }
 
     function unifiOverviewRows(d) {
@@ -2871,14 +3148,32 @@
         }
         var out = [];
         if (u.model) {
-            out.push(['UniFi model', esc(u.model)]);
+            out.push(['UniFi model', esc(u.model) + (u.version ? ' <small>' + esc(u.version) + '</small>' : '')]);
+        }
+        if (u.uptime) {
+            out.push(['AP uptime', esc(fmtUptimeShort(u.uptime))]);
+        }
+        if (Array.isArray(u.radios) && u.radios.length) {
+            var rStr = u.radios.map(function (r) {
+                return [r.band, r.channel ? 'ch ' + r.channel : '', r.cu !== undefined && r.cu !== null ? r.cu + '% util' : ''].filter(Boolean).join(' ');
+            }).join(' · ');
+            out.push(['Radios', esc(rStr)]);
         }
         if (Array.isArray(u.ssids) && u.ssids.length) {
             out.push(['Wi-Fi SSIDs', esc(u.ssids.join(', '))]);
         }
         if (u.essid) {
-            var wifiInfo = esc(u.essid) + (u.channel ? ' · ch ' + esc(u.channel) : '') + (u.signal ? ' · ' + esc(u.signal) + ' dBm' : '');
+            var wifiInfo = esc(u.essid) + (u.band ? ' · ' + esc(u.band) : '') +
+                (u.channel ? ' · ch ' + esc(u.channel) : '') + (u.signal ? ' · ' + esc(u.signal) + ' dBm' : '');
             out.push(['Wi-Fi network', wifiInfo]);
+        }
+        if (u.tx_rate || u.rx_rate) {
+            var phy = [u.tx_rate ? 'TX ' + Math.round(u.tx_rate / 1000) + ' Mbps' : '',
+                u.rx_rate ? 'RX ' + Math.round(u.rx_rate / 1000) + ' Mbps' : ''].filter(Boolean).join(' · ');
+            out.push(['PHY rate', esc(phy)]);
+        }
+        if (u.satisfaction !== undefined && u.satisfaction !== null && u.satisfaction >= 0) {
+            out.push(['Wi-Fi experience', esc(u.satisfaction) + '%']);
         }
         if (u.sw_port) {
             out.push(['Switch port', 'Port ' + esc(u.sw_port)]);
@@ -3161,6 +3456,33 @@
                         }
                     });
                 }
+                return;
+            }
+            var uact = e.target.closest ? e.target.closest('[data-usn-uact]') : null;
+            if (uact) {
+                var actName = uact.getAttribute('data-usn-uact');
+                var umac = uact.getAttribute('data-usn-umac');
+                if (actName === 'restart' && S.confirmRestart !== umac) {
+                    S.confirmRestart = umac;
+                    renderPanel(true);
+                    return;
+                }
+                S.confirmRestart = null;
+                uact.disabled = true;
+                postJson('/api/unisense/networkmap/unifi_action', { action: actName, mac: umac }).then(function (res) {
+                    uact.disabled = false;
+                    if (res && res.ok) {
+                        if (S.devices[umac] && S.devices[umac].unifi && (actName === 'locate' || actName === 'unlocate')) {
+                            S.devices[umac].unifi.locating = (actName === 'locate');
+                        }
+                        toast(actName === 'reconnect' ? 'Wi-Fi client reconnected.' :
+                            actName === 'restart' ? 'Access point restart requested.' :
+                            actName === 'locate' ? 'AP LED locate started.' : 'AP LED locate stopped.', 'info');
+                        renderAll();
+                    } else {
+                        toast((res && res.error) || 'UniFi action failed.', 'error');
+                    }
+                });
                 return;
             }
             var b = e.target.closest ? e.target.closest('[data-usn-tab], [data-usn-act], [data-usn-goto], .usn-icon-opt') : null;
@@ -3466,7 +3788,12 @@
             '  </div>' +
             '  <div class="usn-grid-2">' +
             '    <div class="form-group"><label for="usn-u-site">Site</label>' +
-            '      <input id="usn-u-site" type="text" class="form-control" value="' + esc(cfg.site || 'default') + '"></div>' +
+            '      <div class="usn-url-row">' +
+            '        <input id="usn-u-site" type="text" class="form-control" value="' + esc(cfg.site || 'default') + '">' +
+            '        <button type="button" class="btn btn-default btn-sm" data-usn-umodal="sites" title="Fetch sites from controller">Sites</button>' +
+            '      </div>' +
+            '      <div class="usn-found-list" data-usn-umodal="sites-list" hidden></div>' +
+            '    </div>' +
             '    <div class="form-group"><label for="usn-u-auth">Authentication</label>' +
             '      <select id="usn-u-auth" class="form-control">' +
             '        <option value="auto"' + (cfg.auth_mode === 'auto' ? ' selected' : '') + '>Auto (API key, then local)</option>' +
@@ -3529,6 +3856,11 @@
                 el.querySelector('#usn-u-url').value = pick.getAttribute('data-usn-pick-url');
                 return;
             }
+            var pickSite = e.target.closest ? e.target.closest('[data-usn-pick-site]') : null;
+            if (pickSite) {
+                el.querySelector('#usn-u-site').value = pickSite.getAttribute('data-usn-pick-site');
+                return;
+            }
             var b = e.target.closest ? e.target.closest('[data-usn-umodal]') : null;
             if (!b) {
                 return;
@@ -3570,6 +3902,25 @@
                         var extra = [c.name, c.hardware, c.version ? 'v' + c.version : ''].filter(Boolean).join(' · ');
                         return '<button type="button" class="usn-found-item" data-usn-pick-url="' + esc(c.url) + '">' +
                             '<b>' + esc(c.url) + '</b><span>' + esc(kind + (extra ? ' · ' + extra : '')) + '</span></button>';
+                    }).join('');
+                });
+            } else if (act === 'sites') {
+                var sbox = el.querySelector('[data-usn-umodal="sites-list"]');
+                b.disabled = true;
+                setMsg('Loading UniFi sites...', false);
+                postJson('/api/unisense/networkmap/unifi_sites', { unifi: readUnifiForm(el) }).then(function (res) {
+                    b.disabled = false;
+                    var slist = (res && Array.isArray(res.sites)) ? res.sites : [];
+                    if (!slist.length) {
+                        sbox.hidden = true;
+                        setMsg((res && res.error) || 'No sites returned by controller.', false);
+                        return;
+                    }
+                    setMsg('Select a site below.', true);
+                    sbox.hidden = false;
+                    sbox.innerHTML = slist.map(function (s) {
+                        return '<button type="button" class="usn-found-item" data-usn-pick-site="' + esc(s.name) + '">' +
+                            '<b>' + esc(s.desc || s.name) + '</b><span>' + esc(s.name) + '</span></button>';
                     }).join('');
                 });
             } else if (act === 'test') {

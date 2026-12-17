@@ -487,6 +487,90 @@ class UniFiClient:
             raise RuntimeError(f'Invalid JSON from {path}')
         return data
 
+    def _post_json(self, path, payload, headers=None, use_opener=True):
+        hdrs = dict(headers or {})
+        if self.csrf:
+            hdrs.setdefault('X-CSRF-Token', self.csrf)
+        st, hdr_out, raw = http_raw(
+            f'{self.base}{path}', method='POST', headers=hdrs, body=payload,
+            timeout=8, verify_tls=self.verify_tls, opener=self.opener if use_opener else None,
+        )
+        for k, v in hdr_out.items():
+            if k.lower() in ('x-csrf-token', 'x-updated-csrf-token') and v:
+                self.csrf = v
+        if st in (401, 403):
+            raise PermissionError(f'HTTP {st}')
+        if st == 404:
+            raise FileNotFoundError(f'HTTP 404: {path}')
+        if st >= 400:
+            parsed = parse_json(raw)
+            msg = (parsed.get('meta') or {}).get('msg') if isinstance(parsed, dict) else raw
+            raise RuntimeError(f'HTTP {st}: {str(msg or raw)[:120]}')
+        return parse_json(raw) or {}
+
+    def _ensure_local_session(self, username, password):
+        if not self._load_cookies(username):
+            self._login(username, password)
+
+    def fetch_sites(self, cfg):
+        mode = (cfg.get('auth_mode') or 'auto').lower()
+        has_key = bool(cfg.get('api_key'))
+        has_local = bool(cfg.get('username') and cfg.get('password'))
+        if mode in ('auto', 'api_key') and has_key:
+            hdrs = {'X-API-KEY': cfg['api_key']}
+            try:
+                doc = self._get_json(f'{self.prefix}/api/self/sites', headers=hdrs, use_opener=False)
+                return [{'name': str(s.get('name') or ''), 'desc': str(s.get('desc') or s.get('name') or '')}
+                        for s in (doc.get('data') or []) if s.get('name')]
+            except Exception:
+                try:
+                    doc = self._get_json(f'{self.prefix}/integration/v1/sites', headers=hdrs, use_opener=False)
+                    return [{'name': str(s.get('internalReference') or s.get('name') or ''),
+                             'desc': str(s.get('name') or s.get('internalReference') or '')}
+                            for s in (doc.get('data') or []) if s.get('internalReference') or s.get('name')]
+                except Exception:
+                    if mode == 'api_key':
+                        raise
+        if mode in ('auto', 'local') and has_local:
+            self._ensure_local_session(cfg['username'], cfg['password'])
+            try:
+                doc = self._get_json(f'{self.prefix}/api/self/sites')
+            except PermissionError:
+                self._login(cfg['username'], cfg['password'])
+                doc = self._get_json(f'{self.prefix}/api/self/sites')
+            return [{'name': str(s.get('name') or ''), 'desc': str(s.get('desc') or s.get('name') or '')}
+                    for s in (doc.get('data') or []) if s.get('name')]
+        raise ValueError('Configure an API key or a local UniFi username and password')
+
+    def run_command(self, cfg, cmd_name, mac):
+        endpoints = {
+            'locate': ('devmgr', {'cmd': 'set-locate', 'mac': mac}),
+            'unlocate': ('devmgr', {'cmd': 'unset-locate', 'mac': mac}),
+            'restart': ('devmgr', {'cmd': 'restart', 'mac': mac}),
+            'reconnect': ('stamgr', {'cmd': 'kick-sta', 'mac': mac}),
+        }
+        if cmd_name not in endpoints:
+            raise ValueError(f'Unsupported UniFi action: {cmd_name}')
+        mgr, payload = endpoints[cmd_name]
+        path = f'{self.prefix}/api/s/{self.site}/cmd/{mgr}'
+        mode = (cfg.get('auth_mode') or 'auto').lower()
+        has_key = bool(cfg.get('api_key'))
+        has_local = bool(cfg.get('username') and cfg.get('password'))
+        if mode in ('auto', 'api_key') and has_key:
+            try:
+                return self._post_json(path, payload, headers={'X-API-KEY': cfg['api_key']}, use_opener=False)
+            except (PermissionError, FileNotFoundError):
+                if mode == 'api_key' or not has_local:
+                    raise
+        if mode in ('auto', 'local') and has_local:
+            self._ensure_local_session(cfg['username'], cfg['password'])
+            try:
+                return self._post_json(path, payload)
+            except PermissionError:
+                self._login(cfg['username'], cfg['password'])
+                return self._post_json(path, payload)
+        raise ValueError('Configure an API key or a local UniFi username and password')
+
     def fetch_classic_with_local(self, username, password):
         if not self._load_cookies(username):
             self._login(username, password)
@@ -561,6 +645,17 @@ def _infra_kind(dtype):
     return ''
 
 
+def _radio_band(radio):
+    r = str(radio or '').lower()
+    if r in ('ng', 'b', 'g', 'n', '2g', '2.4g'):
+        return '2.4G'
+    if r in ('na', 'a', 'ac', 'ax', '5g'):
+        return '5G'
+    if r in ('6e', '6g', 'be'):
+        return '6G'
+    return ''
+
+
 def normalize_classic(raw_devices, raw_clients, raw_known):
     """Normalize UniFi Classic API stat/device + stat/sta + rest/user into {mac: device}."""
     out_devs = {}
@@ -578,6 +673,14 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             essid = str((vap or {}).get('essid') or '').strip()
             if essid and essid not in ssids:
                 ssids.append(essid)
+        radios = []
+        for r in d.get('radio_table_stats') or d.get('radio_table') or []:
+            if not isinstance(r, dict):
+                continue
+            band = _radio_band(r.get('radio'))
+            ch = r.get('channel')
+            if band or ch:
+                radios.append({'band': band, 'channel': ch, 'cu': r.get('cu_total')})
         name = str(d.get('name') or '').strip()
         model = str(d.get('model') or '').strip()
         out_devs[mac] = {
@@ -587,6 +690,11 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'hostname': model,
             'vendor': 'Ubiquiti',
             'model': model,
+            'version': str(d.get('version') or ''),
+            'uptime': int(d.get('uptime') or 0),
+            'locating': bool(d.get('locating')),
+            'satisfaction': d.get('satisfaction'),
+            'radios': radios,
             'kind': kind,
             'online': int(d.get('state') or 0) == 1,
             'parent': up_mac if up_mac and up_mac != mac else '',
@@ -618,8 +726,12 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'link': 'cable' if wired else 'wifi',
             'essid': str(c.get('essid') or ''),
             'radio': str(c.get('radio') or ''),
+            'band': _radio_band(c.get('radio')),
             'channel': c.get('channel'),
             'signal': c.get('signal'),
+            'tx_rate': int(c.get('tx_rate') or 0),
+            'rx_rate': int(c.get('rx_rate') or 0),
+            'satisfaction': c.get('satisfaction'),
             'sw_port': c.get('sw_port'),
             'last_seen': int(c.get('last_seen') or 0),
             'known_only': False,
@@ -814,6 +926,36 @@ def cmd_discover():
     return out({'ok': True, 'controllers': controllers})
 
 
+def cmd_sites():
+    cfg = settings()
+    try:
+        ctrl = resolve_controller(cfg)
+        sites = UniFiClient(ctrl, cfg).fetch_sites(cfg)
+        return out({'ok': True, 'sites': sites})
+    except Exception as e:
+        return out({'ok': False, 'sites': [], 'error': str(e)[:200]})
+
+
+def cmd_action(cmd_name, raw_mac):
+    mac = norm_mac(raw_mac)
+    if not mac:
+        return out({'ok': False, 'error': 'Invalid MAC address'})
+    cfg = settings()
+    if not cfg['enabled']:
+        return out({'ok': False, 'error': 'UniFi integration is not enabled'})
+    try:
+        ctrl = resolve_controller(cfg)
+        UniFiClient(ctrl, cfg).run_command(cfg, cmd_name, mac)
+        if cmd_name in ('locate', 'unlocate'):
+            cached = read_json(DATA_CACHE)
+            if isinstance(cached.get('devices'), dict) and mac in cached['devices']:
+                cached['devices'][mac]['locating'] = (cmd_name == 'locate')
+                write_json(DATA_CACHE, cached, mode=0o644)
+        return out({'ok': True, 'action': cmd_name, 'mac': mac})
+    except Exception as e:
+        return out({'ok': False, 'error': str(e)[:200]})
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'sync'
     if cmd == 'sync':
@@ -822,6 +964,10 @@ def main():
         return cmd_test()
     if cmd == 'discover':
         return cmd_discover()
+    if cmd == 'sites':
+        return cmd_sites()
+    if cmd == 'action' and len(sys.argv) >= 4:
+        return cmd_action(sys.argv[2], sys.argv[3])
     return out({'ok': False, 'error': f'unknown command: {cmd}'})
 
 

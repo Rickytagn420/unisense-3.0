@@ -600,9 +600,10 @@ Issues and pull requests are welcome. For visual bugs, please include the OPNsen
 ## Changelog
 
 ### 1.23.0 — UniFi OS & UniFi Network Integration
-- **Auto-discovery & flavor detection:** Added LAN scanning (ARP, DHCP leases, and Ubiquiti UDP `10001`) across ports `11443`, `1443`, `443`, and `8443` with automatic fingerprinting for both **UniFi OS** (`/api/system`, `/proxy/network/*`) and **legacy UniFi Network** (`/status`, `/api/s/{site}/*`).
+- **Auto-discovery & flavor detection:** Added LAN scanning (ARP, DHCP leases, and Ubiquiti UDP `10001`) across ports `11443`, `1443`, `443`, and `8443` with automatic fingerprinting for both **UniFi OS** (`/api/system`, `/proxy/network/*`) and **legacy UniFi Network** (`/status`, `/api/s/{site}/*`), plus a live **Sites** picker.
 - **Dual authentication:** Added support for both **API keys** (`X-API-KEY`, Classic API and Integration API v1) and **local account** username/password session login (`CookieJar` + CSRF token), with credentials kept server-side in OPNsense's config.
-- **Automatic network mapping:** Added `unifi.py`, new `NetworkmapController` API endpoints, and a **UniFi** settings modal in the Network Map toolbar to automatically map UniFi APs, switches, wired/Wi-Fi links, SSIDs, channel/signal, switch ports, and cross-VLAN parent links (with **Group by network** off), while keeping manual UniSense overrides higher priority.
+- **UniFi-style Network Map visuals & views:** Added a custom UniFi AP saucer SVG with LED status/locate ring, Wi-Fi band/signal (`dBm`)/SSID details on tiles and wire tooltips, a sortable **Device Table** view toggle (`Map | Table`), **By AP** grouping across VLANs, and cross-VLAN topology resolution when **Group by network** is off.
+- **Device actions & Dashboard Wi-Fi:** Added **Locate LED**, **Restart AP**, and **Reconnect Wi-Fi** controls in the device Overview panel, and a **Wi-Fi & Access Points** section in the **UniSense Dashboard** widget.
 - **Fork & CI updates:** Pointed installer, updater, package metadata, badges, and test fixtures to `Rickytagn420/unisense-3.0`, and added `tests/test-unifi.py` to CI.
 - **Includes upstream 1.22.1:** Cleaner UniFi OS–style sidebar line icons without coloured boxes, no sub-page icons, and updated screenshots.
 
