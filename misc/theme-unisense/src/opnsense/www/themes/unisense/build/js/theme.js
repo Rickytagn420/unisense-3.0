@@ -20,7 +20,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.20.1';   /* stamped from VERSION by scripts/build.mjs */
+    var VERSION = '1.21.0';   /* stamped from VERSION by scripts/build.mjs */
     var REPO_URL = 'https://github.com/ox1d3x3/unisense';
     var MODE_KEY = 'unisense.mode';
     var MENU_KEY = 'unisense.menu';     /* 'expanded': every menu section stays open */
@@ -1512,6 +1512,97 @@
         };
     })();
 
+    /* ------------------------------------- collapsed rail: forgiving fly-outs */
+    /*
+     * Core opens a section's fly-out the moment the pointer touches its icon,
+     * and closes everything the moment it leaves the menu. On the way from an
+     * icon to its fly-out the pointer often brushes the next icon (which swaps
+     * the fly-out) or overshoots an edge (which closes it). Two fixes, both
+     * before core's own handlers see the events (capture phase):
+     *  - aiming: while the pointer heads for the open fly-out, crossing other
+     *    icons does nothing; resting on one for 200 ms opens it as usual;
+     *  - leaving: 350 ms of grace to come back before the menu closes.
+     */
+    function mountRailAim() {
+        var nav = document.getElementById('navigation');
+        var menu = document.getElementById('mainmenu');
+        var $ = window.jQuery;
+        if (!nav || !menu || !$) {
+            return;
+        }
+        var trail = [];
+        var swap = null;
+        var leave = null;
+        var rail = function () { return nav.classList.contains('col-sidebar-left'); };
+        var item = function (node) {
+            return node && node.closest ? node.closest('#mainmenu > div > a.list-group-item') : null;
+        };
+        document.addEventListener('mousemove', function (e) {
+            trail.push([e.clientX, e.clientY, e.timeStamp]);
+            if (trail.length > 6) {
+                trail.shift();
+            }
+        }, { passive: true });
+
+        /* is the pointer moving into the triangle from where it was to the fly-out's
+           left edge? (mouseover comes before its mousemove: the event's own point
+           is the newest; points older than 300 ms say nothing about the direction) */
+        function aiming(fly, e) {
+            var pts = trail.filter(function (p) { return e.timeStamp - p[2] < 300; });
+            pts.push([e.clientX, e.clientY]);
+            if (pts.length < 2) {
+                return false;
+            }
+            var r = fly.getBoundingClientRect();
+            var a = pts[0];
+            var b = pts[pts.length - 1];
+            var dx = b[0] - a[0];
+            if (dx <= 0 || b[0] > r.left + 4) {
+                return false;
+            }
+            var slope = (b[1] - a[1]) / dx;
+            var up = (r.top - 24 - a[1]) / Math.max(1, r.left - a[0]);
+            var down = (r.bottom + 24 - a[1]) / Math.max(1, r.left - a[0]);
+            return slope >= up && slope <= down;
+        }
+
+        menu.addEventListener('mouseover', function (e) {
+            clearTimeout(leave);
+            if (!rail()) {
+                return;
+            }
+            var a = item(e.target);
+            if (!a || a.contains(e.relatedTarget)) {
+                return;
+            }
+            var fly = menu.querySelector(':scope > div > div.collapse.in');
+            if (!fly || fly.previousElementSibling === a || !aiming(fly, e)) {
+                return;
+            }
+            e.stopPropagation();
+            clearTimeout(swap);
+            swap = setTimeout(function () {
+                if (a.matches(':hover')) {
+                    $(a).trigger('mouseenter');
+                }
+            }, 200);
+        }, true);
+
+        nav.addEventListener('mouseout', function (e) {
+            if (!rail() || !menu.contains(e.target) || menu.contains(e.relatedTarget)) {
+                return;
+            }
+            e.stopPropagation();
+            clearTimeout(leave);
+            leave = setTimeout(function () {
+                if (!menu.matches(':hover')) {
+                    $(menu).trigger('mouseleave');
+                    $('#navigation.col-sidebar-left').css('width', '70px');
+                }
+            }, 350);
+        }, true);
+    }
+
     function mountUpdater() {
         if (!document.querySelector('.page-head') || document.body.classList.contains('page-login')) {
             return;
@@ -2007,6 +2098,9 @@
         try {
             mountUpdater();
         } catch (e) { /* never in the way */ }
+        try {
+            mountRailAim();
+        } catch (e) { /* core's behaviour stays */ }
     }
 
     /* the dashboard grid settles while widgets load: animate only afterwards */

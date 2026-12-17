@@ -292,12 +292,52 @@ def main():
                 return { nav: lum(nav), tiles: tiles.length, grad: tiles.every(t => t.backgroundImage.includes('gradient') && t.borderRadius === '7px'),
                          colours: new Set(tiles.map(t => t.backgroundImage)).size, act: act && getComputedStyle(act).backgroundColor,
                          accent: getComputedStyle(document.documentElement).getPropertyValue('--us-accent').trim(),
-                         logo: document.querySelector('img.brand-logo').getAttribute('src') }; })()""")
+                         logo: document.querySelector('img.brand-logo').getAttribute('src'),
+                         icons: [...document.querySelectorAll('#mainmenu > div > a[href="#Lobby"] > .__iconspacer, #mainmenu > div > a[href="#Firewall"] > .__iconspacer')]
+                             .map(i => (getComputedStyle(i, '::after').maskImage || getComputedStyle(i, '::after').webkitMaskImage || '').replace(/^url\\("?|"?\\)$/g, '')) }; })()""")
+            got = [pg.evaluate("(u) => new Promise((ok) => { const i = new Image(); i.onload = () => ok('svg ' + i.naturalWidth); i.onerror = () => ok('broken'); i.src = u; })", u)
+                   for u in sb['icons'] if u.startswith('http')]
+            check(len(got) == 2 and all(g.startswith('svg ') and g != 'svg 0' for g in got), f"{scheme}: the section icons load (line icons in the theme's own files) {sb['icons']} {got}")
             check((sb['nav'] > 200) == light and sb['tiles'] >= 8 and sb['grad'] and sb['colours'] >= 8 and sb['act']
                   and sb['logo'].endswith('default-logo-light.svg' if light else 'default-logo.svg'),
                   f"{scheme}: {'a light' if light else 'a graphite'} sidebar, a coloured tile per section, the page an accent pill, the logo to match {sb}")
             check(not errs, 'no console errors: ' + '; '.join(errs))
             ctx.close()
+
+        print('collapsed rail: forgiving fly-outs')
+        ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_timeout(1000)
+        pg.click('.toggle-sidebar'); pg.wait_for_timeout(700)
+        sysb = pg.locator('#mainmenu > div > a[href="#System"]').bounding_box()
+        pg.mouse.move(sysb['x'] + 29, sysb['y'] + 29, steps=4); pg.wait_for_timeout(400)
+        fly = pg.locator('#mainmenu > div > a[href="#System"] + div.collapse.in')
+        last = fly.locator(':scope > a.list-group-item').last
+        lb = last.bounding_box()
+        crossed = pg.locator('#mainmenu > div > a[href="#Interfaces"]').bounding_box()
+        # a straight diagonal from the icon to the last entry, over the Interfaces and Firewall icons
+        pg.mouse.move(lb['x'] + 30, lb['y'] + lb['height'] / 2, steps=14)
+        still = fly.count() == 1 and pg.locator('#mainmenu > div > a[href="#Interfaces"] + div.collapse.in').count() == 0
+        check(still and lb['y'] > crossed['y'], 'heading for the fly-out, crossing other icons does not swap it')
+        last_href = last.get_attribute('href')
+        pg.mouse.move(lb['x'] + 30, lb['y'] + lb['height'] / 2 + 1)
+        check(last.is_visible() and last_href, f'its last entry can be reached ({last_href})')
+        # resting on another icon still opens it
+        fwb = pg.locator('#mainmenu > div > a[href="#Firewall"]').bounding_box()
+        pg.mouse.move(fwb['x'] + 29, fwb['y'] + 29, steps=3); pg.wait_for_timeout(500)
+        check(pg.locator('#mainmenu > div > a[href="#Firewall"] + div.collapse.in').count() == 1, 'resting on another icon opens its fly-out')
+        # a short overshoot past the edge is forgiven; a real leave closes
+        ffly = pg.locator('#mainmenu > div > a[href="#Firewall"] + div.collapse.in')
+        fb = ffly.bounding_box()
+        pg.mouse.move(fb['x'] + fb['width'] / 2, fb['y'] + 10, steps=6)
+        pg.mouse.move(fb['x'] + fb['width'] + 30, fb['y'] + 10); pg.wait_for_timeout(120)
+        pg.mouse.move(fb['x'] + fb['width'] - 20, fb['y'] + 10); pg.wait_for_timeout(500)
+        check(ffly.count() == 1, 'a short overshoot past the edge keeps the fly-out open')
+        pg.mouse.move(900, 600); pg.wait_for_timeout(700)
+        check(pg.locator('#mainmenu > div > div.collapse.in').count() == 0, 'leaving for real closes it')
+        pg.click('.toggle-sidebar'); pg.wait_for_timeout(300)
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
 
         print('keep all menu sections open')
         ctx = b.new_context(viewport={'width': 1440, 'height': 900})

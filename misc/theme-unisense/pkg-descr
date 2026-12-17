@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.21
+
+* Sidebar: the collapsed sidebar's hover menus no longer close or swap on the
+  way to them; UniFi OS-style section icons; smoother motion
+* Traffic Map: dashed lines starting from a small router at home
+
 1.20.1
 
 * Traffic Map: dotted connection lines

@@ -485,7 +485,7 @@
         probe.style.display = 'none';
         root.appendChild(probe);
         var out = {};
-        [['dl', '--utm-accent'], ['ul', '--utm-ok'], ['home', '--utm-ok']].forEach(function (p) {
+        [['dl', '--utm-accent'], ['ul', '--utm-ok'], ['home', '--utm-ok'], ['surface', '--utm-surface']].forEach(function (p) {
             probe.style.color = 'var(' + p[1] + ')';
             out[p[0]] = getComputedStyle(probe).color;
         });
@@ -700,13 +700,13 @@
             c.save();
             clipToMap(c);
             c.strokeStyle = S.colors.dl;
-            /* dotted lines: round caps on zero-length dashes draw a row of dots */
+            /* dashed lines: short strokes with round ends */
             c.lineCap = 'round';
-            c.setLineDash([0, 5.5]);
+            c.setLineDash([5, 4.5]);
             Object.keys(groups).forEach(function (key) {
                 var parts = key.split('|');
-                c.lineWidth = +parts[0] + 1.3;
-                c.globalAlpha = Math.min(0.9, +parts[1] * 2.2);
+                c.lineWidth = +parts[0] + 0.25;
+                c.globalAlpha = Math.min(0.85, +parts[1] * 1.7);
                 c.beginPath();
                 groups[key].forEach(function (k) {
                     c.moveTo(k.x0, k.y0);
@@ -717,20 +717,6 @@
             c.setLineDash([]);
             c.restore();
         }
-        var h = homeXY();
-        if (!h) {
-            return;
-        }
-        /* this firewall */
-        c.globalAlpha = 0.22;
-        c.fillStyle = S.colors.home;
-        c.beginPath();
-        c.arc(h[0], h[1], 8, 0, TAU);
-        c.fill();
-        c.globalAlpha = 1;
-        c.beginPath();
-        c.arc(h[0], h[1], 3.6, 0, TAU);
-        c.fill();
     }
 
     /* advance one lane: streaks are spawned at the source, spaced evenly,
@@ -778,6 +764,63 @@
      * so a frame is ~14 strokes and fills however much is moving. Flows that
      * are fading or dimmed by a hover get their own small batch.
      */
+    /* this firewall: a small router where every line starts, drawn on the top
+       layer so the lines and their streaks never cover it */
+    function drawHome(c) {
+        var h = homeXY();
+        if (!h || !S.colors) {
+            return;
+        }
+        var x = h[0], y = h[1];
+        var body = function () {
+            c.beginPath();
+            if (c.roundRect) {
+                c.roundRect(x - 11, y - 3, 22, 10, 3.2);
+            } else {
+                c.rect(x - 11, y - 3, 22, 10);
+            }
+        };
+        var antennas = function () {
+            c.beginPath();
+            c.moveTo(x - 6, y - 3);
+            c.lineTo(x - 8.5, y - 11);
+            c.moveTo(x + 6, y - 3);
+            c.lineTo(x + 8.5, y - 11);
+        };
+        c.save();
+        c.setLineDash([]);
+        c.globalAlpha = 0.18;
+        c.fillStyle = S.colors.home;
+        c.beginPath();
+        c.arc(x, y, 19, 0, TAU);
+        c.fill();
+        c.globalAlpha = 1;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+        /* a ring in the map's own colour first, so the lines never run through it */
+        c.strokeStyle = S.colors.surface;
+        c.lineWidth = 5.5;
+        antennas();
+        c.stroke();
+        body();
+        c.stroke();
+        c.strokeStyle = S.colors.home;
+        c.lineWidth = 2;
+        antennas();
+        c.stroke();
+        c.fillStyle = S.colors.home;
+        body();
+        c.fill();
+        c.fillStyle = S.colors.surface;
+        [-6, -2.5, 1].forEach(function (dx) {
+            c.beginPath();
+            c.arc(x + dx, y + 2, 1.15, 0, TAU);
+            c.fill();
+        });
+        c.fillRect(x + 4, y + 1.3, 3.8, 1.5);
+        c.restore();
+    }
+
     function drawAnim(dt) {
         if (!actx) {
             return;
@@ -828,6 +871,7 @@
             drawBase();
         }
         if (!copies.length) {
+            drawHome(c);
             return;
         }
 
@@ -912,6 +956,7 @@
             c.stroke();
         }
         c.restore();
+        drawHome(c);
     }
 
     /* reusable coordinate buffers: no allocations per frame */

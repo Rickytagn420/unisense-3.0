@@ -366,3 +366,64 @@ $us-l3-text:  70px;   // where level-3 text starts (under the level-2 label)
   background: var(--us-crit);
   box-sizing: content-box;
 }
+
+// ------------------------------------------------- section icons (UniFi OS style)
+// Thin rounded line icons drawn white on the coloured tiles, replacing core's
+// Font Awesome glyphs for the built-in sections (plugins' sections keep theirs).
+#mainmenu > div > a.list-group-item > .__iconspacer { position: relative; }
+#mainmenu > div > a[href="#Favorites"] { --us-ico: url("/ui/themes/unisense/build/images/menu/favorites.svg"); }
+#mainmenu > div > a[href="#Lobby"] { --us-ico: url("/ui/themes/unisense/build/images/menu/lobby.svg"); }
+#mainmenu > div > a[href="#Reporting"] { --us-ico: url("/ui/themes/unisense/build/images/menu/reporting.svg"); }
+#mainmenu > div > a[href="#System"] { --us-ico: url("/ui/themes/unisense/build/images/menu/system.svg"); }
+#mainmenu > div > a[href="#Interfaces"] { --us-ico: url("/ui/themes/unisense/build/images/menu/interfaces.svg"); }
+#mainmenu > div > a[href="#Firewall"] { --us-ico: url("/ui/themes/unisense/build/images/menu/firewall.svg"); }
+#mainmenu > div > a[href="#VPN"] { --us-ico: url("/ui/themes/unisense/build/images/menu/vpn.svg"); }
+#mainmenu > div > a[href="#Services"] { --us-ico: url("/ui/themes/unisense/build/images/menu/services.svg"); }
+#mainmenu > div > a[href="#Power"] { --us-ico: url("/ui/themes/unisense/build/images/menu/power.svg"); }
+#mainmenu > div > a[href="#Help"] { --us-ico: url("/ui/themes/unisense/build/images/menu/help.svg"); }
+:is(a[href="#Favorites"], a[href="#Lobby"], a[href="#Reporting"], a[href="#System"], a[href="#Interfaces"], a[href="#Firewall"], a[href="#VPN"], a[href="#Services"], a[href="#Power"], a[href="#Help"]) > .__iconspacer {
+  &::before { visibility: hidden; }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    -webkit-mask: var(--us-ico) center / contain no-repeat;
+    mask: var(--us-ico) center / contain no-repeat;
+  }
+}
+#navigation.col-sidebar-left :is(a[href="#Favorites"], a[href="#Lobby"], a[href="#Reporting"], a[href="#System"], a[href="#Interfaces"], a[href="#Firewall"], a[href="#VPN"], a[href="#Services"], a[href="#Power"], a[href="#Help"]) > .__iconspacer::after { width: 18px; height: 18px; }
+#mainmenu > div > a[href="#Favorites"] { --us-tile: #ffb000; }
+
+// ------------------------------------------------------------- motion
+// sections open and close on one smooth curve (Bootstrap's default is .35s ease)
+#navigation:not(.col-sidebar-left) #mainmenu .collapsing {
+  transition: height .26s cubic-bezier(.2, 0, 0, 1);
+}
+// the tile lifts a little under the pointer
+#mainmenu > div > a.list-group-item > .__iconspacer {
+  transition: transform .18s cubic-bezier(.2, 0, 0, 1), box-shadow .18s linear;
+}
+#mainmenu > div > a.list-group-item:hover > .__iconspacer {
+  transform: translateY(-.5px) scale(1.06);
+  box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .12), 0 3px 8px color-mix(in srgb, var(--us-tile) 35%, transparent);
+}
+// collapsed rail: the fly-out eases in beside its icon instead of popping
+#navigation.col-sidebar-left > div > nav > #mainmenu > div > div.collapse.in,
+#navigation.col-sidebar-left > div > nav > #mainmenu > div > div.collapse.in > div.collapse.in {
+  transform-origin: left top;
+  animation: us-fly-in .17s cubic-bezier(.2, 0, 0, 1) both;
+}
+@keyframes us-fly-in {
+  from { opacity: 0; transform: translateX(-6px) scale(.985); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #navigation:not(.col-sidebar-left) #mainmenu .collapsing { transition: none; }
+  #mainmenu > div > a.list-group-item > .__iconspacer { transition: none; }
+  #mainmenu > div > a.list-group-item:hover > .__iconspacer { transform: none; }
+  #navigation.col-sidebar-left > div > nav > #mainmenu > div > div.collapse.in,
+  #navigation.col-sidebar-left > div > nav > #mainmenu > div > div.collapse.in > div.collapse.in { animation: none; }
+}
