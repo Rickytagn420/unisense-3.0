@@ -37,6 +37,20 @@ for f in trafficmap.py shield.py privacy.py dnsclients.py lists.py dnsbl_quick.p
 	python3 -m py_compile "$TREE/scripts/unisense/$f" || { echo "✗ $f syntax"; fail=1; }
 done
 rm -rf "$TREE/scripts/unisense/__pycache__"
+# widget metadata: a repeated tag inside a widget becomes a list in core's
+# DashboardController, and gettext() on it breaks the whole dashboard
+python3 - "$TREE" <<'PY' || fail=1
+import glob, os, sys
+import xml.etree.ElementTree as ET
+bad = 0
+for f in glob.glob(os.path.join(sys.argv[1], 'www/js/widgets/Metadata/*.xml')):
+    for w in ET.parse(f).getroot():
+        for node in [w] + w.findall('translations'):
+            tags = [c.tag for c in node]
+            for t in sorted(set(x for x in tags if tags.count(x) > 1)):
+                print('✗ %s: <%s> repeats <%s> (breaks the dashboard)' % (os.path.basename(f), node.tag, t)); bad = 1
+sys.exit(bad)
+PY
 # configd actions: every command must exist in the plugin, flows must stay quiet (no log line per poll)
 python3 - "$TREE" <<'PY' || fail=1
 import configparser, os, sys

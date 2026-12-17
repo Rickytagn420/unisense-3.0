@@ -488,7 +488,7 @@ export default class UnisenseInternet extends BaseWidget {
         } else {
             const checking = U.checking && U.checking();
             const when = U.checkedAgo ? U.checkedAgo() : '';
-            sub.text(checking ? T('checking', 'checking…') :
+            sub.text(checking ? T('updChecking', 'checking…') :
                 (st.error ? T('cantCheck', 'could not check for updates') : (st.current ? T('upToDate', 'up to date') : '')) +
                 (when ? ' · ' + when : ''));
             sub.attr('title', st.error || '');

@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.28.1
+
+* Fix: Lobby Dashboard showed "Unexpected error" in 1.28.0 (a repeated
+  text name in the Internet widget); the plugin check now catches this
+
 1.28.0
 
 * Updates: checked every 6 hours (was daily), a Check now button on the
