@@ -282,6 +282,7 @@
         flowsCache: {},     // ip -> {ts, conns}
         confirmUpgrade: null,
         fpAutoFollow: false, // live auto-position floorplan pins from signal strength
+        fpShowWired: true,   // include wired switches/clients in floorplan dock
         tableSort: { col: 'online', dir: 1 },
         confirmRestart: null
     };
@@ -306,6 +307,12 @@
         if (typeof pref.groupByRoom === 'boolean') {
             S.groupByRoom = pref.groupByRoom;
         }
+        if (typeof pref.fpAutoFollow === 'boolean') {
+            S.fpAutoFollow = pref.fpAutoFollow;
+        }
+        if (typeof pref.fpShowWired === 'boolean') {
+            S.fpShowWired = pref.fpShowWired;
+        }
         S.onboardDismissed = window.localStorage.getItem('unisense.unifi.onboard_dismiss') === '1';
         var view = JSON.parse(window.localStorage.getItem('unisense.netmap.view2') || 'null');
         if (view && isFinite(view.x) && isFinite(view.y) && isFinite(view.k) && view.k >= 0.3 && view.k <= 2) {
@@ -324,7 +331,8 @@
         try {
             window.localStorage.setItem('unisense.netmap', JSON.stringify({
                 showOffline: S.showOffline, live: S.live, group: S.group,
-                viewMode: S.viewMode, groupByAp: S.groupByAp, groupByRoom: S.groupByRoom, collapsed: S.collapsed
+                viewMode: S.viewMode, groupByAp: S.groupByAp, groupByRoom: S.groupByRoom,
+                fpAutoFollow: S.fpAutoFollow, fpShowWired: S.fpShowWired, collapsed: S.collapsed
             }));
         } catch (e) { /* ignore */ }
     }
@@ -5093,7 +5101,13 @@
         return minPct + ratio * (maxPct - minPct);
     }
 
-    function autoPlaceFloorplan(list) {
+    function isFloorplanWifi(d, apSet) {
+        var up = parentOf(d.mac);
+        var u = d.unifi || {};
+        return !!(up && (!apSet || apSet[up]) && (u.link === 'wifi' || linkType(d.mac, up) === 'wifi'));
+    }
+
+    function autoPlaceFloorplan(list, includeWired) {
         var pos = {};
         var aps = [];
         var switches = [];
@@ -5114,18 +5128,24 @@
                 return;
             }
             var up = parentOf(d.mac);
-            var u = d.unifi || {};
-            if (up && apSet[up] && (u.link === 'wifi' || linkType(d.mac, up) === 'wifi')) {
+            if (isFloorplanWifi(d, apSet)) {
                 (wifiByAp[up] = wifiByAp[up] || []).push(d);
             } else {
                 wired.push(d);
             }
         });
 
+        var showWired = includeWired !== false;
+        var wiredAll = showWired ? switches.concat(wired) : [];
+        var rfMaxY = wiredAll.length ? 69 : 88;
+        var apCenterY = wiredAll.length ? 38 : 47;
+        var apMinY = wiredAll.length ? 14 : 16;
+        var apMaxY = wiredAll.length ? 56 : 78;
+
         /* 1. Place APs via pairwise spring relaxation from mutual AP-to-AP neighbor RSSI */
         var nAp = aps.length;
         if (nAp === 1) {
-            pos[aps[0].mac] = { x: 50, y: 46 };
+            pos[aps[0].mac] = { x: 50, y: apCenterY };
         } else if (nAp > 1) {
             aps.sort(function (a, b) {
                 var ca = (wifiByAp[a.mac] || []).length;
@@ -5134,16 +5154,16 @@
             });
             aps.forEach(function (ap, idx) {
                 if (idx === 0) {
-                    pos[ap.mac] = { x: 38, y: 46 };
+                    pos[ap.mac] = { x: 38, y: apCenterY };
                 } else {
                     var ang = (idx - 1) * 2.39996;
                     var n0 = (aps[0].unifi && aps[0].unifi.neighbors && aps[0].unifi.neighbors[ap.mac]) ||
                         (ap.unifi && ap.unifi.neighbors && ap.unifi.neighbors[aps[0].mac]) ||
                         (ap.unifi && ap.unifi.uplink_rssi);
-                    var d0 = typeof n0 === 'number' ? rssiToDistPct(n0, 18, 52) : 30;
+                    var d0 = typeof n0 === 'number' ? rssiToDistPct(n0, 18, 48) : 28;
                     pos[ap.mac] = {
                         x: Math.max(16, Math.min(84, 38 + Math.cos(ang) * d0)),
-                        y: Math.max(18, Math.min(74, 46 + Math.sin(ang) * d0 * 0.72))
+                        y: Math.max(apMinY, Math.min(apMaxY, apCenterY + Math.sin(ang) * d0 * 0.65))
                     };
                 }
             });
@@ -5152,85 +5172,163 @@
                     for (var j = i + 1; j < nAp; j++) {
                         var a = aps[i], b = aps[j];
                         var pa = pos[a.mac], pb = pos[b.mac];
-                        var dx = pb.x - pa.x, dy = (pb.y - pa.y) * 1.15;
+                        var dx = pb.x - pa.x, dy = (pb.y - pa.y) * 1.2;
                         var dist = Math.hypot(dx, dy) || 0.1;
                         var na = a.unifi && a.unifi.neighbors && a.unifi.neighbors[b.mac];
                         var nb = b.unifi && b.unifi.neighbors && b.unifi.neighbors[a.mac];
                         var sig = typeof na === 'number' ? na : (typeof nb === 'number' ? nb : null);
-                        var target = sig !== null ? rssiToDistPct(sig, 18, 54) : Math.max(26, dist);
+                        var target = sig !== null ? rssiToDistPct(sig, 18, 50) : Math.max(25, dist);
                         var force = (dist - target) * 0.18;
                         var ux = dx / dist, uy = dy / dist;
-                        pa.x += ux * force; pa.y += (uy * force) / 1.15;
-                        pb.x -= ux * force; pb.y -= (uy * force) / 1.15;
+                        pa.x += ux * force; pa.y += (uy * force) / 1.2;
+                        pb.x -= ux * force; pb.y -= (uy * force) / 1.2;
                     }
                 }
-                /* Re-center AP cloud smoothly */
                 var cx = 0, cy = 0;
-                aps.forEach(function (ap) { cx += pos[ap.mac].x; cy += pos[ap.mac].y; });
+                aps.forEach(function (apItem) { cx += pos[apItem.mac].x; cy += pos[apItem.mac].y; });
                 cx /= nAp; cy /= nAp;
-                aps.forEach(function (ap) {
-                    pos[ap.mac].x = Math.max(15, Math.min(85, pos[ap.mac].x + (50 - cx) * 0.35));
-                    pos[ap.mac].y = Math.max(18, Math.min(72, pos[ap.mac].y + (45 - cy) * 0.35));
+                aps.forEach(function (apItem) {
+                    pos[apItem.mac].x = Math.max(15, Math.min(85, pos[apItem.mac].x + (50 - cx) * 0.35));
+                    pos[apItem.mac].y = Math.max(apMinY, Math.min(apMaxY, pos[apItem.mac].y + (apCenterY - cy) * 0.35));
                 });
             }
         }
 
         /* 2. Place Wi-Fi clients around their parent AP proportionally to RSSI (strong = inner ring, weak = outer) */
+        var rfMacs = [];
         Object.keys(wifiByAp).forEach(function (apMac) {
-            var apP = pos[apMac] || { x: 50, y: 46 };
+            var apP = pos[apMac] || { x: 50, y: apCenterY };
             var kids = wifiByAp[apMac].slice().sort(function (ca, cb) {
                 var sa = (ca.unifi && typeof ca.unifi.signal === 'number') ? ca.unifi.signal : -70;
                 var sb = (cb.unifi && typeof cb.unifi.signal === 'number') ? cb.unifi.signal : -70;
                 return sb - sa;
             });
+            var maxRad = wiredAll.length ? 23.0 : 28.0;
             kids.forEach(function (c, idx) {
                 var csig = c.unifi && typeof c.unifi.signal === 'number' ? c.unifi.signal : null;
-                var rad = csig !== null ? rssiToDistPct(csig, 7.5, 29.0) : (12 + (idx % 3) * 4);
+                var rad = csig !== null ? rssiToDistPct(csig, 7.5, maxRad) : (11 + (idx % 3) * 3.5);
                 var theta = idx * 2.399963 + 0.4;
                 pos[c.mac] = {
-                    x: Math.max(6, Math.min(94, apP.x + Math.cos(theta) * rad)),
-                    y: Math.max(9, Math.min(88, apP.y + Math.sin(theta) * rad * 1.12))
+                    x: Math.max(7, Math.min(91, apP.x + Math.cos(theta) * rad)),
+                    y: Math.max(9, Math.min(rfMaxY, apP.y + Math.sin(theta) * rad * 1.05))
                 };
+                rfMacs.push(c.mac);
             });
         });
 
-        /* 3. Switches & wired LAN devices occupy clean rack/wired row along bottom without cluttering RF rings */
-        var wiredAll = switches.concat(wired);
-        wiredAll.forEach(function (w, idx) {
-            var col = idx % 6;
-            var row = Math.floor(idx / 6);
-            pos[w.mac] = {
-                x: Math.max(8, Math.min(92, 12 + col * 15)),
-                y: Math.max(12, Math.min(91, 86 - row * 10))
-            };
-        });
-
-        /* 4. Light non-overlap pass for client pins */
-        var allMacs = Object.keys(pos);
-        for (var pass = 0; pass < 8; pass++) {
-            for (var p1 = 0; p1 < allMacs.length; p1++) {
-                var m1 = allMacs[p1];
-                if (apSet[m1]) { continue; }
-                for (var p2 = 0; p2 < allMacs.length; p2++) {
-                    if (p1 === p2) { continue; }
-                    var m2 = allMacs[p2];
+        /* 3. Non-overlap pass among wireless pins + APs (stays above wired dock zone) */
+        var rfAndAps = aps.map(function (apItem) { return apItem.mac; }).concat(rfMacs);
+        for (var pass = 0; pass < 10; pass++) {
+            for (var p1 = 0; p1 < rfMacs.length; p1++) {
+                var m1 = rfMacs[p1];
+                for (var p2 = 0; p2 < rfAndAps.length; p2++) {
+                    var m2 = rfAndAps[p2];
+                    if (m1 === m2) { continue; }
                     var dxp = pos[m1].x - pos[m2].x;
-                    var dyp = (pos[m1].y - pos[m2].y) * 1.15;
+                    var dyp = (pos[m1].y - pos[m2].y) * 1.25;
                     var dd = Math.hypot(dxp, dyp);
-                    if (dd < 8.5) {
+                    if (dd < 9.5) {
                         var angR = dd > 0.05 ? Math.atan2(dyp, dxp) : (p1 * 1.7);
-                        var push = (8.5 - dd) * 0.45;
-                        pos[m1].x = Math.max(6, Math.min(94, pos[m1].x + Math.cos(angR) * push));
-                        pos[m1].y = Math.max(9, Math.min(91, pos[m1].y + Math.sin(angR) * push / 1.15));
+                        var push = (9.5 - dd) * 0.48;
+                        pos[m1].x = Math.max(7, Math.min(91, pos[m1].x + Math.cos(angR) * push));
+                        pos[m1].y = Math.max(9, Math.min(rfMaxY, pos[m1].y + Math.sin(angR) * push / 1.25));
                     }
                 }
             }
         }
-        allMacs.forEach(function (m) {
-            pos[m].x = Math.round(pos[m].x * 10) / 10;
-            pos[m].y = Math.round(pos[m].y * 10) / 10;
+
+        /* 4. Place switches & wired LAN devices cleanly inside bottom dock band (never clipping bottom edge) */
+        var wiredCols = Math.min(7, Math.max(1, wiredAll.length));
+        var wiredRows = Math.ceil(wiredAll.length / 7);
+        wiredAll.forEach(function (wItem, idx) {
+            var col = idx % 7;
+            var row = Math.floor(idx / 7);
+            var rowCols = (row === wiredRows - 1 && wiredAll.length % 7 !== 0) ? (wiredAll.length % 7) : wiredCols;
+            var xStep = rowCols > 1 ? (76 / (rowCols - 1)) : 0;
+            var xPos = rowCols > 1 ? (10 + col * xStep) : 50;
+            var yPos = wiredRows > 1 ? (83 + row * 8) : 89;
+            pos[wItem.mac] = {
+                x: Math.max(8, Math.min(90, xPos)),
+                y: Math.max(80, Math.min(93, yPos))
+            };
+        });
+
+        Object.keys(pos).forEach(function (macKey) {
+            pos[macKey].x = Math.round(pos[macKey].x * 10) / 10;
+            pos[macKey].y = Math.round(pos[macKey].y * 10) / 10;
         });
         return pos;
+    }
+
+    function buildFloorplanSvgContent(list, effectivePos, aspect) {
+        var asp = (aspect && aspect > 0.3 && aspect < 4) ? aspect : 1.75;
+        var svgRings = [];
+        var svgEdges = [];
+        var seenApPairs = {};
+        (list || []).forEach(function (d) {
+            var u = d.unifi || {};
+            var p1 = effectivePos[d.mac];
+            if (!p1) { return; }
+            if (iconKey(d) === 'ap') {
+                if (d.online) {
+                    [
+                        { r: 8, cls: 'is-inner' },
+                        { r: 16, cls: '' },
+                        { r: 24, cls: 'is-outer' }
+                    ].forEach(function (ring) {
+                        svgRings.push('<ellipse class="usn-fp-ring ' + ring.cls + '" cx="' + p1.x + '" cy="' + p1.y +
+                            '" rx="' + ring.r + '" ry="' + (Math.round(ring.r * asp * 10) / 10) + '"/>');
+                    });
+                }
+                if (u.neighbors) {
+                    Object.keys(u.neighbors).forEach(function (om) {
+                        var keyPair = d.mac < om ? (d.mac + '|' + om) : (om + '|' + d.mac);
+                        var p2 = effectivePos[om];
+                        if (seenApPairs[keyPair] || !p2) { return; }
+                        seenApPairs[keyPair] = true;
+                        var dbm = u.neighbors[om];
+                        svgEdges.push('<line class="usn-fp-link-ap" x1="' + p1.x + '" y1="' + p1.y + '" x2="' + p2.x + '" y2="' + p2.y + '"/>' +
+                            '<text class="usn-fp-rftag" x="' + ((p1.x + p2.x) / 2) + '" y="' + (((p1.y + p2.y) / 2) - 1) + '">' + esc(dbm) + ' dBm</text>');
+                    });
+                }
+            }
+            var up = parentOf(d.mac);
+            if (up && effectivePos[up] && isFloorplanWifi(d)) {
+                var pUp = effectivePos[up];
+                var sCls = typeof u.signal === 'number' ? (u.signal <= -71 ? 'is-crit' : u.signal <= -55 ? 'is-warn' : 'is-ok') : '';
+                svgEdges.push('<line class="usn-fp-link-cli ' + sCls + '" data-fp-edge-mac="' + esc(d.mac) + '" x1="' + pUp.x + '" y1="' + pUp.y + '" x2="' + p1.x + '" y2="' + p1.y + '"/>');
+            }
+        });
+        return svgRings.join('') + svgEdges.join('');
+    }
+
+    function downscaleFloorplanImage(file, cb) {
+        if (!file) { return; }
+        var rd = new window.FileReader();
+        rd.onload = function () {
+            var dataUrl = String(rd.result || '');
+            if (!dataUrl || dataUrl.length < 360000 || file.type === 'image/svg+xml') {
+                cb(dataUrl);
+                return;
+            }
+            var img = new window.Image();
+            img.onload = function () {
+                try {
+                    var maxW = 1600, maxH = 1200;
+                    var scale = Math.min(1, maxW / (img.width || maxW), maxH / (img.height || maxH));
+                    var cnv = document.createElement('canvas');
+                    cnv.width = Math.max(1, Math.round((img.width || maxW) * scale));
+                    cnv.height = Math.max(1, Math.round((img.height || maxH) * scale));
+                    cnv.getContext('2d').drawImage(img, 0, 0, cnv.width, cnv.height);
+                    cb(cnv.toDataURL('image/jpeg', 0.82));
+                } catch (err) {
+                    cb(dataUrl);
+                }
+            };
+            img.onerror = function () { cb(dataUrl); };
+            img.src = dataUrl;
+        };
+        rd.readAsDataURL(file);
     }
 
     function renderFloorplanView(wrap) {
@@ -5244,117 +5342,195 @@
         try {
             bgImg = window.localStorage.getItem(IMG_KEY) || '';
             savedMap = JSON.parse(window.localStorage.getItem(POS_KEY) || '{}') || {};
-        } catch (e) { /* ignore */ }
-        var list = sortDevices(Object.keys(S.devices).filter(function (m) { return matches(S.devices[m]); }).map(function (m) { return S.devices[m]; }));
-        var autoPos = autoPlaceFloorplan(list);
+        } catch (err) { /* ignore */ }
+        var allMatched = sortDevices(Object.keys(S.devices).filter(function (m) { return matches(S.devices[m]); }).map(function (m) { return S.devices[m]; }));
+        var apSet = {};
+        allMatched.forEach(function (d) { if (iconKey(d) === 'ap') { apSet[d.mac] = true; } });
+        var wiredCount = 0;
+        var list = allMatched.filter(function (d) {
+            var isRf = iconKey(d) === 'ap' || isFloorplanWifi(d, apSet);
+            if (!isRf) { wiredCount++; }
+            return S.fpShowWired || isRf;
+        });
+
+        var autoPos = autoPlaceFloorplan(list, S.fpShowWired);
         var effectivePos = {};
         list.forEach(function (d) {
             effectivePos[d.mac] = (!S.fpAutoFollow && savedMap[d.mac]) ? savedMap[d.mac] : (autoPos[d.mac] || { x: 50, y: 50 });
         });
 
-        /* Draw RF links: AP-to-AP neighbor signal links & AP-to-Client signal lines */
-        var svgEdges = [];
-        var seenApPairs = {};
-        list.forEach(function (d) {
-            var u = d.unifi || {};
-            var p1 = effectivePos[d.mac];
-            if (!p1) { return; }
-            if (iconKey(d) === 'ap' && u.neighbors) {
-                Object.keys(u.neighbors).forEach(function (om) {
-                    var keyPair = d.mac < om ? (d.mac + '|' + om) : (om + '|' + d.mac);
-                    var p2 = effectivePos[om];
-                    if (seenApPairs[keyPair] || !p2) { return; }
-                    seenApPairs[keyPair] = true;
-                    var dbm = u.neighbors[om];
-                    svgEdges.push('<line class="usn-fp-link-ap" x1="' + p1.x + '" y1="' + p1.y + '" x2="' + p2.x + '" y2="' + p2.y + '"/>' +
-                        '<text class="usn-fp-rftag" x="' + ((p1.x + p2.x) / 2) + '" y="' + (((p1.y + p2.y) / 2) - 1) + '">' + esc(dbm) + ' dBm</text>');
-                });
-            }
-            var up = parentOf(d.mac);
-            if (up && effectivePos[up] && (u.link === 'wifi' || linkType(d.mac, up) === 'wifi')) {
-                var pUp = effectivePos[up];
-                var sCls = typeof u.signal === 'number' ? (u.signal <= -75 ? 'is-crit' : u.signal <= -65 ? 'is-warn' : 'is-ok') : '';
-                svgEdges.push('<line class="usn-fp-link-cli ' + sCls + '" x1="' + pUp.x + '" y1="' + pUp.y + '" x2="' + p1.x + '" y2="' + p1.y + '"/>');
-            }
-        });
-        var rfSvg = '<svg class="usn-fp-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + svgEdges.join('') + '</svg>';
+        var prevStage = wrap.querySelector('[data-fp-stage]');
+        var stageAspect = 1.75;
+        if (prevStage && prevStage.clientWidth > 0 && prevStage.clientHeight > 0) {
+            stageAspect = prevStage.clientWidth / prevStage.clientHeight;
+        }
+
+        var rfSvg = '<svg class="usn-fp-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' +
+            buildFloorplanSvgContent(list, effectivePos, stageAspect) + '</svg>';
 
         var pinsHtml = list.map(function (d) {
             var p = effectivePos[d.mac];
             var u = d.unifi || {};
             var isAp = iconKey(d) === 'ap';
-            return '<div class="usn-fp-pin' + (isAp ? ' is-ap' : '') + (d.online ? '' : ' is-offline') + (S.selected === d.mac ? ' is-selected' : '') +
-                '" data-fp-mac="' + esc(d.mac) + '" style="left:' + p.x + '%;top:' + p.y + '%">' +
-                (isAp ? '<span class="usn-fp-halo" aria-hidden="true"></span>' : '') +
+            var isPinned = !!(!S.fpAutoFollow && savedMap[d.mac]);
+            return '<div class="usn-fp-pin' + (isAp ? ' is-ap' : '') + (d.online ? '' : ' is-offline') +
+                (S.selected === d.mac ? ' is-selected' : '') + (isPinned ? ' is-pinned' : '') +
+                '" data-fp-mac="' + esc(d.mac) + '" title="' + esc(isPinned ? 'Pinned manually (double-click to unpin)' : 'Auto-positioned by RF signal (drag to pin)') +
+                '" style="left:' + p.x + '%;top:' + p.y + '%">' +
                 '<span class="usn-fp-dot"><i class="fa ' + ICONS[iconKey(d)] + '" aria-hidden="true"></i></span>' +
-                '<span class="usn-fp-lbl">' + esc(label(d)) + (u.signal ? ' <small>' + esc(u.signal) + 'dBm</small>' : '') + '</span></div>';
+                '<span class="usn-fp-lbl">' + esc(label(d)) + (u.signal ? ' <small>' + esc(u.signal) + 'dBm</small>' : '') +
+                '<button type="button" class="usn-fp-unpin" data-fp-unpin="' + esc(d.mac) + '" title="Unpin back to live RF position"><i class="fa fa-thumbtack" aria-hidden="true"></i></button></span></div>';
         }).join('');
+
+        var pinnedCount = Object.keys(savedMap).length;
         wrap.innerHTML =
             '<div class="usn-fp-bar">' +
-            '  <span><b>RF Signal Floorplan</b> <small>Auto-positioned by AP↔Client &amp; AP↔AP signal strength; drag to pin manually.</small></span>' +
+            '  <span><b>RF Signal Floorplan</b> <small>AP↔Client &amp; AP↔AP signal layout; drag pins to customize, double-click to unpin.</small></span>' +
             '  <span class="usn-onboard-acts">' +
+            '    <label class="usn-switch"><input type="checkbox" data-fp-wired' + (S.fpShowWired ? ' checked' : '') + '> <span>Show Wired' + (wiredCount ? ' (' + wiredCount + ')' : '') + '</span></label>' +
             '    <label class="usn-switch"><input type="checkbox" data-fp-follow' + (S.fpAutoFollow ? ' checked' : '') + '> <span>Follow Live Signal</span></label>' +
-            '    <button type="button" class="btn btn-default btn-xs" data-fp-auto><i class="fa fa-wand-magic-sparkles"></i> Auto-Arrange</button>' +
+            '    <button type="button" class="btn btn-default btn-xs" data-fp-auto><i class="fa fa-wand-magic-sparkles"></i> Auto-Arrange' + (pinnedCount && !S.fpAutoFollow ? ' (' + pinnedCount + ' pinned)' : '') + '</button>' +
             '    <label class="btn btn-default btn-xs usn-fp-upload"><i class="fa fa-image"></i> Upload Floorplan<input type="file" accept="image/*" data-fp-file></label>' +
             (bgImg ? '<button type="button" class="btn btn-default btn-xs" data-fp-clearimg>Clear Image</button>' : '') +
             '  </span>' +
             '</div>' +
+            '<div class="usn-fp-legend">' +
+            '  <span class="usn-fp-leg-item"><i class="usn-fp-leg-dot is-ok"></i> Strong (&ge; -55 dBm)</span>' +
+            '  <span class="usn-fp-leg-item"><i class="usn-fp-leg-dot is-warn"></i> Good (-56..-70 dBm)</span>' +
+            '  <span class="usn-fp-leg-item"><i class="usn-fp-leg-dot is-crit"></i> Weak (&lt; -70 dBm)</span>' +
+            '  <span class="usn-fp-leg-item"><i class="usn-fp-leg-ap"></i> AP &harr; AP Neighbor RF</span>' +
+            '  <span class="usn-fp-leg-item"><i class="fa fa-thumbtack usn-fp-leg-pin" aria-hidden="true"></i> Pinned (double-click to reset)</span>' +
+            '</div>' +
             '<div class="usn-fp-stage" data-fp-stage>' +
             (bgImg ? '<img class="usn-fp-img" src="' + bgImg + '" alt="Floorplan">' : '') +
+            ((S.fpShowWired && wiredCount > 0) ? '<div class="usn-fp-wired-band"><span>Wired / Infrastructure</span></div>' : '') +
             rfSvg + pinsHtml + '</div>';
+
+        wrap.__usnFpState = {
+            list: list,
+            effectivePos: effectivePos,
+            stageAspect: stageAspect,
+            IMG_KEY: IMG_KEY,
+            POS_KEY: POS_KEY
+        };
+
         if (!wrap.__usnFpBound) {
             wrap.__usnFpBound = true;
-            var dragMac = null, moved = false;
+            var dragMac = null, startX = 0, startY = 0, dragging = false;
+            var lastTapMac = '', lastTapTs = 0;
+            function unpinMac(macToUnpin) {
+                var st = wrap.__usnFpState || {};
+                try {
+                    var saved = JSON.parse(window.localStorage.getItem(st.POS_KEY || 'unisense.floorplan.pos') || '{}') || {};
+                    if (saved[macToUnpin]) {
+                        delete saved[macToUnpin];
+                        window.localStorage.setItem(st.POS_KEY || 'unisense.floorplan.pos', JSON.stringify(saved));
+                    }
+                } catch (unpinErr) { /* ignore */ }
+                if (S.selected === macToUnpin) {
+                    closePanel();
+                } else {
+                    renderFloorplanView(wrap);
+                }
+            }
             wrap.addEventListener('change', function (ev) {
+                var st = wrap.__usnFpState || {};
                 if (ev.target && ev.target.hasAttribute('data-fp-file') && ev.target.files && ev.target.files[0]) {
-                    var rd = new window.FileReader();
-                    rd.onload = function () {
-                        try { window.localStorage.setItem(IMG_KEY, String(rd.result || '')); } catch (err) { /* quota */ }
+                    downscaleFloorplanImage(ev.target.files[0], function (scaled) {
+                        try { window.localStorage.setItem(st.IMG_KEY || 'unisense.floorplan.img', scaled); } catch (storageErr) { /* quota */ }
                         renderFloorplanView(wrap);
-                    };
-                    rd.readAsDataURL(ev.target.files[0]);
+                    });
                 } else if (ev.target && ev.target.hasAttribute('data-fp-follow')) {
                     S.fpAutoFollow = !!ev.target.checked;
+                    savePrefs();
+                    renderFloorplanView(wrap);
+                } else if (ev.target && ev.target.hasAttribute('data-fp-wired')) {
+                    S.fpShowWired = !!ev.target.checked;
+                    savePrefs();
                     renderFloorplanView(wrap);
                 }
             });
             wrap.addEventListener('click', function (ev) {
-                if (ev.target.closest('[data-fp-clearimg]')) {
-                    try { window.localStorage.removeItem(IMG_KEY); } catch (err) { /* ignore */ }
+                var st = wrap.__usnFpState || {};
+                var unpinBtn = ev.target.closest ? ev.target.closest('[data-fp-unpin]') : null;
+                if (unpinBtn) {
+                    ev.stopPropagation();
+                    unpinMac(unpinBtn.getAttribute('data-fp-unpin'));
+                } else if (ev.target.closest('[data-fp-clearimg]')) {
+                    try { window.localStorage.removeItem(st.IMG_KEY || 'unisense.floorplan.img'); } catch (clearErr) { /* ignore */ }
                     renderFloorplanView(wrap);
                 } else if (ev.target.closest('[data-fp-auto]')) {
-                    try { window.localStorage.removeItem(POS_KEY); } catch (err) { /* ignore */ }
+                    try { window.localStorage.removeItem(st.POS_KEY || 'unisense.floorplan.pos'); } catch (autoErr) { /* ignore */ }
                     renderFloorplanView(wrap);
                 }
             });
             wrap.addEventListener('pointerdown', function (ev) {
+                if (ev.button && ev.button !== 0) { return; }
+                if (ev.target.closest && ev.target.closest('[data-fp-unpin]')) { return; }
                 var pin = ev.target.closest ? ev.target.closest('[data-fp-mac]') : null;
                 if (!pin) { return; }
-                dragMac = pin.getAttribute('data-fp-mac');
-                moved = false;
+                var hitMac = pin.getAttribute('data-fp-mac');
+                var nowTs = Date.now();
+                if (pin.classList.contains('is-pinned') && lastTapMac === hitMac && (nowTs - lastTapTs) < 450) {
+                    lastTapMac = '';
+                    lastTapTs = 0;
+                    dragMac = null;
+                    dragging = false;
+                    unpinMac(hitMac);
+                    return;
+                }
+                lastTapMac = hitMac;
+                lastTapTs = nowTs;
+                dragMac = hitMac;
+                startX = ev.clientX;
+                startY = ev.clientY;
+                dragging = false;
             });
             window.addEventListener('pointermove', function (ev) {
                 if (!dragMac) { return; }
+                if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) { return; }
+                dragging = true;
                 var stage = wrap.querySelector('[data-fp-stage]');
                 var pin = wrap.querySelector('[data-fp-mac="' + dragMac + '"]');
                 if (!stage || !pin) { return; }
-                moved = true;
+                pin.classList.add('is-dragging');
+                pin.classList.add('is-pinned');
                 var r = stage.getBoundingClientRect();
                 var px = Math.max(3, Math.min(97, Math.round((ev.clientX - r.left) / r.width * 1000) / 10));
-                var py = Math.max(4, Math.min(96, Math.round((ev.clientY - r.top) / r.height * 1000) / 10));
+                var py = Math.max(4, Math.min(95, Math.round((ev.clientY - r.top) / r.height * 1000) / 10));
                 pin.style.left = px + '%';
                 pin.style.top = py + '%';
-                try {
-                    var cur = JSON.parse(window.localStorage.getItem(POS_KEY) || '{}') || {};
-                    cur[dragMac] = { x: px, y: py };
-                    window.localStorage.setItem(POS_KEY, JSON.stringify(cur));
-                } catch (err) { /* ignore */ }
+                var st = wrap.__usnFpState;
+                if (st) {
+                    st.effectivePos[dragMac] = { x: px, y: py };
+                    var svgEl = stage.querySelector('.usn-fp-svg');
+                    if (svgEl) {
+                        var liveAspect = r.height > 0 ? (r.width / r.height) : st.stageAspect;
+                        svgEl.innerHTML = buildFloorplanSvgContent(st.list, st.effectivePos, liveAspect);
+                    }
+                }
             });
             window.addEventListener('pointerup', function () {
-                if (dragMac && !moved) {
-                    openDevice(dragMac, 'overview');
-                }
+                if (!dragMac) { return; }
+                var curMac = dragMac;
+                var wasDragging = dragging;
                 dragMac = null;
+                dragging = false;
+                var pin = wrap.querySelector('[data-fp-mac="' + curMac + '"]');
+                if (pin) { pin.classList.remove('is-dragging'); }
+                if (wasDragging) {
+                    var upSt = wrap.__usnFpState || {};
+                    if (upSt.effectivePos && upSt.effectivePos[curMac]) {
+                        try {
+                            var cur = JSON.parse(window.localStorage.getItem(upSt.POS_KEY || 'unisense.floorplan.pos') || '{}') || {};
+                            cur[curMac] = upSt.effectivePos[curMac];
+                            window.localStorage.setItem(upSt.POS_KEY || 'unisense.floorplan.pos', JSON.stringify(cur));
+                        } catch (saveErr) { /* ignore */ }
+                    }
+                    renderFloorplanView(wrap);
+                } else {
+                    openDevice(curMac, 'overview');
+                }
             });
         }
     }

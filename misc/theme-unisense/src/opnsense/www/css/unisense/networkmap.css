@@ -202,6 +202,7 @@
 
 /* zoom buttons, bottom left */
 .usn-zoom { position: absolute; left: 14px; bottom: 14px; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.usn-zoom[hidden], .usn-topo.is-table .usn-zoom { display: none; }
 .usn-zoom-pair { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--usn-line); border-radius: 10px; background: var(--usn-surface); }
 .usn-zoom button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; background: var(--usn-surface); color: var(--usn-text-2); font-size: 13px; cursor: pointer; }
 .usn-zoom > button { border: 1px solid var(--usn-line); border-radius: 10px; }
@@ -1981,7 +1982,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  min-height: 440px;
+  min-height: 410px;
 }
 .usn-floor-wrap[hidden] { display: none; }
 .usn-fp-bar {
@@ -1996,12 +1997,54 @@
   font-size: 12.5px;
 }
 .usn-fp-bar small { color: var(--usn-text-3); margin-left: 6px; }
+.usn-fp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--usn-line);
+  background: var(--usn-surface-2);
+  color: var(--usn-text-2);
+  font-size: 11px;
+}
+.usn-fp-leg-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.usn-fp-leg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--usn-text-3); }
+.usn-fp-leg-dot.is-ok { background: var(--usn-ok); }
+.usn-fp-leg-dot.is-warn { background: var(--usn-warn-text); }
+.usn-fp-leg-dot.is-crit { background: var(--usn-crit-text); }
+.usn-fp-leg-ap { width: 16px; border-top: 2px dashed var(--usn-accent); }
+.usn-fp-leg-pin { color: var(--usn-accent); font-size: 10px; }
 .usn-fp-stage {
   position: relative;
   flex: 1 1 auto;
   overflow: hidden;
-  min-height: 400px;
-  background: var(--usn-bg);
+  min-height: 340px;
+  height: clamp(340px, calc(100vh - 605px), 520px);
+  background-color: color-mix(in srgb, var(--usn-surface-2) 70%, transparent);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--usn-text-3) 26%, transparent) 1px, transparent 1.2px);
+  background-size: 24px 24px;
+  cursor: default;
+}
+.usn-fp-wired-band {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 24%;
+  border-top: 1px dashed var(--usn-line);
+  background: color-mix(in srgb, var(--usn-surface) 48%, transparent);
+  pointer-events: none;
+}
+.usn-fp-wired-band span {
+  position: absolute;
+  top: 6px;
+  left: 14px;
+  color: var(--usn-text-3);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
 }
 .usn-fp-img {
   position: absolute;
@@ -2014,6 +2057,7 @@
 }
 .usn-fp-pin {
   position: absolute;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2021,18 +2065,9 @@
   cursor: grab;
   user-select: none;
 }
-.usn-fp-halo {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 120px;
-  height: 120px;
-  border-radius: 50%;
-  background: var(--usn-accent-soft);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  opacity: .55;
-}
+.usn-fp-pin:hover { z-index: 4; }
+.usn-fp-pin.is-selected { z-index: 5; }
+.usn-fp-pin.is-dragging { z-index: 6; cursor: grabbing; }
 .usn-fp-dot {
   position: relative;
   display: inline-flex;
@@ -2045,13 +2080,14 @@
   background: var(--usn-surface);
   color: var(--usn-heading);
   font-size: 12px;
+  box-shadow: var(--usn-shadow);
 }
-.usn-fp-pin.is-offline .usn-fp-dot { border-color: var(--usn-line-strong); opacity: .6; }
-.usn-fp-pin.is-ap .usn-fp-dot { border-color: var(--usn-accent); }
+.usn-fp-pin.is-offline .usn-fp-dot { border-color: var(--usn-text-3); opacity: .62; }
+.usn-fp-pin.is-ap .usn-fp-dot { border-color: var(--usn-accent); width: 32px; height: 32px; }
 .usn-fp-pin.is-selected .usn-fp-dot { box-shadow: 0 0 0 3px var(--usn-accent-soft); }
 .usn-fp-lbl {
   position: relative;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border: 1px solid var(--usn-line);
   border-radius: 999px;
   background: var(--usn-surface);
@@ -2059,8 +2095,22 @@
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
+  box-shadow: var(--usn-shadow);
 }
-.usn-fp-lbl small { color: var(--usn-text-3); }
+.usn-fp-lbl small { color: var(--usn-text-3); font-weight: 500; }
+.usn-fp-pin.is-pinned .usn-fp-lbl { border-color: var(--usn-accent); }
+.usn-fp-unpin {
+  display: none;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--usn-accent);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+.usn-fp-pin.is-pinned .usn-fp-unpin { display: inline-flex; align-items: center; margin-left: 3px; }
+.usn-fp-unpin:hover { color: var(--usn-crit-text); }
 .usn-fp-upload input[type="file"] { display: none; }
 .usn-fp-svg {
   position: absolute;
@@ -2069,23 +2119,37 @@
   height: 100%;
   pointer-events: none;
 }
+.usn-fp-ring {
+  fill: var(--usn-accent-soft);
+  fill-opacity: .18;
+  stroke: var(--usn-accent);
+  stroke-width: 0.16;
+  stroke-dasharray: 0.8 0.9;
+  opacity: .55;
+}
+.usn-fp-ring.is-inner { fill-opacity: .3; opacity: .75; }
+.usn-fp-ring.is-outer { fill: none; opacity: .38; }
 .usn-fp-link-ap {
   stroke: var(--usn-accent);
   stroke-width: 0.45;
   stroke-dasharray: 1.5 1.2;
-  opacity: .75;
+  opacity: .78;
 }
 .usn-fp-link-cli {
-  stroke: var(--usn-line-strong);
-  stroke-width: 0.3;
-  opacity: .65;
+  stroke: var(--usn-text-3);
+  stroke-width: 0.32;
+  opacity: .72;
 }
-.usn-fp-link-cli.is-ok { stroke: var(--usn-ok); }
-.usn-fp-link-cli.is-warn { stroke: var(--usn-warn); }
-.usn-fp-link-cli.is-crit { stroke: var(--usn-crit); }
+.usn-fp-link-cli.is-ok { stroke: var(--usn-ok); opacity: .82; }
+.usn-fp-link-cli.is-warn { stroke: var(--usn-warn-text); opacity: .86; }
+.usn-fp-link-cli.is-crit { stroke: var(--usn-crit-text); opacity: .92; }
 .usn-fp-rftag {
   fill: var(--usn-accent-strong);
-  font-size: 2.3px;
-  font-weight: 600;
+  font-size: 2.2px;
+  font-weight: 700;
   text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--usn-surface);
+  stroke-width: 0.7px;
+  stroke-linejoin: round;
 }

@@ -1745,9 +1745,16 @@ def main():
         pg.click('[data-usn-view="table"]'); pg.wait_for_timeout(200)
         check(pg.locator('.usn-table tbody tr').count() >= 5 and '-54 dBm' in pg.inner_text('.usn-table'),
               'UniFi: Device Table view shows rows and signal pill')
-        pg.click('[data-usn-view="floor"]'); pg.wait_for_timeout(200)
-        check(pg.locator('.usn-fp-pin').count() >= 5 and pg.locator('.usn-fp-halo').count() >= 1 and pg.locator('.usn-fp-link-cli').count() >= 1,
-              'UniFi: Interactive Floorplan auto-places pins by signal strength with RF links and AP halo')
+        pg.click('[data-usn-view="floor"]'); pg.wait_for_timeout(250)
+        zoom_hidden = not pg.locator('[data-usn="zoom"]').is_visible()
+        total_pins = pg.locator('.usn-fp-pin').count()
+        check(total_pins >= 5 and pg.locator('.usn-fp-ring').count() >= 3 and pg.locator('.usn-fp-link-cli').count() >= 1 and zoom_hidden,
+              'UniFi: Interactive Floorplan auto-places pins by signal strength with concentric RF rings and hides zoom buttons')
+        pg.click('[data-fp-wired]'); pg.wait_for_timeout(200)
+        wifi_only_pins = pg.locator('.usn-fp-pin').count()
+        check(wifi_only_pins < total_pins and pg.locator('.usn-fp-wired-band').count() == 0,
+              'UniFi: floorplan Show Wired toggle filters wired dock items and leaves RF-only view')
+        pg.click('[data-fp-wired]'); pg.wait_for_timeout(200)
         fp_order = pg.evaluate("""(() => {
             const p = window.UniSenseNetworkMap.autoPlaceFloorplan([
                 {mac:'aa:00:00:00:00:01', icon:'ap', online:true, ips:[], unifi:{kind:'ap', neighbors:{'aa:00:00:00:00:02': -60}}},
@@ -1761,6 +1768,9 @@ def main():
             return dNear < dFar;
         })()""")
         check(fp_order, 'UniFi: floorplan RF solver places stronger-signal client closer to AP than weaker client')
+        pg.click('.usn-fp-pin >> nth=0'); pg.wait_for_timeout(200)
+        check(not pg.locator('.usn-panel').is_hidden(), 'UniFi: clicking floorplan pin opens device panel')
+        pg.click('.usn-panel [data-usn-act="close"]'); pg.wait_for_timeout(150)
         pg.click('[data-usn-view="map"]'); pg.wait_for_timeout(200)
         pg.click('[data-usn="vpns"]'); pg.wait_for_timeout(300)
         check('WireGuard Peers' in pg.inner_text('[data-usn="unifi-modal"]') and 'wg0' in pg.inner_text('[data-usn="unifi-modal"]'),
