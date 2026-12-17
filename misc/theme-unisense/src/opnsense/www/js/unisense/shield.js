@@ -183,6 +183,9 @@
         alerts: null,
         checkup: null,
         tlAll: false,
+        devOpen: '',
+        devAll: false,
+        dev: {},
         names: null,
         failed: false,
         busy: {},
@@ -225,6 +228,10 @@
             '<button type="button" class="btn btn-default btn-xs ush-head-btn" data-ush-action="ack" data-ush="ack">' + esc(t('markSeen', 'Mark as seen')) + '</button></div>' +
             '<p class="ush-help">' + esc(t('alertsHelp', 'Shield refused these connections. A device that keeps trying may be infected: check it, update it, or scan it.')) + '</p>' +
             '<div data-ush="alerts"></div></div>' +
+            '<div class="utm-card ush-card ush-devs" data-ush="devices-card" hidden>' +
+            '<div class="utm-card-head"><b><i class="fa fa-laptop"></i> ' + esc(t('devices', 'Your devices this week')) + '</b></div>' +
+            '<p class="ush-help">' + esc(t('devicesHelp', 'What Shield stopped for each device, and what was aimed at it from the Internet (a port forward). Open one for its week.')) + '</p>' +
+            '<div data-ush="devices"></div></div>' +
             card('recent', t('recent', 'Recent blocks'), '', '',
                 '<span class="ush-seg" role="tablist">' +
                 '<button type="button" class="is-active" data-ush-filter="all">All</button>' +
@@ -278,6 +285,11 @@
 
         root.addEventListener('click', onClick);
         root.addEventListener('keydown', function (e) {
+            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-ush-dev]')) {
+                e.preventDefault();
+                toggleDevice(e.target.getAttribute('data-ush-dev'));
+                return;
+            }
             var sec = e.target.classList && e.target.classList.contains('utm-card-head') && e.target.closest('.ush-sec');
             if (sec && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
@@ -393,6 +405,7 @@
             renderRecent();
             renderAlerts();
             renderTimeline();
+            renderDevices();
         });
     }
 
@@ -429,6 +442,7 @@
         renderTop();
         renderTimeline();
         renderCheckup();
+        renderDevices();
     }
 
     /* ------------------------------------------------------------ settings sections and the status card */
@@ -794,6 +808,129 @@
             '<small>' + esc((cc ? countryName(cc) : '') + (org ? (cc ? ' · ' : '') + org : '')) + '</small></span></span>';
     }
 
+    /* AbuseIPDB / VirusTotal scores Shield looked up for an alert (with a free API key) */
+    function repHtml(r) {
+        if (!r) {
+            return '';
+        }
+        var out = '';
+        if (r.abuse !== undefined) {
+            out += '<span class="ush-rep is-' + (r.abuse >= 75 ? 'bad' : r.abuse >= 25 ? 'warn' : 'ok') + '" title="' +
+                esc('AbuseIPDB: ' + r.abuse + '% confidence of abuse, ' + plural(r.reports || 0, 'report', 'reports') + ' in 90 days') + '">' +
+                'AbuseIPDB ' + esc(r.abuse) + '%</span>';
+        }
+        if (r.vt !== undefined) {
+            out += '<span class="ush-rep is-' + (r.vt >= 3 ? 'bad' : r.vt >= 1 ? 'warn' : 'ok') + '" title="' +
+                esc('VirusTotal: ' + r.vt + ' of ' + r.vt_total + ' security vendors flag this address') + '">' +
+                'VirusTotal ' + esc(r.vt) + '/' + esc(r.vt_total) + '</span>';
+        }
+        return out ? '<span class="ush-reps">' + out + '</span>' : '';
+    }
+
+    /* ------------------------------------------------------------ devices */
+    function dayName(day) {
+        var p = day.split('-');
+        return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString([], { weekday: 'short' });
+    }
+
+    function sparkHtml(vals, kind) {
+        var max = Math.max.apply(null, vals.concat([1]));
+        return '<span class="ush-dev-spark' + (kind === 'in' ? ' is-in' : '') + '" aria-hidden="true">' + vals.map(function (v) {
+            return '<i style="height:' + Math.max(v ? 12 : 4, Math.round(100 * v / max)) + '%"' + (v ? '' : ' class="is-zero"') + '></i>';
+        }).join('') + '</span>';
+    }
+
+    function devDetailHtml(ip) {
+        var d = S.dev[ip];
+        if (!d) {
+            return '<p class="utm-muted"><i class="fa fa-spinner fa-spin"></i> Loading…</p>';
+        }
+        if (!d.ok) {
+            return '<p class="utm-muted">' + esc(d.error || 'Could not load this device.') + '</p>';
+        }
+        var max = 1;
+        d.days.forEach(function (x) {
+            max = Math.max(max, x.out + x['in']);
+        });
+        var week = '<div class="ush-dev-week">' + d.days.map(function (x) {
+            var pct = function (n) { return (100 * n / max).toFixed(1) + '%'; };
+            return '<div class="ush-dev-day" title="' + esc(dayName(x.day) + ': ' + num(x.out) + ' stopped (' + num(x.threat) + ' known-bad), ' +
+                num(x['in']) + ' aimed at it from the Internet') + '"><span class="ush-dev-bar">' +
+                '<i class="is-in" style="height:' + pct(x['in']) + '"></i><i class="is-out" style="height:' + pct(x.out - x.threat) + '"></i>' +
+                '<i class="is-threat" style="height:' + pct(x.threat) + '"></i></span><small>' + esc(dayName(x.day)) + '</small></div>';
+        }).join('') + '</div>';
+        var feeds = {};
+        ((S.status || {}).feeds || []).forEach(function (f) {
+            feeds[f.id] = f.name;
+        });
+        var to = d.to.length ? '<ul class="ush-dev-to">' + d.to.map(function (x) {
+            var k = KIND[x.kind] || { icon: 'fa-ban', label: x.kind };
+            var tags = x.kind === 'threat-out' && x.lists.length ? x.lists.map(function (l) {
+                return '<span class="ush-tag is-both">' + esc(feeds[l] || l) + '</span>';
+            }).join(' ') : x.source ? (x.bad ? '<span class="ush-tag is-both"><i class="fa fa-skull-crossbones"></i> Known-bad</span>' : '') :
+                '<span class="ush-tag' + (x.bad ? ' is-both' : '') + '"><i class="fa ' + esc(k.icon) + '"></i> ' + esc(k.label) + '</span>';
+            return '<li>' + remoteHtml(x.remote, x.cc, x.org) + '<span class="ush-dev-tags">' + tags +
+                (x.port ? '<small class="ush-port">' + esc('port ' + x.port) + '</small>' : '') + '</span>' +
+                '<span class="ush-dev-n"><b>' + esc(plural(x.count, 'try', 'tries')) + '</b><small>' + esc(ago(x.last)) + '</small></span>' +
+                '<span class="ush-c-act">' + allowBtn(x.remote, x.source) + checkBtn(x.remote) + '</span></li>';
+        }).join('') + '</ul>' : '<p class="utm-muted">' + esc('Nothing it tried was blocked this week.') + '</p>';
+        return week + '<b class="ush-dev-h">' + esc('Where it tried to go') + '</b>' + to +
+            '<p class="ush-dev-links"><a href="#privacy&dev=' + encodeURIComponent(ip) + '" data-ush-devdns="' + esc(ip) + '"><i class="fa fa-globe"></i> ' +
+            esc('DNS for this device') + '</a></p>';
+    }
+
+    function renderDevices() {
+        var c = q('devices-card');
+        var rows = (S.status && S.status.devices) || [];
+        if (!c) {
+            return;
+        }
+        c.hidden = !rows.length;
+        if (!rows.length) {
+            return;
+        }
+        var shown = S.devAll ? rows : rows.slice(0, 8);
+        var act = document.activeElement;
+        var focusDev = act && act.getAttribute && root.contains(act) ? act.getAttribute('data-ush-dev') : null;
+        function cell(label, html) {
+            return '<span class="ush-dev-c" data-label="' + esc(label) + '">' + html + '</span>';
+        }
+        setHtml(q('devices'), '<div class="ush-dev-list"><div class="ush-dev-head" aria-hidden="true"><span>Device</span><span>Stopped</span>' +
+            '<span>Known-bad</span><span>From the Internet</span><span>Last</span><span></span></div>' +
+            shown.map(function (x) {
+                var open = S.devOpen === x.device;
+                return '<div class="ush-dev-item' + (open ? ' is-open' : '') + (x.threat ? ' is-bad' : '') + '">' +
+                    '<div class="ush-dev-row" role="button" tabindex="0" aria-expanded="' + open + '" data-ush-dev="' + esc(x.device) + '">' +
+                    '<span class="ush-dev-name">' + devHtml(x.device) + '</span>' +
+                    cell('Stopped', (x.out ? sparkHtml(x.days) : '') + '<b>' + esc(num(x.out)) + '</b>') +
+                    cell('Known-bad', x.threat ? '<span class="ush-pill is-bad">' + esc(num(x.threat)) + '</span>' : '<span class="utm-muted">0</span>') +
+                    cell('From the Internet', (x['in'] ? sparkHtml(x.days_in || [], 'in') + '<b>' + esc(num(x['in'])) + '</b>' : '<span class="utm-muted">0</span>')) +
+                    cell('Last', esc(ago(x.last))) +
+                    '<i class="fa fa-chevron-' + (open ? 'up' : 'down') + ' ush-dev-chev" aria-hidden="true"></i></div>' +
+                    (open ? '<div class="ush-dev-detail">' + devDetailHtml(x.device) + '</div>' : '') + '</div>';
+            }).join('') + '</div>' +
+            (rows.length > 8 ? '<button type="button" class="btn btn-default btn-xs" data-ush-action="devs-more">' +
+                esc(S.devAll ? 'Show fewer' : 'Show all ' + rows.length) + '</button>' : ''));
+        if (focusDev) {               // a redraw keeps the keyboard where it was
+            var el = q('devices').querySelector('[data-ush-dev="' + focusDev.replace(/[^0-9a-fA-F:.]/g, '') + '"]');
+            if (el) {
+                el.focus();
+            }
+        }
+    }
+
+    function toggleDevice(ip) {
+        S.devOpen = S.devOpen === ip ? '' : ip;
+        if (S.devOpen) {
+            delete S.dev[ip];
+            fetchJson(API + 'device/' + encodeURIComponent(ip), 30000).then(function (d) {
+                S.dev[ip] = d || { ok: false };
+                renderDevices();
+            });
+        }
+        renderDevices();
+    }
+
     var DUR = [['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours'], ['1mo', '1 month'],
         ['restart', 'Until restart'], ['forever', 'Always']];
 
@@ -876,7 +1013,8 @@
                 '<th>List</th><th>Seen</th><th></th></tr></thead><tbody>' +
                 rows.map(function (x) {
                     return '<tr class="' + (x['new'] ? 'is-new' : '') + '"><td>' + devHtml(x.device) + '</td>' +
-                        '<td>' + remoteHtml(x.remote, x.cc, x.org) + (x.port ? '<small class="ush-port">' + esc(x.proto.toUpperCase() + ' ' + x.port) + '</small>' : '') + '</td>' +
+                        '<td>' + remoteHtml(x.remote, x.cc, x.org) + (x.port ? '<small class="ush-port">' + esc(x.proto.toUpperCase() + ' ' + x.port) + '</small>' : '') +
+                        repHtml(x.rep) + '</td>' +
                         '<td>' + (x.source ? '<span class="ush-tag is-both"><i class="fa fa-shield-virus"></i> ' + esc(x.source) + '</span>' : '') +
                         (x.lists || []).map(function (l) {
                             return '<span class="ush-tag is-both">' + esc(feeds[l] || l) + '</span>';
@@ -1483,6 +1621,9 @@
                     load();
                     loadHits();
                 });
+            } else if (act === 'devs-more') {
+                S.devAll = !S.devAll;
+                renderDevices();
             } else if (act === 'tl-more') {
                 S.tlAll = !S.tlAll;
                 renderTimeline();
@@ -1536,6 +1677,19 @@
         var un = e.target.closest && e.target.closest('[data-ush-unblock]');
         if (un) {
             unblock(un.getAttribute('data-ush-unblock'));
+            return;
+        }
+        var dns = e.target.closest && e.target.closest('[data-ush-devdns]');
+        if (dns) {
+            // the Privacy tab reads the device from the address when it starts
+            e.preventDefault();
+            location.hash = 'privacy&dev=' + dns.getAttribute('data-ush-devdns');
+            location.reload();
+            return;
+        }
+        var dv = e.target.closest && e.target.closest('[data-ush-dev]');
+        if (dv && !(e.target.closest('button, a'))) {
+            toggleDevice(dv.getAttribute('data-ush-dev'));
             return;
         }
         var fx = e.target.closest && e.target.closest('[data-ush-fix]');

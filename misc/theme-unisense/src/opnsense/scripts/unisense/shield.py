@@ -151,6 +151,12 @@ EVENTS_MAX = 60                    # what happened (new alerts, lists failing or
 SPIKE_MIN = 200                    # an hour with this many blocks from the Internet …
 SPIKE_X = 5                        # … and this many times the usual hour is an unusual wave
 SPIKE_BASE = 24                    # hours counted before anything is called unusual
+DEV_MAX = 64                       # devices with their own week of counts …
+DEV_TO = 12                        # … and the places each tried most
+DEV_DAYS = 7
+AUTO_LOOKUPS = 3                   # alert addresses looked up per 15-minute refresh (VT free: 4/min, 500/day)
+LOOKUP_TIMEOUT = 8                 # seconds per automatic lookup; a service that fails is skipped for the run
+LOOKUP_RETRY = 6 * H               # a lookup that failed is tried again after this
 
 
 def log(msg):
@@ -947,6 +953,7 @@ def record(st, hits, cfg):
                 b[2] += 1
         else:
             b[0] += 1
+    count_devices(st, hits)
     prune_hours(st)
     look = tm.Lookup()
     for h in hits[-RECENT_MAX:]:
@@ -982,6 +989,98 @@ def record(st, hits, cfg):
     del alerts[ALERTS_MAX:]
     for k in sorted(days)[:-DAYS_KEEP]:
         del days[k]
+
+
+def count_devices(st, hits):
+    """each device's week: what it tried that was blocked, how much was known-bad, what reached it from the
+    Internet (a port forward), and the places it tried most. Capped, as state.json is read on every call."""
+    devs = st.setdefault('devs', {})
+    local = {}
+    own = None
+    for h in hits:
+        dev, out_dir = h['device'], h['kind'].endswith('-out')
+        if not out_dir:
+            # inbound: only when it reached a device here (a port forward), not the firewall's WAN address
+            if dev not in local:
+                try:
+                    a = ipaddress.ip_address(dev)
+                    local[dev] = a.is_private and not a.is_loopback
+                except ValueError:
+                    local[dev] = False
+                if local[dev]:
+                    # a modem that hands out a private WAN address: the firewall itself is not a device
+                    own = tm.local_addresses() if own is None else own
+                    local[dev] = dev not in own
+            if not local[dev]:
+                continue
+        d = devs.setdefault(dev, {'d': {}, 'to': {}, 'last': 0})
+        day = time.strftime('%Y-%m-%d', time.localtime(h['ts']))
+        row = d['d'].setdefault(day, [0, 0, 0])
+        bad = h['kind'] == 'threat-out' or bool(h.get('threat'))
+        if out_dir:
+            row[0] += 1
+            row[1] += bad
+            to = d['to']
+            x = to.get(h['remote'])
+            if x is None:
+                if len(to) >= DEV_TO:
+                    # make room: the least-tried ordinary place goes; a known-bad one stays
+                    drop = min(to, key=lambda r: (bool(to[r][4]), to[r][0], to[r][1]))
+                    if to[drop][4] and not bad:
+                        continue
+                    del to[drop]
+                # [tries, last, kind, port, known-bad, the firewall table that blocked it (not Shield's)]
+                x = to[h['remote']] = [0, 0, h['kind'], h.get('port') or '', int(bad),
+                                       (h.get('src') or 'Firewall') if h['kind'] == 'ext-out' else '']
+            x[0] += 1
+            x[1] = max(x[1], int(h['ts']))
+        else:
+            row[2] += 1
+        d['last'] = max(d['last'], int(h['ts']))
+    first = time.strftime('%Y-%m-%d', time.localtime(now() - (DEV_DAYS - 1) * 86400))
+    for dev in list(devs):
+        dd = devs[dev]['d']
+        for k in [k for k in dd if k < first]:
+            del dd[k]
+        if not dd:
+            del devs[dev]
+    if len(devs) > DEV_MAX:
+        for dev in sorted(devs, key=lambda k: devs[k]['last'])[:len(devs) - DEV_MAX]:
+            del devs[dev]
+
+
+def week_days():
+    return [time.strftime('%Y-%m-%d', time.localtime(now() - i * 86400)) for i in range(DEV_DAYS - 1, -1, -1)]
+
+
+def device_summary(st):
+    days = week_days()
+    rows = []
+    for dev, d in st.get('devs', {}).items():
+        tot = [0, 0, 0]
+        for v in d['d'].values():
+            tot = [a + b for a, b in zip(tot, v)]
+        today = d['d'].get(days[-1], [0, 0, 0])
+        rows.append({'device': dev, 'out': tot[0], 'threat': tot[1], 'in': tot[2], 'today': today[0] + today[2],
+                     'last': d['last'], 'days': [d['d'].get(k, [0, 0, 0])[0] for k in days],
+                     'days_in': [d['d'].get(k, [0, 0, 0])[2] for k in days]})
+    rows.sort(key=lambda r: (-r['threat'], -r['out'], -r['in'], -r['last']))
+    return rows[:20]
+
+
+def cached_reputation(cache, ip):
+    """the scores we already have for an address (no lookup)"""
+    r = {}
+    ab, vt = cache.get('ab|' + ip), cache.get('vt|' + ip)
+    if ab and ab.get('ok'):
+        r.update(abuse=ab.get('score', 0), reports=ab.get('reports', 0))
+    if vt and vt.get('ok'):
+        r.update(vt=vt.get('malicious', 0), vt_total=sum(vt.get(k, 0) for k in ('malicious', 'suspicious', 'harmless', 'undetected')))
+    return r
+
+
+def lookup_cache():
+    return {k: v for k, v in load_json(LOOKUPS_FILE, {}).items() if now() - v.get('ts', 0) < LOOKUP_TTL}
 
 
 def add_event(st, ev):
@@ -1171,6 +1270,7 @@ def cmd_status():
         'db': bool(tm.Lookup().geo4.n), 'errors': st.get('errors', []), 'home': home_country(),
         'allows': allow_list(st, cfg), 'external': ext,
         'protection': protection(st, cfg, checkup_checks(root, cfg)), 'timeline': timeline(st),
+        'devices': device_summary(st),
     })
 
 
@@ -1277,9 +1377,52 @@ def cmd_update(force=False):
             collect(st, cfg)
         except OSError:
             pass
+        # the 15-minute job looks alert addresses up; "Update lists now" does not wait for that
+        todo = [] if force else lookup_todo(st, cfg)
         save_json(STATE_FILE, st)
     privacy_changed(gone, 'remove')
-    return out({'ok': not errors, 'updated': done, 'errors': errors})
+    looked = auto_lookup(todo, cfg)
+    return out({'ok': not errors, 'updated': done, 'errors': errors, 'looked_up': looked})
+
+
+def lookup_todo(st, cfg):
+    """alert addresses without scores yet (newest first), a few per run; a failed one waits a while"""
+    if not (cfg['vtkey'] or cfg['abusekey']):
+        return []
+    cache = lookup_cache()
+    tried = st.setdefault('looktry', {})
+    for ip in [ip for ip, ts in tried.items() if now() - ts > LOOKUP_TTL]:
+        del tried[ip]
+    todo = []
+    for a in visible_alerts(st):
+        ip = a['remote']
+        if a['last'] < now() - 7 * 86400:
+            break                      # newest first: the rest are older than a week
+        if ip in todo or now() - tried.get(ip, 0) < LOOKUP_RETRY:
+            continue
+        need = (cfg['abusekey'] and 'ab|' + ip not in cache) or (cfg['vtkey'] and 'vt|' + ip not in cache)
+        if need:
+            todo.append(ip)
+            tried[ip] = int(now())
+            if len(todo) >= AUTO_LOOKUPS:
+                break
+    return todo
+
+
+def auto_lookup(todo, cfg):
+    """outside the lock, short timeouts; a service that fails is left alone for the rest of the run"""
+    down = set()
+    for ip in todo:
+        try:
+            res = reputation(ip, cfg, LOOKUP_TIMEOUT, down)
+        except Exception as e:  # a lookup must never break the list refresh
+            log('lookup %s: %s' % (ip, e))
+            continue
+        for svc, hit in res.items():
+            if not hit.get('ok'):
+                down.add(svc)
+                log('lookup %s (%s): %s' % (ip, svc, hit.get('error', '')))
+    return todo
 
 
 def cmd_hits():
@@ -1295,6 +1438,12 @@ def cmd_alerts():
     st = read_log(cfg)
     ack = st.get('ack', 0)
     alerts = [dict(a, new=a['last'] > ack) for a in visible_alerts(st)]
+    if cfg['vtkey'] or cfg['abusekey']:
+        cache = lookup_cache()
+        for a in alerts:
+            r = cached_reputation(cache, a['remote'])
+            if r:
+                a['rep'] = r
     # "enabled": alerts only come from the threat lists; the menu badge stops polling without them
     bp = load_json(os.path.join(os.environ.get('UNISENSE_BLOCKPAGE_DIR', os.path.join(tm.DB_DIR, 'blockpage')), 'conf.json'), {})
     return out({'ok': True, 'enabled': cfg['enabled'], 'unseen': len([a for a in alerts if a['new']]), 'alerts': alerts,
@@ -1581,17 +1730,17 @@ def cmd_clear():
     return out({'ok': True})
 
 
-def reputation(ip, cfg):
+def reputation(ip, cfg, timeout=20, skip=()):
     """VirusTotal / AbuseIPDB, when the user added a free API key (cached for a day)"""
     cache = load_json(LOOKUPS_FILE, {})
     cache = {k: v for k, v in cache.items() if now() - v.get('ts', 0) < LOOKUP_TTL}
     res = {}
-    if cfg['vtkey']:
+    if cfg['vtkey'] and 'virustotal' not in skip:
         hit = cache.get('vt|' + ip)
         if hit is None:
             try:
                 d = json.loads(fetch_text('https://www.virustotal.com/api/v3/ip_addresses/' + ip,
-                                          {'x-apikey': cfg['vtkey']}, 20))
+                                          {'x-apikey': cfg['vtkey']}, timeout))
                 a = d.get('data', {}).get('attributes', {})
                 s = a.get('last_analysis_stats', {})
                 hit = {'ok': True, 'malicious': s.get('malicious', 0), 'suspicious': s.get('suspicious', 0),
@@ -1603,12 +1752,12 @@ def reputation(ip, cfg):
             if hit['ok']:
                 cache['vt|' + ip] = hit
         res['virustotal'] = hit
-    if cfg['abusekey']:
+    if cfg['abusekey'] and 'abuseipdb' not in skip:
         hit = cache.get('ab|' + ip)
         if hit is None:
             try:
                 d = json.loads(fetch_text('https://api.abuseipdb.com/api/v2/check?maxAgeInDays=90&ipAddress=' + ip,
-                                          {'Key': cfg['abusekey'], 'Accept': 'application/json'}, 20)).get('data', {})
+                                          {'Key': cfg['abusekey'], 'Accept': 'application/json'}, timeout)).get('data', {})
                 hit = {'ok': True, 'score': d.get('abuseConfidenceScore', 0), 'reports': d.get('totalReports', 0),
                        'usage': d.get('usageType') or '', 'isp': d.get('isp') or '', 'tor': bool(d.get('isTor'))}
             except Exception as e:
@@ -1623,6 +1772,29 @@ def reputation(ip, cfg):
         except OSError:
             pass
     return res
+
+
+def cmd_device(ip):
+    try:
+        ip = str(ipaddress.ip_address(ip))
+    except ValueError:
+        return out({'ok': False, 'error': 'invalid address'})
+    cfg = settings()
+    st = read_log(cfg)
+    d = st.get('devs', {}).get(ip, {'d': {}, 'to': {}, 'last': 0})
+    look = tm.Lookup()
+    threat = Lists([f for f in cfg['feeds'] if FEED_BY_ID[f]['kind'] == 'threat'])
+    to = []
+    for remote, x in sorted(d['to'].items(), key=lambda kv: (-kv[1][0], -kv[1][1])):
+        n, last, kind, port = x[:4]
+        bad, src = (x[4], x[5]) if len(x) > 5 else (kind == 'threat-out', '')
+        cc, asn, org = look(remote) if look.ready else ('', 0, '')
+        to.append({'remote': remote, 'count': n, 'last': last, 'kind': kind, 'port': port, 'cc': cc, 'org': org,
+                   'bad': bool(bad), 'source': src, 'lists': threat.find(remote) if kind == 'threat-out' else []})
+    days = [{'day': k, 'out': d['d'].get(k, [0, 0, 0])[0], 'threat': d['d'].get(k, [0, 0, 0])[1],
+             'in': d['d'].get(k, [0, 0, 0])[2]} for k in week_days()]
+    alerts = [a for a in visible_alerts(st) if a['device'] == ip]
+    return out({'ok': True, 'device': ip, 'last': d['last'], 'days': days, 'to': to, 'alerts': alerts})
 
 
 def cmd_check(ip):
@@ -1770,6 +1942,8 @@ def main(argv):
         return cmd_alerts()
     if cmd == 'ack':
         return cmd_ack()
+    if cmd == 'device':
+        return cmd_device(argv[2] if len(argv) > 2 else '')
     if cmd == 'check':
         return cmd_check(argv[2] if len(argv) > 2 else '')
     if cmd == 'checkup':

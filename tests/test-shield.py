@@ -691,6 +691,118 @@ def run(work):
     (pf / 'rules').write_text('')
     os.utime(work / 'rules.debug', (time.time() + 10, time.time() + 10))
 
+    print('per device')
+    lf = logs / ('filter_%s.log' % time.strftime('%Y%m%d', time.localtime(S.NOW)))
+    stamp = lambda back: time.strftime('%Y-%m-%dT%H:%M:%S+08:00', time.localtime(S.NOW - back))
+    with lf.open('a') as f:
+        for i in range(3):
+            f.write(filterlog(stamp(60 - i), U['country-out'], 'igc1', 'in', '10.10.0.50', '5.5.5.5'))
+        for i in range(2):
+            f.write(filterlog(stamp(50 - i), U['threat-out'], 'igc1', 'in', '10.10.0.50', '1.10.16.9'))
+        for i in range(4):
+            f.write(filterlog(stamp(40 - i), U['scanner-in'], 'igc0', 'in', '45.9.9.%d' % (i + 1), '10.10.0.60', dport='3074'))
+        f.write(filterlog(stamp(30), U['scanner-in'], 'igc0', 'in', '45.9.9.9', '115.64.181.190'))
+    devs = {d['device']: d for d in call('status')['devices']}
+    d50 = devs.get('10.10.0.50', {})
+    t('a device that tried blocked addresses: what it tried, and how many were known-bad',
+      d50.get('out', 0) >= 5 and d50.get('threat', 0) >= 2 and d50.get('today', 0) >= 5, d50)
+    t('a device behind a port forward: what reached it from the Internet', devs.get('10.10.0.60', {}).get('in') == 4, devs.get('10.10.0.60'))
+    t('the firewall\'s own WAN address is not a device', '115.64.181.190' not in devs, list(devs))
+    order = [d['device'] for d in call('status')['devices']]
+    t('devices that tried known-bad addresses come first', all(devs[x]['threat'] > 0 for x in order[:1]), order[:4])
+    t('…each with 7 days of counts, oldest first: what it tried, and what reached it',
+      len(d50.get('days', [])) == 7 and d50['days'][-1] >= 5 and devs['10.10.0.60']['days_in'][-1] == 4 and
+      devs['10.10.0.60']['days'][-1] == 0, [d50.get('days'), devs.get('10.10.0.60')])
+    dv = call('device', '10.10.0.50')
+    to = {x['remote']: x for x in dv.get('to', [])}
+    t('device view: where it tried to go, most first', dv.get('ok') and dv['to'][0]['remote'] == '5.5.5.5' and
+      to['5.5.5.5']['count'] == 3 and to['5.5.5.5']['kind'] == 'country-out', dv.get('to'))
+    t('…known-bad ones with their list', to.get('1.10.16.9', {}).get('kind') == 'threat-out' and
+      'spamhaus' in to['1.10.16.9'].get('lists', []), to.get('1.10.16.9'))
+    t('…its week, day by day', len(dv.get('days', [])) == 7 and dv['days'][-1]['out'] >= 5 and dv['days'][-1]['threat'] >= 2, dv.get('days'))
+    t('…and its alerts', any(a['remote'] == '1.10.16.9' for a in dv.get('alerts', [])), dv.get('alerts'))
+    t('device view: not an address', call('device', 'nope').get('ok') is False)
+    (pf / 'rules').write_text(
+        'block return in log quick on igc1 inet from any to <__qfeeds_malware_ip> label "%s"\n'
+        'block return in log quick on igc1 inet from any to <Social_Media> label "%s"\n' % (QF_OUT, SOCIAL))
+    (pf / 'table-__qfeeds_malware_ip').write_text('185.100.87.66/32\n')
+    os.utime(work / 'rules.debug', (time.time() + 60, time.time() + 60))
+    with lf.open('a') as f:
+        f.write(filterlog(stamp(25), QF_OUT, 'igc1', 'in', '10.10.0.52', '185.100.87.66') +
+                filterlog(stamp(24), SOCIAL, 'igc1', 'in', '10.10.0.52', '157.240.1.35'))
+    to = {x['remote']: x for x in call('device', '10.10.0.52').get('to', [])}
+    t('device view: a block by another firewall table keeps its kind and source (no Shield Allow for it)',
+      to.get('185.100.87.66', {}).get('kind') == 'ext-out' and to['185.100.87.66'].get('source') == 'Q-Feeds' and to['185.100.87.66'].get('bad') and
+      to.get('157.240.1.35', {}).get('source') == 'Social_Media' and not to['157.240.1.35'].get('bad'), to)
+    (pf / 'rules').write_text('')
+    os.utime(work / 'rules.debug', (time.time() + 120, time.time() + 120))
+    to2 = {x['remote']: x for x in call('device', '10.10.0.50')['to']}
+    t('…Shield\'s own known-bad ones are marked known-bad', to2['1.10.16.9']['bad'] and not to2['5.5.5.5']['bad'], to2)
+    ifc = (work / 'ifconfig.txt').read_text()
+    (work / 'ifconfig.txt').write_text(ifc + 'igc2: flags=8863<UP> metric 0 mtu 1500\n\tinet 192.168.0.2 netmask 0xffffff00\n')
+    with lf.open('a') as f:
+        f.write(filterlog(stamp(23), U['scanner-in'], 'igc2', 'in', '45.9.8.1', '192.168.0.2'))
+    t('a private WAN address (a modem in front) is the firewall, not a device',
+      '192.168.0.2' not in {d['device'] for d in call('status')['devices']})
+    (work / 'ifconfig.txt').write_text(ifc)
+    with lf.open('a') as f:
+        for i in range(20):
+            f.write(filterlog(stamp(20), U['country-out'], 'igc1', 'in', '10.10.0.50', '6.6.%d.1' % i))
+    to = {x['remote']: x for x in call('device', '10.10.0.50')['to']}
+    t('at most 12 places per device; a known-bad one is never pushed out by ordinary ones',
+      len(to) == 12 and '1.10.16.9' in to and '5.5.5.5' in to, sorted(to))
+    with lf.open('a') as f:
+        for i in range(70):
+            f.write(filterlog(stamp(70 - i), U['country-out'], 'igc1', 'in', '10.20.%d.%d' % (i // 200, i % 200 + 1), '5.5.5.5'))
+    call('status')
+    st = json.loads(stf.read_text())
+    t('at most 64 devices are kept, the quietest-longest go first', len(st['devs']) == 64 and
+      '10.10.0.50' in st['devs'] and '10.20.0.1' not in st['devs'], len(st['devs']))
+    t('state stays small: per device a week of [out, threat, in] and its places',
+      all(set(v) <= {'d', 'to', 'last'} and len(v['d']) <= 8 for v in st['devs'].values()), list(st['devs'].values())[0])
+
+    print('reputation on alerts')
+    calls = []
+
+    def fake_fetch(url, headers=None, timeout=20):
+        calls.append(url)
+        if 'abuseipdb' in url:
+            return json.dumps({'data': {'abuseConfidenceScore': 100, 'totalReports': 812, 'usageType': 'Data Center', 'isp': 'x'}})
+        return json.dumps({'data': {'attributes': {'last_analysis_stats': {'malicious': 9, 'suspicious': 1, 'harmless': 60, 'undetected': 24}}}})
+    real_fetch = S.fetch_text
+    S.fetch_text = fake_fetch
+    cx = (work / 'config.xml').read_text()
+    al = call('alerts')['alerts']
+    t('no keys: alerts carry no reputation and nothing is looked up', all('rep' not in a for a in al) and not calls)
+    (work / 'config.xml').write_text(cx.replace('<vtkey/>', '<vtkey>vt-test</vtkey>').replace('<abuseipdbkey/>', '<abuseipdbkey>ab-test</abuseipdbkey>'))
+    call('update')
+    remotes = {a['remote'] for a in call('alerts')['alerts']}
+    t('with keys, the list refresh looks up alert addresses by itself, a few per run',
+      0 < len({u.split('/')[-1].split('=')[-1] for u in calls}) <= S.AUTO_LOOKUPS and len(calls) <= 2 * S.AUTO_LOOKUPS, calls)
+    rep = next((a['rep'] for a in call('alerts')['alerts'] if a.get('rep')), {})
+    t('…and alerts show the scores', rep.get('abuse') == 100 and rep.get('reports') == 812 and rep.get('vt') == 9 and rep.get('vt_total') == 94, rep)
+    n = len(calls)
+    for _ in range(int(len(remotes) / S.AUTO_LOOKUPS) + 2):
+        call('update')
+    looked = {u.rstrip('/').split('/')[-1].split('=')[-1] for u in calls}
+    t('…until every alert has them; an address is never looked up twice in a day', remotes <= looked and
+      len(calls) == 2 * len(looked), [len(calls), len(looked), sorted(remotes - looked)])
+
+    def broken(url, headers=None, timeout=20):
+        calls.append(url)
+        raise OSError('timed out')
+    S.fetch_text = broken
+    stj = json.loads(stf.read_text())
+    with lf.open('a') as f:
+        f.write(filterlog(stamp(5), U['threat-out'], 'igc1', 'in', '10.10.0.51', '1.10.16.77'))
+    call('status')
+    n = len(calls)
+    call('update')
+    call('update')
+    t('a lookup that fails waits before it is tried again', len(calls) - n == 2, calls[n:])
+    S.fetch_text = real_fetch
+    (work / 'config.xml').write_text(cx)
+
     print('protection score')
     base_now = S.NOW
     s = call('status')

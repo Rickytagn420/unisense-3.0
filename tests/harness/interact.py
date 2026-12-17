@@ -1225,6 +1225,42 @@ def main():
         sel = pg.get_attribute('[data-ush-tab="overview"]', 'aria-selected')
         top_sc = pg.evaluate("(function (r) { return [r.top, innerHeight - r.top]; })(document.querySelector('[data-ush=\\'checkup-card\\']').getBoundingClientRect())")
         check(sel == 'true' and -5 < top_sc[0] and top_sc[1] > 150, 'the ring opens Overview at the score (in view), from any tab', [sel, top_sc])
+        # devices this week, and reputation on alerts
+        rows = pg.locator('[data-ush="devices"] .ush-dev-row')
+        check(pg.is_visible('[data-ush="devices-card"]') and rows.count() == 5 and 'ps5' in rows.first.inner_text() and
+              '14' in rows.first.locator('.ush-pill').inner_text(), 'devices this week: known-bad first, by name',
+              rows.first.inner_text()[:80] if rows.count() else '')
+        check(rows.nth(2).locator('.ush-dev-spark.is-in').count() == 1 and rows.nth(2).locator('.ush-dev-c').first.locator('.ush-dev-spark').count() == 0,
+              'devices: a port-forwarded device shows what reached it, not bars for what it never tried')
+        rows.first.click(); pg.wait_for_selector('.ush-dev-week', timeout=8000); pg.wait_for_timeout(200)
+        det = pg.inner_text('.ush-dev-detail')
+        check(pg.locator('.ush-dev-day').count() == 7 and pg.locator('.ush-dev-to > li').count() == 4 and 'abuse.ch Feodo Tracker' in det and
+              '14 tries' in det and rows.first.get_attribute('aria-expanded') == 'true', 'device opened: its week and where it tried to go', det[:160])
+        lis = pg.locator('.ush-dev-to > li')
+        check(lis.nth(0).locator('[data-ush-allow]').count() == 1 and lis.nth(1).locator('[data-ush-allow]').count() == 1 and
+              lis.nth(2).locator('[data-ush-allow]').count() == 0 and 'Q-Feeds' in lis.nth(2).inner_text() and 'Known-bad' in lis.nth(2).inner_text(),
+              'device opened: Allow as on alerts (Shield\'s lists and countries); a Q-Feeds block names its source instead',
+              [lis.nth(i).inner_text()[:60] for i in range(lis.count())])
+        box = pg.evaluate("(function(){var c=document.querySelector('[data-ush=\\'devices-card\\']').getBoundingClientRect();"
+                          "var r=0;document.querySelectorAll('.ush-dev-to .ush-c-act').forEach(function(e){r=Math.max(r,e.getBoundingClientRect().right)});return [c.right,r]})()")
+        check(box[1] <= box[0], 'device opened: its buttons stay inside the card', box)
+        rows.first.click(); pg.wait_for_timeout(300)
+        check(pg.locator('.ush-dev-detail').count() == 0, 'device closed again')
+        rows.nth(1).focus(); pg.keyboard.press('Enter'); pg.wait_for_selector('.ush-dev-week', timeout=8000); pg.wait_for_timeout(300)
+        check('driveway-cam' in pg.inner_text('.ush-dev-item.is-open'), 'devices open from the keyboard too')
+        pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+        check(pg.locator('.ush-dev-detail').count() == 0 and pg.evaluate("document.activeElement.getAttribute('data-ush-dev')") == '192.168.20.15',
+              'devices: Enter again closes it, the keyboard stays on the row')
+        rows.first.click(); pg.wait_for_selector('[data-ush-devdns]', timeout=8000)
+        with pg.expect_navigation(timeout=15000):
+            pg.click('[data-ush-devdns]')
+        pg.wait_for_selector('[data-ush-tab="privacy"][aria-selected="true"]', timeout=15000)
+        check('dev=192.168.1.42' in pg.url, 'device: DNS for this device opens Privacy on that device', pg.url)
+        pg.goto(f'{base}/shield.html'); pg.wait_for_selector('[data-ush="alerts"] .ush-rep', timeout=15000); pg.wait_for_timeout(500)
+        reps = pg.locator('[data-ush="alerts"] .ush-rep')
+        check(reps.count() == 2 and reps.first.inner_text() == 'AbuseIPDB 100%' and 'is-bad' in (reps.first.get_attribute('class') or '') and
+              '812 reports' in (reps.first.get_attribute('title') or '') and reps.nth(1).inner_text() == 'VirusTotal 9/94',
+              'alerts: AbuseIPDB and VirusTotal scores, looked up by themselves', [reps.nth(i).inner_text() for i in range(reps.count())])
         pg.click('[data-ush-tab="settings"]'); pg.wait_for_timeout(500)
         check(pg.is_hidden('[data-ush="timeline-card"]') and pg.is_hidden('[data-ush="checkup-card"]') and pg.is_visible('[data-ush="lists-card"]'),
               'Settings tab: settings only, no timeline or score')
