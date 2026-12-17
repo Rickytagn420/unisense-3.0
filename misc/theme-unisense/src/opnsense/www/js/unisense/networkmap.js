@@ -283,6 +283,7 @@
         confirmUpgrade: null,
         fpAutoFollow: false, // live auto-position floorplan pins from signal strength
         fpShowWired: true,   // include wired switches/clients in floorplan dock
+        fpView: { x: 0, y: 0, k: 1 }, // floorplan pan/zoom transform
         tableSort: { col: 'online', dir: 1 },
         confirmRestart: null
     };
@@ -5331,6 +5332,47 @@
         rd.readAsDataURL(file);
     }
 
+    function clampFpZoom(k) {
+        return Math.max(0.5, Math.min(4.0, k));
+    }
+
+    function applyFloorplanTransform(wrap, glide) {
+        var stage = wrap && wrap.querySelector('[data-fp-stage]');
+        var world = wrap && wrap.querySelector('[data-fp-world]');
+        if (!stage || !world) {
+            return;
+        }
+        S.fpView.k = clampFpZoom(S.fpView.k || 1);
+        world.classList.toggle('is-gliding', !!glide);
+        world.style.transform = 'translate3d(' + Math.round(S.fpView.x * 10) / 10 + 'px,' +
+            Math.round(S.fpView.y * 10) / 10 + 'px,0) scale(' + (Math.round(S.fpView.k * 1000) / 1000) + ')';
+        stage.style.backgroundPosition = Math.round(S.fpView.x) + 'px ' + Math.round(S.fpView.y) + 'px';
+        stage.style.backgroundSize = (24 * S.fpView.k).toFixed(1) + 'px ' + (24 * S.fpView.k).toFixed(1) + 'px';
+        var zBtn = wrap.querySelector('[data-fp-zreset]');
+        if (zBtn) {
+            zBtn.textContent = Math.round(S.fpView.k * 100) + '%';
+        }
+    }
+
+    function zoomFloorplanAt(wrap, factor, originX, originY, glide) {
+        var stage = wrap && wrap.querySelector('[data-fp-stage]');
+        if (!stage) {
+            return;
+        }
+        var oldK = S.fpView.k || 1;
+        var nextK = clampFpZoom(oldK * factor);
+        if (nextK === oldK) {
+            return;
+        }
+        var ox = typeof originX === 'number' ? originX : stage.clientWidth / 2;
+        var oy = typeof originY === 'number' ? originY : stage.clientHeight / 2;
+        var ratio = nextK / oldK;
+        S.fpView.x = ox - (ox - S.fpView.x) * ratio;
+        S.fpView.y = oy - (oy - S.fpView.y) * ratio;
+        S.fpView.k = nextK;
+        applyFloorplanTransform(wrap, glide);
+    }
+
     function renderFloorplanView(wrap) {
         if (!wrap) {
             return;
@@ -5385,7 +5427,7 @@
         var pinnedCount = Object.keys(savedMap).length;
         wrap.innerHTML =
             '<div class="usn-fp-bar">' +
-            '  <span><b>RF Signal Floorplan</b> <small>AP↔Client &amp; AP↔AP signal layout; drag pins to customize, double-click to unpin.</small></span>' +
+            '  <span><b>RF Signal Floorplan</b> <small>Scroll to zoom, drag background to move around, drag pins to customize.</small></span>' +
             '  <span class="usn-onboard-acts">' +
             '    <label class="usn-switch"><input type="checkbox" data-fp-wired' + (S.fpShowWired ? ' checked' : '') + '> <span>Show Wired' + (wiredCount ? ' (' + wiredCount + ')' : '') + '</span></label>' +
             '    <label class="usn-switch"><input type="checkbox" data-fp-follow' + (S.fpAutoFollow ? ' checked' : '') + '> <span>Follow Live Signal</span></label>' +
@@ -5402,9 +5444,21 @@
             '  <span class="usn-fp-leg-item"><i class="fa fa-thumbtack usn-fp-leg-pin" aria-hidden="true"></i> Pinned (double-click to reset)</span>' +
             '</div>' +
             '<div class="usn-fp-stage" data-fp-stage>' +
+            '  <div class="usn-fp-world" data-fp-world>' +
             (bgImg ? '<img class="usn-fp-img" src="' + bgImg + '" alt="Floorplan">' : '') +
             ((S.fpShowWired && wiredCount > 0) ? '<div class="usn-fp-wired-band"><span>Wired / Infrastructure</span></div>' : '') +
-            rfSvg + pinsHtml + '</div>';
+            rfSvg + pinsHtml +
+            '  </div>' +
+            '  <div class="usn-fp-zoom" data-fp-zoom>' +
+            '    <div class="usn-zoom-pair">' +
+            '      <button type="button" data-fp-zin title="Zoom in" aria-label="Zoom in"><i class="fa fa-plus" aria-hidden="true"></i></button>' +
+            '      <button type="button" data-fp-zout title="Zoom out" aria-label="Zoom out"><i class="fa fa-minus" aria-hidden="true"></i></button>' +
+            '    </div>' +
+            '    <button type="button" data-fp-zreset title="Reset zoom and pan" aria-label="Reset view">100%</button>' +
+            '  </div>' +
+            '</div>';
+
+        applyFloorplanTransform(wrap, false);
 
         wrap.__usnFpState = {
             list: list,
@@ -5417,6 +5471,8 @@
         if (!wrap.__usnFpBound) {
             wrap.__usnFpBound = true;
             var dragMac = null, startX = 0, startY = 0, dragging = false;
+            var panning = false, panStartX = 0, panStartY = 0, panBaseX = 0, panBaseY = 0;
+            var pinchPts = {}, lastPinchDist = 0;
             var lastTapMac = '', lastTapTs = 0;
             function unpinMac(macToUnpin) {
                 var st = wrap.__usnFpState || {};
@@ -5456,48 +5512,113 @@
                 if (unpinBtn) {
                     ev.stopPropagation();
                     unpinMac(unpinBtn.getAttribute('data-fp-unpin'));
+                } else if (ev.target.closest('[data-fp-zin]')) {
+                    zoomFloorplanAt(wrap, 1.28, null, null, true);
+                } else if (ev.target.closest('[data-fp-zout]')) {
+                    zoomFloorplanAt(wrap, 1 / 1.28, null, null, true);
+                } else if (ev.target.closest('[data-fp-zreset]')) {
+                    S.fpView = { x: 0, y: 0, k: 1 };
+                    applyFloorplanTransform(wrap, true);
                 } else if (ev.target.closest('[data-fp-clearimg]')) {
                     try { window.localStorage.removeItem(st.IMG_KEY || 'unisense.floorplan.img'); } catch (clearErr) { /* ignore */ }
                     renderFloorplanView(wrap);
                 } else if (ev.target.closest('[data-fp-auto]')) {
                     try { window.localStorage.removeItem(st.POS_KEY || 'unisense.floorplan.pos'); } catch (autoErr) { /* ignore */ }
+                    S.fpView = { x: 0, y: 0, k: 1 };
                     renderFloorplanView(wrap);
                 }
             });
-            wrap.addEventListener('pointerdown', function (ev) {
-                if (ev.button && ev.button !== 0) { return; }
-                if (ev.target.closest && ev.target.closest('[data-fp-unpin]')) { return; }
-                var pin = ev.target.closest ? ev.target.closest('[data-fp-mac]') : null;
-                if (!pin) { return; }
-                var hitMac = pin.getAttribute('data-fp-mac');
-                var nowTs = Date.now();
-                if (pin.classList.contains('is-pinned') && lastTapMac === hitMac && (nowTs - lastTapTs) < 450) {
-                    lastTapMac = '';
-                    lastTapTs = 0;
-                    dragMac = null;
-                    dragging = false;
-                    unpinMac(hitMac);
+            wrap.addEventListener('dblclick', function (ev) {
+                var stage = ev.target.closest ? ev.target.closest('[data-fp-stage]') : null;
+                if (!stage || (ev.target.closest && (ev.target.closest('[data-fp-mac]') || ev.target.closest('[data-fp-zoom]')))) {
                     return;
                 }
-                lastTapMac = hitMac;
-                lastTapTs = nowTs;
-                dragMac = hitMac;
-                startX = ev.clientX;
-                startY = ev.clientY;
-                dragging = false;
+                S.fpView = { x: 0, y: 0, k: 1 };
+                applyFloorplanTransform(wrap, true);
+            });
+            wrap.addEventListener('wheel', function (ev) {
+                var stage = ev.target.closest ? ev.target.closest('[data-fp-stage]') : null;
+                if (!stage) { return; }
+                ev.preventDefault();
+                var sr = stage.getBoundingClientRect();
+                var factor = ev.deltaY < 0 ? 1.14 : (1 / 1.14);
+                zoomFloorplanAt(wrap, factor, ev.clientX - sr.left, ev.clientY - sr.top, false);
+            }, { passive: false });
+            wrap.addEventListener('pointerdown', function (ev) {
+                if (ev.button && ev.button !== 0) { return; }
+                if (ev.target.closest && (ev.target.closest('[data-fp-unpin]') || ev.target.closest('[data-fp-zoom]'))) { return; }
+                var pin = ev.target.closest ? ev.target.closest('[data-fp-mac]') : null;
+                if (pin) {
+                    var hitMac = pin.getAttribute('data-fp-mac');
+                    var nowTs = Date.now();
+                    if (pin.classList.contains('is-pinned') && lastTapMac === hitMac && (nowTs - lastTapTs) < 450) {
+                        lastTapMac = '';
+                        lastTapTs = 0;
+                        dragMac = null;
+                        dragging = false;
+                        unpinMac(hitMac);
+                        return;
+                    }
+                    lastTapMac = hitMac;
+                    lastTapTs = nowTs;
+                    dragMac = hitMac;
+                    startX = ev.clientX;
+                    startY = ev.clientY;
+                    dragging = false;
+                    return;
+                }
+                var stage = ev.target.closest ? ev.target.closest('[data-fp-stage]') : null;
+                if (!stage) { return; }
+                pinchPts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+                var pIds = Object.keys(pinchPts);
+                if (pIds.length >= 2) {
+                    panning = false;
+                    var ptA = pinchPts[pIds[0]], ptB = pinchPts[pIds[1]];
+                    lastPinchDist = Math.hypot(ptB.x - ptA.x, ptB.y - ptA.y) || 1;
+                    return;
+                }
+                panning = true;
+                panStartX = ev.clientX;
+                panStartY = ev.clientY;
+                panBaseX = S.fpView.x;
+                panBaseY = S.fpView.y;
+                stage.classList.add('is-panning');
             });
             window.addEventListener('pointermove', function (ev) {
+                var stage = wrap.querySelector('[data-fp-stage]');
+                if (pinchPts[ev.pointerId]) {
+                    pinchPts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+                    var pIds = Object.keys(pinchPts);
+                    if (pIds.length >= 2 && stage) {
+                        var ptA = pinchPts[pIds[0]], ptB = pinchPts[pIds[1]];
+                        var distNow = Math.hypot(ptB.x - ptA.x, ptB.y - ptA.y) || 1;
+                        if (lastPinchDist > 0) {
+                            var sr = stage.getBoundingClientRect();
+                            var midX = ((ptA.x + ptB.x) / 2) - sr.left;
+                            var midY = ((ptA.y + ptB.y) / 2) - sr.top;
+                            zoomFloorplanAt(wrap, distNow / lastPinchDist, midX, midY, false);
+                        }
+                        lastPinchDist = distNow;
+                        return;
+                    }
+                }
+                if (panning && stage) {
+                    S.fpView.x = panBaseX + (ev.clientX - panStartX);
+                    S.fpView.y = panBaseY + (ev.clientY - panStartY);
+                    applyFloorplanTransform(wrap, false);
+                    return;
+                }
                 if (!dragMac) { return; }
                 if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) { return; }
                 dragging = true;
-                var stage = wrap.querySelector('[data-fp-stage]');
                 var pin = wrap.querySelector('[data-fp-mac="' + dragMac + '"]');
                 if (!stage || !pin) { return; }
                 pin.classList.add('is-dragging');
                 pin.classList.add('is-pinned');
                 var r = stage.getBoundingClientRect();
-                var px = Math.max(3, Math.min(97, Math.round((ev.clientX - r.left) / r.width * 1000) / 10));
-                var py = Math.max(4, Math.min(95, Math.round((ev.clientY - r.top) / r.height * 1000) / 10));
+                var vk = S.fpView.k || 1;
+                var px = Math.max(3, Math.min(97, Math.round(((ev.clientX - r.left - S.fpView.x) / vk) / r.width * 1000) / 10));
+                var py = Math.max(4, Math.min(95, Math.round(((ev.clientY - r.top - S.fpView.y) / vk) / r.height * 1000) / 10));
                 pin.style.left = px + '%';
                 pin.style.top = py + '%';
                 var st = wrap.__usnFpState;
@@ -5510,7 +5631,16 @@
                     }
                 }
             });
-            window.addEventListener('pointerup', function () {
+            function endFpPointer(ev) {
+                if (ev && pinchPts[ev.pointerId]) {
+                    delete pinchPts[ev.pointerId];
+                    if (Object.keys(pinchPts).length < 2) { lastPinchDist = 0; }
+                }
+                if (panning) {
+                    panning = false;
+                    var stage = wrap.querySelector('[data-fp-stage]');
+                    if (stage) { stage.classList.remove('is-panning'); }
+                }
                 if (!dragMac) { return; }
                 var curMac = dragMac;
                 var wasDragging = dragging;
@@ -5531,7 +5661,9 @@
                 } else {
                     openDevice(curMac, 'overview');
                 }
-            });
+            }
+            window.addEventListener('pointerup', endFpPointer);
+            window.addEventListener('pointercancel', endFpPointer);
         }
     }
 

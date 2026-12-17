@@ -1771,6 +1771,12 @@ def main():
         pg.click('.usn-fp-pin >> nth=0'); pg.wait_for_timeout(200)
         check(not pg.locator('.usn-panel').is_hidden(), 'UniFi: clicking floorplan pin opens device panel')
         pg.click('.usn-panel [data-usn-act="close"]'); pg.wait_for_timeout(150)
+        pg.click('[data-fp-zin]'); pg.wait_for_timeout(200)
+        zoom_pct = pg.inner_text('[data-fp-zreset]').strip()
+        check(zoom_pct != '100%' and 'matrix' in pg.evaluate('getComputedStyle(document.querySelector("[data-fp-world]")).transform'),
+              'UniFi: floorplan zoom control zooms canvas above 100%')
+        pg.click('[data-fp-zreset]'); pg.wait_for_timeout(200)
+        check(pg.inner_text('[data-fp-zreset]').strip() == '100%', 'UniFi: floorplan zoom reset returns to 100%')
         pg.click('[data-usn-view="map"]'); pg.wait_for_timeout(200)
         pg.click('[data-usn="vpns"]'); pg.wait_for_timeout(300)
         check('WireGuard Peers' in pg.inner_text('[data-usn="unifi-modal"]') and 'wg0' in pg.inner_text('[data-usn="unifi-modal"]'),
