@@ -35,6 +35,11 @@ or email.
 Plugin Changelog
 ================
 
+1.31.0
+
+* Notifications: a weekly report (score, the week, devices to look at,
+  what happened) by ntfy and email; alerts name the device
+
 1.30.0
 
 * Shield: your devices this week (what each tried, known-bad, from the

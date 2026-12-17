@@ -1642,6 +1642,23 @@ def main():
               'the password is not kept in the page')
         pg.click('[data-upr="ntest"]'); pg.wait_for_timeout(600)
         check('ntfy: sent' in pg.inner_text('[data-upr="nmsg"]'), 'Send test reports each channel')
+        check(pg.is_checked('[data-upr-n="ev_weekly"]') and pg.input_value('[data-upr-n="weekly_day"]') == 'mon',
+              'weekly report: on, Mondays, by default')
+        pg.select_option('[data-upr-n="weekly_day"]', 'fri')
+        pg.click('[data-upr="nsave"]'); pg.wait_for_timeout(700)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/profiles/notify')]
+        n = sent[-1]['notify'] if sent else {}
+        check(n.get('weekly_day') == 'fri' and n.get('ev_weekly') is True, 'weekly report: the day is saved', n)
+        pg.click('[data-upr="npreview"]'); pg.wait_for_selector('[data-upr="nreport-text"]:not([hidden])', timeout=8000)
+        rt = pg.inner_text('[data-upr="nreport-text"]')
+        check(rt.startswith('Protection score: 65/100') and 'Devices to look at:' in rt and 'ps5 (192.168.1.42)' in rt,
+              'weekly report: Preview shows it in the page, nothing sent', rt[:120])
+        n_rep = getattr(_H2, 'PR_REPORTS', 0)
+        pg.click('[data-upr="nreport"]'); pg.wait_for_timeout(700)
+        check('ntfy: sent' in pg.inner_text('[data-upr="nmsg"]') and getattr(_H2, 'PR_REPORTS', 0) == n_rep + 1,
+              'weekly report: Send it now', pg.inner_text('[data-upr="nmsg"]'))
+        pg.click('[data-upr="npreview"]'); pg.wait_for_timeout(200)
+        check(pg.is_hidden('[data-upr="nreport-text"]'), 'weekly report: Preview again folds it away')
         sw = pg.evaluate("document.documentElement.scrollWidth")
         check(sw <= 1440, f'profiles: no horizontal overflow ({sw})')
         check(not errs, 'no console errors: ' + '; '.join(errs))

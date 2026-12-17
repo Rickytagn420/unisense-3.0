@@ -1061,7 +1061,7 @@ class Handler(SimpleHTTPRequestHandler):
         'self': 'a4:83:e7:11:22:33',
         'notify': {'newdevices': True, 'ntfy_url': 'https://ntfy.sh/x1wall-demo', 'ntfy_token': False, 'smtp_host': '',
                    'smtp_port': '587', 'smtp_security': 'starttls', 'smtp_user': '', 'smtp_pass': False, 'smtp_from': '',
-                   'smtp_to': '', 'ev_alerts': True, 'ev_requests': True, 'ev_devices': True},
+                   'smtp_to': '', 'ev_alerts': True, 'ev_requests': True, 'ev_devices': True, 'ev_weekly': True, 'weekly_day': 'mon'},
         'new': [{'mac': 'de:ad:be:ef:00:42', 'ips': ['192.168.1.88'], 't': int(time.time()) - 420},
                 {'mac': '7c:2e:0d:de:ad:01', 'ips': ['192.168.1.42'], 't': int(time.time()) - 3600}],
     }
@@ -1144,6 +1144,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'result': 'saved', 'settings': self.pr_settings()})
         if parts[0] == 'test':
             return self._json({'ok': True, 'results': {'ntfy': 'ok'}})
+        if parts[0] == 'report':
+            if b.get('send'):
+                Handler.PR_REPORTS = getattr(Handler, 'PR_REPORTS', 0) + 1
+                return self._json({'ok': True, 'results': {'ntfy': 'ok'}})
+            return self._json({'ok': True, 'title': 'UniSense weekly report', 'body': '\n'.join([
+                'Protection score: 65/100 (Fair)',
+                'To raise it: No device trying known-bad addresses (+20), DNS blocklist for malware domains (+10).', '',
+                'The week (Fri 11 Dec to Thu 17 Dec):', '- 6,455 blocked from the Internet (busiest day: Tue, 1,402)',
+                '- 25 stopped from your devices, 14 to known-bad addresses', '', 'Devices to look at:',
+                '- ps5 (192.168.1.42): 14 tries to known-bad addresses', '- Most stopped otherwise: pixel-9 (192.168.1.31), 22 stopped', '',
+                'What happened:', '- CINS Army could not be refreshed for 1 h', '- 1 unusual wave from the Internet (the largest: 640 blocks in one hour, Thu 16:00)',
+                '- 2 new device alerts', '', 'Lists: 5 on, all up to date.', '', 'UniSense on opnsense.home.arpa'])})
         return self._json({'result': 'failed'})
 
     def tm_db(self):

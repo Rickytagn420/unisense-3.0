@@ -45,7 +45,8 @@ class ProfilesController extends ApiControllerBase
     const PROFILE_FIELDS = ['name', 'devices', 'strict', 'bedtime', 'wd_from', 'wd_to', 'we_from', 'we_to',
         'services', 'svc_hours', 'svc_from', 'svc_to'];
     const NOTIFY_FIELDS = ['newdevices', 'ntfy_url', 'ntfy_token', 'smtp_host', 'smtp_port', 'smtp_security',
-        'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_to', 'ev_alerts', 'ev_requests', 'ev_devices'];
+        'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_to', 'ev_alerts', 'ev_requests', 'ev_devices', 'ev_weekly', 'weekly_day'];
+    const NOTIFY_SWITCHES = ['newdevices', 'ev_alerts', 'ev_requests', 'ev_devices', 'ev_weekly'];
     const SECRETS = ['ntfy_token', 'smtp_pass'];
 
     private function runJson($action, $timeout = 60)
@@ -104,7 +105,7 @@ class ProfilesController extends ApiControllerBase
             /* secrets never go back to the browser: only whether one is set */
             $notify[$f] = in_array($f, self::SECRETS) ? $v !== '' : $v;
         }
-        foreach (['newdevices', 'ev_alerts', 'ev_requests', 'ev_devices'] as $f) {
+        foreach (self::NOTIFY_SWITCHES as $f) {
             $notify[$f] = $notify[$f] === '1';
         }
         return ['profiles' => $profiles, 'quarantine' => self::macs((string)$mdl->quarantine),
@@ -368,7 +369,7 @@ class ProfilesController extends ApiControllerBase
                     continue;
                 }
                 $v = $in[$f];
-                if (in_array($f, ['newdevices', 'ev_alerts', 'ev_requests', 'ev_devices'])) {
+                if (in_array($f, self::NOTIFY_SWITCHES)) {
                     $set[$f] = !empty($v) && $v !== '0' && $v !== 'false' ? '1' : '0';
                 } elseif (in_array($f, self::SECRETS)) {
                     if (is_string($v) && $v !== '') {
@@ -389,6 +390,19 @@ class ProfilesController extends ApiControllerBase
             $mdl->setNodes($set);
             return null;
         }, 'UniSense: notification settings saved');
+    }
+
+    /** POST {send: 0|1}: the weekly report as it would go out now (a preview), or sent now */
+    public function reportAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $raw = json_decode((string)$this->request->getRawBody(), true);
+        $send = !empty($this->request->getPost('send')) || (is_array($raw) && !empty($raw['send']));
+        $out = trim((new Backend())->configdpRun('unisense notify report', [$send ? 'send' : 'preview'], false, 120));
+        $data = json_decode($out, true);
+        return is_array($data) ? $data : ['ok' => false, 'error' => $out === '' ? 'no response from configd' : substr($out, 0, 300)];
     }
 
     /** POST: send a test message with the saved settings */

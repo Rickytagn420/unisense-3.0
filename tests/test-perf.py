@@ -181,7 +181,7 @@ def main():
                                    '1.2.3.4', '115.64.181.190'))
     (sw / 'log' / ('filter_%s.log' % perth.strftime('%Y%m%d'))).write_text(''.join(lines))
     secs, mb, out = measure('import shield as S\nst = S.read_log(S.settings())\n'
-                            'print(sum(sum(d.values()) for d in st.get("days", {}).values()))', senv)
+                            'print(sum(v for d in st.get("days", {}).values() for k, v in d.items() if k in S.KINDS))', senv)
     budget('4,000 log lines (2,000 Shield blocks)', secs, mb, 3, 200, out)
     t('…and all 2,000 blocks were counted (the budget measured real work)', (out or '').strip().endswith('2000'), out)
     secs, mb, out = measure('import shield as S\nS.read_log(S.settings())', senv)

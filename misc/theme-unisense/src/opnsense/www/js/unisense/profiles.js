@@ -539,9 +539,17 @@
         notifyBox.innerHTML = '<div class="utm-card ush-card ush-sec upr-notify">' +
             '<div class="utm-card-head" role="button" tabindex="0" aria-expanded="false"><b><i class="fa fa-bell"></i> Notifications</b>' +
             '<span class="ush-sec-sum">' + (ch.length ? esc(ch.join(' + ')) : 'off') + '</span><i class="fa fa-chevron-down ush-sec-chev" aria-hidden="true"></i></div>' +
-            '<p class="ush-help">Get a message on your phone or by email. At most one message per kind each hour; more are grouped.</p>' +
+            '<p class="ush-help">Get a message on your phone or by email. At most one message per kind each hour; more are grouped. The weekly report goes out once on its day.</p>' +
             '<div class="upr-ev">' + sw('ev_alerts', 'A device tried to reach a known-bad address') + sw('ev_requests', 'Someone asked to unblock a website') +
             sw('ev_devices', 'A new device joined') + sw('newdevices', 'Watch for new devices (Overview card)') + '</div>' +
+            '<div class="upr-weekly">' + sw('ev_weekly', 'Weekly report') +
+            '<label class="ush-field upr-day"><span>Every</span><select class="form-control" data-upr-n="weekly_day" aria-label="Weekly report day">' +
+            [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']].map(function (o) {
+                return '<option value="' + o[0] + '"' + ((n.weekly_day || 'mon') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+            }).join('') + '</select></label><small class="utm-muted">at 08:00: the protection score, the week in numbers, devices to look at and what happened.</small>' +
+            '<span class="upr-weekly-btns"><button type="button" class="btn btn-default btn-xs" data-upr="npreview"><i class="fa fa-eye"></i> Preview</button>' +
+            '<button type="button" class="btn btn-default btn-xs" data-upr="nreport"><i class="fa fa-paper-plane"></i> Send it now</button></span></div>' +
+            '<pre class="upr-report" data-upr="nreport-text" hidden></pre>' +
             '<h4 class="upr-h">ntfy <small class="utm-muted">push to your phone with the free ntfy app</small></h4>' +
             '<div class="upr-grid">' + field('ntfy_url', 'Topic address', 'url', 'https://ntfy.sh/your-secret-topic') + field('ntfy_token', 'Access token (optional)', 'password', 'tk_…') + '</div>' +
             '<h4 class="upr-h">Email</h4>' +
@@ -586,6 +594,33 @@
                     }
                     var v = r && r.validations ? Object.keys(r.validations).map(function (k) { return r.validations[k]; }).join(' ') : '';
                     msg(v || (r && r.error) || 'Could not save.', 'is-error', 'nmsg');
+                });
+            } else if (e.target.closest('[data-upr="npreview"]')) {
+                var pre = notifyBox.querySelector('[data-upr="nreport-text"]');
+                if (!pre.hidden) {
+                    pre.hidden = true;
+                    return;
+                }
+                msg('Building the report…', '', 'nmsg');
+                post(API + 'report', { send: 0 }).then(function (r) {
+                    if (r && r.ok && r.body) {
+                        pre.textContent = r.body;
+                        pre.hidden = false;
+                        msg('', '', 'nmsg');
+                    } else {
+                        msg((r && r.error) || 'Could not build the report.', 'is-error', 'nmsg');
+                    }
+                });
+            } else if (e.target.closest('[data-upr="nreport"]')) {
+                msg('Sending the report…', '', 'nmsg');
+                post(API + 'report', { send: 1 }).then(function (r) {
+                    if (r && r.results) {
+                        msg(Object.keys(r.results).map(function (k) {
+                            return k + ': ' + (r.results[k] === 'ok' ? 'sent' : r.results[k]);
+                        }).join(' · '), r.ok ? 'is-ok' : 'is-error', 'nmsg');
+                    } else {
+                        msg((r && r.error) || 'Could not send.', 'is-error', 'nmsg');
+                    }
                 });
             } else if (e.target.closest('[data-upr="ntest"]')) {
                 msg('Sending…', '', 'nmsg');

@@ -98,5 +98,20 @@
         <ev_alerts type="BooleanField"><Default>1</Default><Required>Y</Required></ev_alerts>
         <ev_requests type="BooleanField"><Default>1</Default><Required>Y</Required></ev_requests>
         <ev_devices type="BooleanField"><Default>1</Default><Required>Y</Required></ev_devices>
+        <!-- the weekly report: on the chosen day at 08:00 (sent only once ntfy or email is set up) -->
+        <ev_weekly type="BooleanField"><Default>1</Default><Required>Y</Required></ev_weekly>
+        <weekly_day type="OptionField">
+            <Default>mon</Default>
+            <Required>Y</Required>
+            <OptionValues>
+                <mon>Monday</mon>
+                <tue>Tuesday</tue>
+                <wed>Wednesday</wed>
+                <thu>Thursday</thu>
+                <fri>Friday</fri>
+                <sat>Saturday</sat>
+                <sun>Sunday</sun>
+            </OptionValues>
+        </weekly_day>
     </items>
 </model>
