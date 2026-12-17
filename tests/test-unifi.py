@@ -102,7 +102,7 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
             if self.path.endswith('/cmd/devmgr') and body.get('cmd') in ('set-locate', 'unset-locate', 'restart'):
                 self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
                 return
-            if self.path.endswith('/cmd/stamgr') and body.get('cmd') == 'kick-sta':
+            if self.path.endswith('/cmd/stamgr') and body.get('cmd') in ('kick-sta', 'block-sta', 'unblock-sta'):
                 self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
                 return
             self.send_json(404, {'error': 'not found'})
@@ -121,6 +121,11 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                 authed_key = (key_hdr == api_key)
                 if self.path == '/proxy/network/api/self/sites' and authed_local:
                     self.send_json(200, {'data': [{'name': 'default', 'desc': 'Default Site'}]})
+                    return
+                if self.path.startswith('/proxy/network/api/s/default/stat/event') and authed_local:
+                    self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [
+                        {'time': 1765936800000, 'key': 'EVT_WU_Roam', 'msg': 'Living Room TV roamed to Hallway AP', 'ap': 'aa:bb:cc:11:22:01', 'user': '11:22:33:44:55:01', 'ssid': 'IoT'}
+                    ]})
                     return
                 if self.path.startswith('/proxy/network/integration/v1/'):
                     if not authed_key:
@@ -218,7 +223,28 @@ if has_openssl:
     t('fetch_sites lists controller sites', sites_res and sites_res[0]['name'] == 'default', sites_res)
     act_loc = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'locate', 'aa:bb:cc:11:22:01')
     act_kick = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'reconnect', '11:22:33:44:55:01')
-    t('UniFi write commands locate + reconnect succeed', act_loc.get('meta', {}).get('rc') == 'ok' and act_kick.get('meta', {}).get('rc') == 'ok')
+    act_blk = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'block_sta', '11:22:33:44:55:01')
+    act_unblk = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'unblock_sta', '11:22:33:44:55:01')
+    t('UniFi write commands locate, reconnect, block_sta + unblock_sta succeed',
+      all(r.get('meta', {}).get('rc') == 'ok' for r in (act_loc, act_kick, act_blk, act_unblk)))
+    evs = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).fetch_events(uos_cfg)
+    t('fetch_events returns UniFi roam/status events', evs and evs[0]['key'] == 'EVT_WU_Roam', evs)
+
+    # Roaming history tracking across polls
+    hdevs1 = {
+        'aa:bb:cc:11:22:01': {'kind': 'ap', 'name': 'Hallway AP'},
+        'aa:bb:cc:11:22:02': {'kind': 'ap', 'name': 'Office AP'},
+        '11:22:33:44:55:01': {'kind': 'client', 'online': True, 'known_only': False, 'link': 'wifi', 'parent': 'aa:bb:cc:11:22:01'},
+    }
+    unifi._update_history(hdevs1, 1000)
+    hdevs2 = {
+        'aa:bb:cc:11:22:01': {'kind': 'ap', 'name': 'Hallway AP'},
+        'aa:bb:cc:11:22:02': {'kind': 'ap', 'name': 'Office AP'},
+        '11:22:33:44:55:01': {'kind': 'client', 'online': True, 'known_only': False, 'link': 'wifi', 'parent': 'aa:bb:cc:11:22:02'},
+    }
+    unifi._update_history(hdevs2, 1600)
+    t('roaming history tracks previous AP and roam timestamp',
+      hdevs2['11:22:33:44:55:01'].get('roamed_from') == 'Hallway AP' and hdevs2['11:22:33:44:55:01'].get('ap_since') == 1600, hdevs2['11:22:33:44:55:01'])
 
     uos.shutdown()
     leg.shutdown()

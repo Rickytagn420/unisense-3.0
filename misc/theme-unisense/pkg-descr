@@ -45,9 +45,11 @@ Plugin Changelog
 * Network Map: dual authentication support (X-API-KEY for Classic and
   Integration API v1, plus local username/password session login)
 * Network Map: UniFi AP saucer SVG with LED status/locate ring, Wi-Fi
-  band/signal/SSID badges on client cards, sortable Device Table view,
-  By-AP grouping across VLANs, and Locate LED / Restart AP / Reconnect
-  Wi-Fi client actions in the device panel
+  band/signal/SSID badges on client cards, SSID filter pills and
+  automatic SSID-to-VLAN mapping, sortable Device Table view, By-AP
+  grouping across VLANs, AP roaming history, recent UniFi Wi-Fi events,
+  optional combined firewall + Wi-Fi blocking (block-sta), and Locate
+  LED / Restart AP / Reconnect Wi-Fi actions in the device panel
 * Dashboard: Wi-Fi & Access Points section in the UniSense Dashboard
   card showing online APs, connected clients, SSIDs, and radios
 * Fork maintenance: updated installer, updater, badges, and documentation

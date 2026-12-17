@@ -38,6 +38,7 @@ DB_DIR = os.environ.get('UNISENSE_DB', '/var/db/unisense')
 DISCOVERY_CACHE = os.path.join(DB_DIR, 'unifi_discovery.json')
 SESSION_CACHE = os.path.join(DB_DIR, 'unifi_session.json')
 DATA_CACHE = os.path.join(DB_DIR, 'unifi_data.json')
+HISTORY_CACHE = os.path.join(DB_DIR, 'unifi_history.json')
 
 DISCOVERY_PORTS = (11443, 1443, 443, 8443)
 DISCOVERY_TTL = 3600
@@ -97,6 +98,7 @@ def settings():
         'password': text('password', ''),
         'api_key': text('api_key', ''),
         'verify_tls': text('verify_tls', '0') == '1',
+        'block_wifi': text('block_wifi', '0') == '1',
     }
     if os.environ.get('UNISENSE_UNIFI_ENABLED') in ('0', '1'):
         cfg['enabled'] = os.environ['UNISENSE_UNIFI_ENABLED'] == '1'
@@ -548,6 +550,8 @@ class UniFiClient:
             'unlocate': ('devmgr', {'cmd': 'unset-locate', 'mac': mac}),
             'restart': ('devmgr', {'cmd': 'restart', 'mac': mac}),
             'reconnect': ('stamgr', {'cmd': 'kick-sta', 'mac': mac}),
+            'block_sta': ('stamgr', {'cmd': 'block-sta', 'mac': mac}),
+            'unblock_sta': ('stamgr', {'cmd': 'unblock-sta', 'mac': mac}),
         }
         if cmd_name not in endpoints:
             raise ValueError(f'Unsupported UniFi action: {cmd_name}')
@@ -570,6 +574,40 @@ class UniFiClient:
                 self._login(cfg['username'], cfg['password'])
                 return self._post_json(path, payload)
         raise ValueError('Configure an API key or a local UniFi username and password')
+
+    def fetch_events(self, cfg, limit=30):
+        path = f'{self.prefix}/api/s/{self.site}/stat/event?_limit={int(limit)}'
+        mode = (cfg.get('auth_mode') or 'auto').lower()
+        has_key = bool(cfg.get('api_key'))
+        has_local = bool(cfg.get('username') and cfg.get('password'))
+        raw = []
+        if mode in ('auto', 'api_key') and has_key:
+            try:
+                raw = self._get_json(path, headers={'X-API-KEY': cfg['api_key']}, use_opener=False).get('data') or []
+            except Exception:
+                if mode == 'api_key' or not has_local:
+                    raw = []
+        if not raw and mode in ('auto', 'local') and has_local:
+            self._ensure_local_session(cfg['username'], cfg['password'])
+            try:
+                raw = self._get_json(path).get('data') or []
+            except PermissionError:
+                self._login(cfg['username'], cfg['password'])
+                raw = self._get_json(path).get('data') or []
+        events = []
+        for ev in raw[:limit]:
+            if not isinstance(ev, dict):
+                continue
+            events.append({
+                'time': int(ev.get('time') or 0),
+                'key': str(ev.get('key') or ''),
+                'msg': str(ev.get('msg') or ''),
+                'subsystem': str(ev.get('subsystem') or ''),
+                'ap': norm_mac(ev.get('ap')),
+                'user': norm_mac(ev.get('user')),
+                'ssid': str(ev.get('ssid') or ''),
+            })
+        return events
 
     def fetch_classic_with_local(self, username, password):
         if not self._load_cookies(username):
@@ -866,9 +904,12 @@ def fetch_topology(cfg, force_discover=False):
     if devs is None:
         raise RuntimeError('; '.join(errors) or 'Authentication failed')
 
+    _update_history(devs, int(time.time()))
+
     return {
         'ok': True,
         'enabled': True,
+        'block_wifi': bool(cfg.get('block_wifi')),
         'controller': {
             'url': ctrl['url'],
             'flavor': ctrl['flavor'],
@@ -882,6 +923,49 @@ def fetch_topology(cfg, force_discover=False):
         'devices': devs,
         'ts': int(time.time()),
     }
+
+
+def _update_history(devs, now):
+    """Track AP association start times and recent roams across polls."""
+    hist = read_json(HISTORY_CACHE)
+    changed = False
+    for mac, d in devs.items():
+        if d.get('kind') != 'client' or d.get('known_only') or not d.get('online'):
+            continue
+        ap = d.get('parent') or ''
+        if not ap or d.get('link') != 'wifi':
+            continue
+        ap_name = (devs.get(ap) or {}).get('name') or ap
+        cur = hist.get(mac)
+        if not isinstance(cur, dict):
+            hist[mac] = {'ap': ap, 'ap_name': ap_name, 'since': now, 'roamed_from': '', 'roamed_at': 0}
+            changed = True
+        elif cur.get('ap') != ap:
+            cur = {
+                'ap': ap,
+                'ap_name': ap_name,
+                'since': now,
+                'roamed_from': cur.get('ap_name') or cur.get('ap') or '',
+                'roamed_at': now,
+            }
+            hist[mac] = cur
+            changed = True
+        elif not cur.get('since'):
+            cur['since'] = now
+            changed = True
+        entry = hist[mac]
+        d['ap_since'] = int(entry.get('since') or now)
+        if entry.get('roamed_from') and entry.get('roamed_at') and now - int(entry['roamed_at']) < 86400 * 7:
+            d['roamed_from'] = entry['roamed_from']
+            d['roamed_at'] = int(entry['roamed_at'])
+    # prune stale entries (> 30 days since last seen)
+    cutoff = now - 86400 * 30
+    for m in list(hist.keys()):
+        if m not in devs and int((hist[m] or {}).get('since') or 0) < cutoff:
+            del hist[m]
+            changed = True
+    if changed:
+        write_json(HISTORY_CACHE, hist, mode=0o644)
 
 
 def cmd_sync():
@@ -956,6 +1040,18 @@ def cmd_action(cmd_name, raw_mac):
         return out({'ok': False, 'error': str(e)[:200]})
 
 
+def cmd_events():
+    cfg = settings()
+    if not cfg['enabled']:
+        return out({'ok': True, 'events': []})
+    try:
+        ctrl = resolve_controller(cfg)
+        events = UniFiClient(ctrl, cfg).fetch_events(cfg)
+        return out({'ok': True, 'events': events})
+    except Exception as e:
+        return out({'ok': False, 'events': [], 'error': str(e)[:200]})
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'sync'
     if cmd == 'sync':
@@ -966,6 +1062,8 @@ def main():
         return cmd_discover()
     if cmd == 'sites':
         return cmd_sites()
+    if cmd == 'events':
+        return cmd_events()
     if cmd == 'action' and len(sys.argv) >= 4:
         return cmd_action(sys.argv[2], sys.argv[3])
     return out({'ok': False, 'error': f'unknown command: {cmd}'})

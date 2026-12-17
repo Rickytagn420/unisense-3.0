@@ -1569,3 +1569,38 @@
   padding-top: 12px;
   border-top: 1px solid var(--usn-line-2);
 }
+.usn-uevents-btn[hidden] { display: none; }
+.usn-ssid-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.usn-ssid-pill.is-active {
+  border-color: var(--usn-accent);
+  background: var(--usn-accent-soft);
+  color: var(--usn-accent-strong);
+}
+.usn-chip-warn {
+  background: var(--usn-warn-soft);
+  color: var(--usn-warn-text);
+}
+.usn-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.usn-event-row {
+  display: flex;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--usn-radius-sm);
+  background: var(--usn-surface-2);
+  font-size: 12.5px;
+}
+.usn-event-time {
+  flex: none;
+  color: var(--usn-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.usn-event-msg { color: var(--usn-text); }

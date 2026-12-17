@@ -270,6 +270,7 @@
         unifiCfg: null,     // last loaded UniFi settings
         viewMode: 'map',    // 'map' | 'table'
         groupByAp: false,   // group topology by UniFi AP / Wired when UniFi is enabled
+        ssidFilter: '',     // active SSID pill filter when UniFi is enabled
         tableSort: { col: 'online', dir: 1 },
         confirmRestart: null
     };
@@ -734,6 +735,13 @@
         } else if (S.filter !== 'all' && d.ifid !== S.filter) {
             return false;
         }
+        if (S.ssidFilter) {
+            var u = d.unifi;
+            var hasSsid = u && (u.essid === S.ssidFilter || (Array.isArray(u.ssids) && u.ssids.indexOf(S.ssidFilter) !== -1));
+            if (!hasSsid) {
+                return false;
+            }
+        }
         if (!S.query) {
             return true;
         }
@@ -763,6 +771,7 @@
             '    <label class="usn-switch" title="' + esc(t('groupHint', 'Off: one list, with each device\'s network on its card')) + '"><input type="checkbox" data-usn="group"> <span>' +
             esc(t('group', 'Group by network')) + '</span></label>' +
             '    <button type="button" class="btn btn-default btn-sm usn-byap-btn" data-usn="byap" hidden title="Group devices by Access Point across VLANs"><i class="fa fa-tower-broadcast" aria-hidden="true"></i> <span>By AP</span></button>' +
+            '    <button type="button" class="btn btn-default btn-sm usn-uevents-btn" data-usn="uevents" hidden title="Recent UniFi Wi-Fi events"><i class="fa fa-wave-square" aria-hidden="true"></i> <span>Events</span></button>' +
             '    <span class="usn-view-seg" role="group" aria-label="View">' +
             '      <button type="button" class="btn btn-default btn-sm" data-usn-view="map" title="Topology map"><i class="fa fa-sitemap" aria-hidden="true"></i></button>' +
             '      <button type="button" class="btn btn-default btn-sm" data-usn-view="table" title="Device table"><i class="fa fa-table-list" aria-hidden="true"></i></button>' +
@@ -850,8 +859,19 @@
             e.stopPropagation();
             openUnifiModal();
         });
+        root.querySelector('[data-usn="uevents"]').addEventListener('click', function (e) {
+            e.stopPropagation();
+            openUnifiEventsModal();
+        });
         bindUnifiModal();
         root.querySelector('[data-usn="filters"]').addEventListener('click', function (e) {
+            var sb = e.target.closest ? e.target.closest('button[data-ssid]') : null;
+            if (sb) {
+                var ssid = sb.getAttribute('data-ssid');
+                S.ssidFilter = S.ssidFilter === ssid ? '' : ssid;
+                renderAll();
+                return;
+            }
             var b = e.target.closest ? e.target.closest('button[data-filter]') : null;
             if (b) {
                 S.filter = b.getAttribute('data-filter');
@@ -990,6 +1010,26 @@
             html += '<button type="button" role="tab" data-filter="blocked" class="usn-filter-blocked' + (S.filter === 'blocked' ? ' is-active' : '') +
                 '" aria-selected="' + (S.filter === 'blocked') + '"><i class="fa fa-lock" aria-hidden="true"></i> ' +
                 esc(t('blocked', 'Blocked')) + ' ' + nBlocked + '</button>';
+        }
+        if (S.unifi && S.unifi.ok && S.unifi.enabled) {
+            var ssidSeen = {};
+            Object.keys(S.devices).forEach(function (m) {
+                var u = S.devices[m].unifi;
+                if (u && u.essid) {
+                    ssidSeen[u.essid] = true;
+                }
+            });
+            var ssids = Object.keys(ssidSeen).sort();
+            if (S.ssidFilter && !ssidSeen[S.ssidFilter]) {
+                S.ssidFilter = '';
+            }
+            ssids.forEach(function (s) {
+                var on = S.ssidFilter === s;
+                html += '<button type="button" data-ssid="' + esc(s) + '" class="usn-ssid-pill' + (on ? ' is-active' : '') +
+                    '" aria-pressed="' + on + '"><i class="fa fa-wifi" aria-hidden="true"></i> ' + esc(s) + '</button>';
+            });
+        } else {
+            S.ssidFilter = '';
         }
         setHtml(box, html);
     }
@@ -2822,6 +2862,10 @@
             byAp.classList.toggle('is-active', !!S.groupByAp);
             byAp.setAttribute('aria-pressed', S.groupByAp ? 'true' : 'false');
         }
+        var evBtn = root.querySelector('[data-usn="uevents"]');
+        if (evBtn) {
+            evBtn.hidden = !(u && u.ok && u.enabled);
+        }
         root.querySelectorAll('[data-usn-view]').forEach(function (vb) {
             var active = vb.getAttribute('data-usn-view') === S.viewMode;
             vb.classList.toggle('is-active', active);
@@ -3011,6 +3055,13 @@
                 }
                 toast(on ? name + ' ' + t('isBlocked', 'is blocked: nothing gets through the firewall.') :
                     name + ' ' + t('isAllowed', 'is allowed again.'), on ? 'blocked' : 'allowed', mac);
+                if (S.unifi && S.unifi.ok && S.unifi.enabled && S.unifi.block_wifi && d.unifi && d.unifi.kind === 'client') {
+                    postJson('/api/unisense/networkmap/unifi_action', { action: on ? 'block_sta' : 'unblock_sta', mac: mac }).then(function (ur) {
+                        if (ur && !ur.ok && ur.error) {
+                            toast('UniFi Wi-Fi block: ' + ur.error, 'error');
+                        }
+                    });
+                }
             } else {
                 /* back to how it was, without a show */
                 delete S.anim[mac];
@@ -3097,10 +3148,12 @@
         var net = S.interfaces.filter(function (i) { return i.id === d.ifid; })[0];
         var up = parentOf(mac);
         var lt = linkType(mac, up && S.devices[up] ? up : '');
+        var weakSig = !!(d.unifi && d.unifi.link === 'wifi' && d.unifi.signal && +d.unifi.signal < -75);
         return '<div class="usn-p-chips"><span class="usn-chip usn-chip-' + (d.online ? 'ok' : 'neutral') + '">' +
             esc(d.online ? t('online', 'Online') : t('offline', 'Offline')) + '</span>' +
             (S.blocked[mac] ? '<span class="usn-chip usn-chip-crit"><i class="fa fa-lock"></i> ' + esc(t('blocked', 'Blocked')) + '</span>' : '') +
-            '<span class="usn-chip usn-chip-neutral usn-chip-link is-' + lt + '">' + esc(t('link_' + lt, LINK_NAMES[lt])) + '</span></div>' +
+            '<span class="usn-chip usn-chip-neutral usn-chip-link is-' + lt + '">' + esc(t('link_' + lt, LINK_NAMES[lt])) + '</span>' +
+            (weakSig ? '<span class="usn-chip usn-chip-warn">Weak signal</span>' : '') + '</div>' +
             '<div class="usn-p-rate" data-usn-panel-rate></div>' +
             infoRows([
                 [t('ip', 'IP address'), d.ips.length ? d.ips.map(esc).join('<br>') : '&mdash;'],
@@ -3141,6 +3194,22 @@
         return btns.length ? '<div class="usn-p-uacts">' + btns.join('') + '</div>' : '';
     }
 
+    function ssidVlanMap() {
+        var map = {};
+        Object.keys(S.devices).forEach(function (m) {
+            var dev = S.devices[m];
+            var u = dev.unifi;
+            if (u && u.essid && dev.ifid) {
+                var ifc = S.interfaces.filter(function (i) { return i.id === dev.ifid; })[0];
+                var n = ifc ? ifc.name : dev.ifname;
+                if (n) {
+                    (map[u.essid] = map[u.essid] || {})[n] = true;
+                }
+            }
+        });
+        return map;
+    }
+
     function unifiOverviewRows(d) {
         var u = d.unifi;
         if (!u) {
@@ -3160,12 +3229,25 @@
             out.push(['Radios', esc(rStr)]);
         }
         if (Array.isArray(u.ssids) && u.ssids.length) {
-            out.push(['Wi-Fi SSIDs', esc(u.ssids.join(', '))]);
+            var sv = ssidVlanMap();
+            var ssidStr = u.ssids.map(function (s) {
+                var vs = sv[s] ? Object.keys(sv[s]) : [];
+                return vs.length ? s + ' (' + vs.join('/') + ')' : s;
+            }).join(', ');
+            out.push(['Wi-Fi SSIDs', esc(ssidStr)]);
         }
         if (u.essid) {
             var wifiInfo = esc(u.essid) + (u.band ? ' · ' + esc(u.band) : '') +
                 (u.channel ? ' · ch ' + esc(u.channel) : '') + (u.signal ? ' · ' + esc(u.signal) + ' dBm' : '');
             out.push(['Wi-Fi network', wifiInfo]);
+        }
+        if (u.ap_since) {
+            var dur = Math.max(0, Math.round(Date.now() / 1000) - u.ap_since);
+            out.push(['On AP for', esc(fmtUptimeShort(dur) || '<1m')]);
+        }
+        if (u.roamed_from && u.roamed_at) {
+            var ago = Math.max(0, Math.round(Date.now() / 1000) - u.roamed_at);
+            out.push(['Last roam', 'from ' + esc(u.roamed_from) + ' · ' + esc(fmtUptimeShort(ago) || 'just now') + ' ago']);
         }
         if (u.tx_rate || u.rx_rate) {
             var phy = [u.tx_rate ? 'TX ' + Math.round(u.tx_rate / 1000) + ' Mbps' : '',
@@ -3818,6 +3900,7 @@
             '      </div></div>' +
             '  </div>' +
             '  <label class="usn-switch"><input type="checkbox" id="usn-u-tls"' + (cfg.verify_tls ? ' checked' : '') + '> <span>Verify TLS certificate (off for self-signed)</span></label>' +
+            '  <label class="usn-switch"><input type="checkbox" id="usn-u-blockwifi"' + (cfg.block_wifi ? ' checked' : '') + '> <span>Also block/disconnect blocked devices on UniFi Wi-Fi</span></label>' +
             '  <div class="usn-dialog-msg" data-usn-umodal="msg" role="alert"></div>' +
             '</div>' +
             '<footer class="usn-modal-foot">' +
@@ -3836,9 +3919,31 @@
             username: String(el.querySelector('#usn-u-user').value || '').trim(),
             password: String(el.querySelector('#usn-u-pass').value || ''),
             verify_tls: !!el.querySelector('#usn-u-tls').checked,
+            block_wifi: !!el.querySelector('#usn-u-blockwifi').checked,
             clear_api_key: el.dataset.clearKey === '1',
             clear_password: el.dataset.clearPass === '1'
         };
+    }
+
+    function openUnifiEventsModal() {
+        var el = unifiModalEl();
+        if (!el) {
+            return;
+        }
+        el.hidden = false;
+        el.innerHTML = '<div class="usn-modal-card"><div class="usn-loading"><i class="fa fa-spinner fa-pulse"></i></div></div>';
+        fetchJson('/api/unisense/networkmap/unifi_events', 20000).then(function (res) {
+            var evs = (res && Array.isArray(res.events)) ? res.events : [];
+            var body = evs.length ? '<div class="usn-events-list">' + evs.map(function (ev) {
+                var when = ev.time ? new Date(ev.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+                return '<div class="usn-event-row"><span class="usn-event-time">' + esc(when) + '</span>' +
+                    '<span class="usn-event-msg">' + esc(ev.msg || ev.key) + '</span></div>';
+            }).join('') : '<p class="usn-pop-empty">' + esc((res && res.error) || 'No recent UniFi events.') + '</p>';
+            el.innerHTML = '<div class="usn-modal-card">' +
+                '<header class="usn-modal-head"><span><i class="fa fa-wave-square" aria-hidden="true"></i> <b>Recent UniFi Wi-Fi Events</b></span>' +
+                '<button type="button" class="usn-p-close" data-usn-umodal="close" aria-label="' + esc(t('close', 'Close')) + '"><i class="fa fa-xmark"></i></button></header>' +
+                '<div class="usn-modal-body">' + body + '</div></div>';
+        });
     }
 
     function bindUnifiModal() {

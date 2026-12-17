@@ -1490,6 +1490,66 @@ def main():
         pg.evaluate("fetch('/__aghdays', {method: 'POST', body: '0'})")
         ctx.close()
 
+        # ------------------------------------------------------ UniFi OS integration
+        print('network map: UniFi OS topology, views, SSID pills, Wi-Fi block & dashboard')
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        now_s = int(time.time())
+        unifi_mock = {
+            'ok': True, 'enabled': True, 'block_wifi': True,
+            'controller': {'url': 'https://192.168.1.50:1443', 'flavor': 'unifi-os', 'name': 'UOS Server', 'site': 'default', 'auth': 'local'},
+            'devices': {
+                'b4:fb:e4:12:34:56': {'mac': 'b4:fb:e4:12:34:56', 'ip': '192.168.1.10', 'name': 'Hallway U6-Pro',
+                                      'model': 'U6-Pro', 'version': '6.6.77', 'uptime': 86400, 'locating': False,
+                                      'radios': [{'band': '5G', 'channel': 36, 'cu': 12}], 'kind': 'ap', 'online': True,
+                                      'parent': '', 'link': 'cable', 'ssids': ['HomeWiFi', 'IoT'], 'clients': 2},
+                '24:62:ab:00:00:01': {'mac': '24:62:ab:00:00:01', 'ip': '192.168.20.15', 'name': 'Shelly Plug',
+                                      'kind': 'client', 'online': True, 'parent': 'b4:fb:e4:12:34:56', 'link': 'wifi',
+                                      'essid': 'IoT', 'band': '2.4G', 'channel': 6, 'signal': -54, 'tx_rate': 144000,
+                                      'rx_rate': 130000, 'satisfaction': 98, 'ap_since': now_s - 7200,
+                                      'roamed_from': 'Garage AP', 'roamed_at': now_s - 7200}
+            }
+        }
+        uacts = []
+        pg.route('**/api/unisense/networkmap/unifi', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(unifi_mock)))
+        pg.route('**/api/unisense/networkmap/unifi_events', lambda r: r.fulfill(status=200, content_type='application/json',
+                 body=json.dumps({'ok': True, 'events': [{'time': now_s * 1000, 'key': 'EVT_WU_Roam', 'msg': 'Shelly Plug roamed to Hallway U6-Pro'}]})))
+        def on_uact(r):
+            uacts.append(json.loads(r.post_data or '{}'))
+            r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True}))
+        pg.route('**/api/unisense/networkmap/unifi_action', on_uact)
+        pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-ap-art', timeout=15000); pg.wait_for_timeout(400)
+        check(pg.locator('.usn-ap-art.is-on').count() == 1 and pg.locator('button[data-ssid="IoT"]').count() == 1,
+              'UniFi: AP saucer SVG and SSID filter pill render')
+        pg.click('button[data-ssid="IoT"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.usn-tile[data-mac="24:62:ab:00:00:01"]').count() == 1 and pg.locator('.usn-tile[data-mac="7c:2e:0d:de:ad:01"]').count() == 0,
+              'UniFi: SSID pill filters map to matching SSID')
+        pg.click('button[data-ssid="IoT"]'); pg.wait_for_timeout(200)
+        pg.click('[data-usn="byap"]'); pg.wait_for_timeout(300)
+        check(pg.get_attribute('[data-mac="24:62:ab:00:00:01"]', 'data-usn-up') == 'b4:fb:e4:12:34:56',
+              'UniFi: By AP groups cross-VLAN wireless client under its AP')
+        pg.click('[data-usn-view="table"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.usn-table tbody tr').count() >= 5 and '-54 dBm' in pg.inner_text('.usn-table'),
+              'UniFi: Device Table view shows rows and signal pill')
+        pg.click('[data-usn-view="map"]'); pg.wait_for_timeout(200)
+        pg.click('[data-usn="uevents"]'); pg.wait_for_timeout(300)
+        check('roamed to Hallway U6-Pro' in pg.inner_text('[data-usn="unifi-modal"]'), 'UniFi: recent events modal shows events')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        pg.locator('[data-mac="24:62:ab:00:00:01"]').dispatch_event('click'); pg.wait_for_timeout(300)
+        panel_txt = pg.inner_text('.usn-panel')
+        check('On AP for' in panel_txt and 'Garage AP' in panel_txt and pg.locator('[data-usn-uact="reconnect"]').count() == 1,
+              'UniFi: Overview shows AP duration, roam history, and Reconnect Wi-Fi button')
+        pg.click('.usn-panel [data-usn-act="close"]'); pg.wait_for_timeout(200)
+        pg.hover('[data-mac="24:62:ab:00:00:01"]'); pg.click('[data-mac="24:62:ab:00:00:01"] .usn-lock'); pg.wait_for_timeout(600)
+        check(any(a.get('action') == 'block_sta' and a.get('mac') == '24:62:ab:00:00:01' for a in uacts),
+              f'UniFi: block_wifi syncs block_sta when blocking client {uacts}')
+        pg.click('[data-mac="24:62:ab:00:00:01"] .usn-lock'); pg.wait_for_timeout(600)
+        pg.click('[data-usn="byap"]'); pg.check('[data-usn="group"]'); pg.wait_for_timeout(200)
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('[data-usd-sec="wifi"]:not([hidden])', timeout=10000)
+        check('Hallway U6-Pro' in pg.inner_text('[data-usd-sec="wifi"]'), 'UniFi: Dashboard widget reveals Wi-Fi & Access Points section')
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+
         # ------------------------------------------------------ tablet widths
         for w in (800, 1024):
             print(f'tablet {w}px')

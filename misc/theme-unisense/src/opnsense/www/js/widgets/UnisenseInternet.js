@@ -651,12 +651,13 @@ export default class UnisenseInternet extends BaseWidget {
         }
         const devs = Object.values(d.devices);
         const aps = devs.filter((x) => x && (x.kind === 'ap' || x.kind === 'switch'));
-        const wifiClients = devs.filter((x) => x && x.kind === 'client' && !x.known_only && x.link === 'wifi' && x.online).length;
+        const wifiClients = devs.filter((x) => x && x.kind === 'client' && !x.known_only && x.link === 'wifi' && x.online);
+        const weakClients = wifiClients.filter((x) => x.signal && +x.signal < -75).length;
         this.unifiOk = true;
         sec.prop('hidden', !this.has('wifi'));
         const upAps = aps.filter((x) => x.online).length;
-        root.find('[data-usd="wifi-count"]').prop('hidden', !aps.length && !wifiClients)
-            .text(`${upAps} / ${aps.length} ${T('up_', 'up')} · ${wifiClients} ${T('clientsShort', 'clients')}`);
+        root.find('[data-usd="wifi-count"]').prop('hidden', !aps.length && !wifiClients.length)
+            .text(`${upAps} / ${aps.length} ${T('up_', 'up')} · ${wifiClients.length} ${T('clientsShort', 'clients')}${weakClients ? ` · ${weakClients} weak` : ''}`);
         const list = root.find('[data-usd="wifi"]');
         aps.sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || String(a.name || '').localeCompare(String(b.name || '')));
         list.html(aps.map((ap) => {

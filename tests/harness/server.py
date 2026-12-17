@@ -469,6 +469,23 @@ class Handler(SimpleHTTPRequestHandler):
                 body = {}
         if name == 'ports':
             return self._json(PORTS)
+        if name == 'unifi':
+            return self._json({'ok': True, 'enabled': False, 'controller': None, 'devices': {}})
+        if name == 'unifi_settings':
+            if self.command == 'POST':
+                return self._json({'result': 'saved', 'unifi': body.get('unifi') or {}})
+            return self._json({'unifi': {'enabled': False, 'url': '', 'site': 'default', 'auth_mode': 'auto',
+                                         'username': '', 'password': False, 'api_key': False, 'verify_tls': False, 'block_wifi': False}})
+        if name == 'unifi_discover':
+            return self._json({'ok': True, 'controllers': []})
+        if name == 'unifi_test':
+            return self._json({'ok': False, 'error': 'UniFi mock not enabled'})
+        if name == 'unifi_sites':
+            return self._json({'ok': True, 'sites': [{'name': 'default', 'desc': 'Default'}]})
+        if name == 'unifi_action':
+            return self._json({'ok': True, 'action': body.get('action', ''), 'mac': body.get('mac', '')})
+        if name == 'unifi_events':
+            return self._json({'ok': True, 'events': []})
         if name == 'search_device':
             return self._json(grid([dict(uuid=u, **v) for u, v in sorted(LABELS.items())]))
         if self.command != 'POST':

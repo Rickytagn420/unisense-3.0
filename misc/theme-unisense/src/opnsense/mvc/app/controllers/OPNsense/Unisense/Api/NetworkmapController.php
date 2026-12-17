@@ -88,6 +88,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
             'password' => (string)$u->password !== '',
             'api_key' => (string)$u->api_key !== '',
             'verify_tls' => (string)$u->verify_tls === '1',
+            'block_wifi' => (string)$u->block_wifi === '1',
         ];
     }
 
@@ -104,6 +105,9 @@ class NetworkmapController extends ApiMutableModelControllerBase
             }
             if (array_key_exists('verify_tls', $input)) {
                 $set['verify_tls'] = !empty($input['verify_tls']) && $input['verify_tls'] !== '0' && $input['verify_tls'] !== 'false' ? '1' : '0';
+            }
+            if (array_key_exists('block_wifi', $input)) {
+                $set['block_wifi'] = !empty($input['block_wifi']) && $input['block_wifi'] !== '0' && $input['block_wifi'] !== 'false' ? '1' : '0';
             }
             foreach (['url', 'site', 'auth_mode', 'username'] as $f) {
                 if (array_key_exists($f, $input)) {
@@ -217,7 +221,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
         }
         $cmd = strtolower(trim((string)($body['action'] ?? '')));
         $mac = strtolower(trim((string)($body['mac'] ?? '')));
-        if (!in_array($cmd, ['locate', 'unlocate', 'restart', 'reconnect'], true)) {
+        if (!in_array($cmd, ['locate', 'unlocate', 'restart', 'reconnect', 'block_sta', 'unblock_sta'], true)) {
             return ['ok' => false, 'error' => 'Unsupported action'];
         }
         if (!preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $mac)) {
@@ -225,6 +229,15 @@ class NetworkmapController extends ApiMutableModelControllerBase
         }
         $out = json_decode(trim((new Backend())->configdpRun('unisense networkmap unifiaction', [$cmd, $mac], false, 20)), true);
         return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
+    }
+
+    /**
+     * Recent UniFi Wi-Fi / AP events
+     */
+    public function unifiEventsAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unifievents', false, 20)), true);
+        return is_array($out) ? $out : ['ok' => false, 'events' => []];
     }
 
     public function getDeviceAction($uuid = null)

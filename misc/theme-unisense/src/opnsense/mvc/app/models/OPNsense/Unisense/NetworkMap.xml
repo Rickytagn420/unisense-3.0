@@ -1,6 +1,6 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.4.0</version>
+    <version>1.5.0</version>
     <description>UniSense network map device labels and UniFi OS integration</description>
     <items>
         <unifi>
@@ -42,6 +42,10 @@
                 <Required>Y</Required>
                 <Default>0</Default>
             </verify_tls>
+            <block_wifi type="BooleanField">
+                <Required>Y</Required>
+                <Default>0</Default>
+            </block_wifi>
         </unifi>
         <devices>
             <device type="ArrayField">
