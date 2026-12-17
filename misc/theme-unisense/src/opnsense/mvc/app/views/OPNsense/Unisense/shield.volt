@@ -78,7 +78,8 @@
      data-t-keys-help="{{ lang._('Optional free API keys: the address check then also shows VirusTotal and AbuseIPDB scores. Keys stay on the firewall.') }}"
      data-t-save="{{ lang._('Save') }}"
      data-t-saved="{{ lang._('Saved') }}"
-     data-t-checkup="{{ lang._('Security checkup') }}"
+     data-t-checkup="{{ lang._('Protection score') }}"
+     data-t-timeline="{{ lang._('Last 24 hours') }}"
      data-t-gaming="{{ lang._('Gaming-safe: Shield only adds lookups in the firewall address tables. Nothing is inspected or slowed down, and scanner lists never touch your outgoing connections.') }}"
      data-t-error="{{ lang._('Could not read Shield. Check your privileges or try again.') }}">
     <div class="utm-loading"><i class="fa fa-spinner fa-pulse fa-fw"></i></div>

@@ -173,6 +173,17 @@ def main():
 
     print('lookups')
     sys.path.insert(0, str(SCRIPT.parent))
+    wf = work / 'same.json'
+
+    def wa(data):
+        subprocess.run([sys.executable, '-c', 'import sys; sys.path.insert(0, %r); import trafficmap; '
+                        'trafficmap.write_atomic(%r, %r)' % (str(SCRIPT.parent), str(wf), data)], check=True, env=env)
+    wa('{"a":1}')
+    os.utime(wf, (1000, 1000))
+    wa('{"a":1}')
+    t('the same content again: the file is not rewritten', wf.stat().st_mtime == 1000)
+    wa('{"a":2}')
+    t('…new content is', wf.read_text() == '{"a":2}' and wf.stat().st_mtime > 1000)
     os.environ['UNISENSE_DB_DIR'] = str(work / 'db')
     import importlib
     tm = importlib.import_module('trafficmap')

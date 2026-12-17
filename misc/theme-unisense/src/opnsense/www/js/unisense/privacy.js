@@ -117,6 +117,11 @@
     };
 
     var S = { settings: null, info: null, sum: null, log: null, names: {}, filter: 'all', search: '', dev: '', timer: null, busy: false };
+    /* #privacy&dev=10.10.0.20 (from the Network Map): open the query log on that device */
+    var hashDev = /[#&]dev=([0-9a-fA-F:.]{2,45})(?:&|$)/.exec(location.hash);
+    if (hashDev) {
+        S.dev = hashDev[1];
+    }
     /* blocked services: generic icons per group (no brand logos) */
     var SVC_GROUPS = [['social', 'Social', 'fa-users'], ['messaging', 'Messaging', 'fa-comment'], ['video', 'Video and streaming', 'fa-play'],
         ['games', 'Games', 'fa-cubes'], ['ai', 'AI chat', 'fa-wand-magic-sparkles']];
@@ -149,6 +154,8 @@
             '</div><div class="ush-col">' +
             card('settings', t('blocking', 'Blocking'), '', '') +
             card('services', t('services', 'Blocked services'), 'Block a whole app on every device with one switch. Gaming platforms are never on this list.', '') +
+            card('health', t('health', 'List health'), 'The lists Unbound blocks with: how big, what each adds of its own, and whether they still update.', '',
+                '<button type="button" class="btn btn-default btn-xs" data-upv="health-check"><i class="fa fa-rotate"></i> Check again</button>') +
             card('rules', t('rules', 'Your rules'), 'Domains you allow are never blocked; domains you block are blocked with all their subdomains.', '') +
             card('bypass', t('bypass', 'Stop devices going around it'), 'Some devices and apps ignore your DNS: hard-coded servers (8.8.8.8), DNS-over-TLS, DNS-over-HTTPS.', '') +
             '</div></div></div>';
@@ -199,6 +206,100 @@
             S.info = d.info;
             render();
         });
+    }
+
+    /* list health: worked out on the firewall once per list change (a few seconds the first time) */
+    function loadHealth(force) {
+        if (!S.settings || S.settings.provider !== 'unbound' || S.healthBusy) {
+            return;
+        }
+        S.healthBusy = true;
+        S.healthAt = Date.now();
+        renderHealth();
+        fetchJson(API + 'lists' + (force ? '?force=1' : ''), 300000).then(function (r) {
+            S.healthBusy = false;
+            S.health = r || { ok: false, error: 'Could not check the lists.' };
+            renderHealth();
+        });
+    }
+
+    function ago(ts) {
+        var s = Math.max(0, Date.now() / 1000 - ts);
+        if (s < 3600) {
+            return Math.max(1, Math.round(s / 60)) + ' min ago';
+        }
+        return s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago';
+    }
+
+    function renderHealth() {
+        var c = q('health-card');
+        if (!c) {
+            return;
+        }
+        c.hidden = !S.settings || S.settings.provider !== 'unbound';
+        var h = S.health;
+        var btn = q('health-check');
+        if (btn) {
+            btn.disabled = !!S.healthBusy;
+        }
+        if (S.healthBusy && !h) {
+            setHtml(q('health'), '<p class="upv-note"><i class="fa fa-spinner fa-spin"></i> Reading the lists (a few seconds)…</p>');
+            return;
+        }
+        if (!h || !h.ok) {
+            setHtml(q('health'), '<p class="upv-note">' + esc((h && h.error) || '') + '</p>');
+            return;
+        }
+        var lists = (h.lists || []).slice().sort(function (a, b) { return (b.domains || 0) - (a.domains || 0); });
+        if (!lists.length) {
+            setHtml(q('health'), '<p class="upv-note">' + esc(h.note || 'No lists yet.') + '</p>');
+            return;
+        }
+        var name = function (code) {
+            var x = lists.filter(function (l) { return l.code === code; })[0];
+            return x ? x.name || code : code;
+        };
+        var hn = function (n) {
+            return n < 10000 ? Number(n || 0).toLocaleString() : num(n);
+        };
+        /* the share of blocked names that more than one list carries */
+        var dup = h.distinct ? Math.round(100 * (h.multi || 0) / h.distinct) : 0;
+        var html = '<div class="upv-health-sum"><span><b>' + esc(num(h.distinct)) + '</b> domains blocked</span>' +
+            '<span>' + esc(lists.length) + (lists.length === 1 ? ' list' : ' lists') + (dup ? ', ' + dup + '% on more than one' : '') + '</span>' +
+            (h.reload && h.reload.seconds !== undefined ? '<span>' + (h.reload.quick ? 'Last list update (quick edit): <b>' : 'Last rebuild of the lists: <b>') +
+                esc(h.reload.seconds) + ' s</b>, ' + esc(ago(h.reload.at)) + '</span>' : '') +
+            '</div>';
+        var STATE = { ok: ['is-ok', 'Up to date'], old: ['is-old', 'Due for its daily refresh'], stale: ['is-warn', 'Not updating: the last download failed'],
+            missing: ['is-bad', 'Never downloaded'], empty: ['is-bad', 'Empty'] };
+        html += '<table class="upv-health"><thead><tr><th>List</th><th class="num">Domains</th><th class="num" title="Domains no other list has">Own</th><th>Updated</th></tr></thead><tbody>' +
+            lists.map(function (l) {
+                var st = STATE[l.state] || STATE.ok;
+                return '<tr><td title="' + esc((l.name || l.code) + ' · ' + l.url) + '"><span class="upv-hdot ' + st[0] + '"></span>' + esc(l.name || l.code) + '</td>' +
+                    '<td class="num">' + esc(hn(l.domains || 0)) + '</td><td class="num">' + esc(hn(l.unique || 0)) + '</td>' +
+                    '<td class="upv-hwhen ' + (l.state !== 'ok' ? st[0] : '') + '" title="' + esc(st[1]) + '">' +
+                    (l.state === 'missing' || l.state === 'empty' ? esc(st[1]) : l.updated ? esc(ago(l.updated)) : '&mdash;') + '</td></tr>';
+            }).join('') + '</tbody></table>';
+        /* a list (almost) inside the others only makes every reload heavier */
+        /* only for lists an extra switch adds: the level's lists come back with every save */
+        var tips = lists.filter(function (l) {
+            return /^extra:/.test(l.from || '') && l.domains >= 1000 && lists.length > 1 && l.unique / l.domains < 0.05;
+        }).map(function (l) {
+            var best = Object.keys(l.shared || {}).sort(function (a, b) { return l.shared[b] - l.shared[a]; })[0];
+            var pct = Math.floor(100 * (l.domains - l.unique) / l.domains);
+            var extra = EXTRAS[l.from.slice(6)];
+            return '<li><b>' + esc(l.name || l.code) + '</b> adds only ' + esc(hn(l.unique)) + ' domains of its own: ' + pct +
+                '% of it is already in the other lists' + (best ? ' (most in ' + esc(name(best)) + ')' : '') + '. Switching off <b>' +
+                esc(extra ? extra[0] : l.from.slice(6)) + '</b> under Blocking would make every rebuild lighter and block nearly the same.</li>';
+        });
+        var stale = lists.filter(function (l) { return l.state === 'stale'; });
+        if (stale.length) {
+            tips.unshift('<li><b>' + esc(stale.map(function (l) { return l.name || l.code; }).join(', ')) + '</b> could not be downloaded for a while; Unbound keeps using the last copy. Check the firewall can reach the list\'s address.</li>');
+        }
+        if (tips.length) {
+            html += '<ul class="upv-health-tips">' + tips.join('') + '</ul>';
+        }
+        html += '<p class="upv-note">Counted by name, before wildcards. Checked ' + esc(ago(h.at)) + (h.took ? ' in ' + esc(h.took) + ' s' : '') + '.</p>';
+        setHtml(q('health'), html);
     }
 
     function loadData() {
@@ -285,6 +386,10 @@
         if (on) {
             renderSettings();
             renderServices();
+            renderHealth();
+            if (!S.healthAt) {
+                loadHealth(false);
+            }
             renderRules();
             renderBypass();
             renderDash();
@@ -449,6 +554,13 @@
 
     function renderLog() {
         renderDevPick();
+        if (hashDev && S.log && !S.shown) {
+            S.shown = true;                  // came for this device's queries: show them
+            var lc = q('log-card');
+            if (lc && lc.scrollIntoView) {
+                lc.scrollIntoView({ block: 'start' });
+            }
+        }
         var rows = (S.log || []).filter(function (r) {
             if (S.filter === 'blocked' && !r.blocked) {
                 return false;
@@ -671,7 +783,13 @@
                 } else if (missing.length) {
                     msg(where, 'Saved. This AdGuard Home version does not know ' + missing.map(svcName).join(', ') + ': update AdGuard Home to block it.', 'is-error');
                 } else {
-                    msg(where, (r.applied || []).indexOf('dnsbl') !== -1 ? 'Saved. Unbound is loading the lists (a minute the first time).' : 'Saved.', 'is-ok');
+                    msg(where, r.quick ? 'Saved. Unbound picks it up within a minute.' :
+                        (r.applied || []).indexOf('dnsbl') !== -1 ? 'Saved. Unbound is loading the lists (a minute the first time).' : 'Saved.', 'is-ok');
+                    if ((r.applied || []).indexOf('dnsbl') !== -1) {
+                        /* the lists changed: look at them again once Unbound has rebuilt them */
+                        clearTimeout(S.healthTimer);
+                        S.healthTimer = setTimeout(function () { loadHealth(false); }, 90000);
+                    }
                 }
                 setTimeout(loadData, 1500);
                 return true;
@@ -810,6 +928,11 @@
             S.settings.level = lv.getAttribute('data-upv-level');      // highlight it at once
             renderSettings();
             save({ level: lv.getAttribute('data-upv-level') }, 'settings-msg');
+            return;
+        }
+        if (c('[data-upv="health-check"]')) {
+            S.health = null;
+            loadHealth(true);
             return;
         }
         var sv = c('[data-upv-svc]');

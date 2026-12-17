@@ -141,7 +141,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Light**, **Dark** or **System** (follows your OS, live) — switched from the moon/sun button in the top bar, no reload
 - Six accent colours: Blue, Teal, Green, Purple, Pink, Orange
 - Your choice is remembered per browser; with JavaScript off the theme still follows the OS
-- **Internet light** in the top bar: green while a gateway is up, amber when it loses packets or is slow, red when none is; hover for each gateway's status, click for *System › Gateways*. Checked every 20 seconds (paused in background tabs); hidden for users who may not see gateways
+- **Internet status** in the top bar: a pill that says **Status: Online** (green) while a gateway is up, **Status: Unstable** (amber) when it loses packets or is slow, **Status: Offline** (red) when none is; on phones just the dot and the word. Hover for each gateway's status, click for *System › Gateways*. Checked every 20 seconds (paused in background tabs); hidden for users who may not see gateways
 - **Keep all sections open**: an option in the same menu that shows every menu section at once (clicking a header still folds just that one)
 
 **Network Map** (Lobby → Network Map)
@@ -169,7 +169,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 
 **Shield** (Lobby → Shield)
 - **One clean page**: a status card (protected or not, blocked today, new alerts, waiting requests, one switch) with four presets, **Home**, **Gaming**, **Family** and **Strict**, then tabs: *Overview* (activity), *Privacy*, *Profiles*, *Requests* and *Settings*, where every setting folds away and says how it is set
-- **Device profiles**: pick devices from the Network Map, then add **stricter browsing** (adult, gambling, social, VPN/proxy), a **bedtime** (school nights and weekends) or **pause** them (1 hour, until tomorrow, until you resume). Followed by MAC address, so new IPs change nothing
+- **Device profiles**: pick devices from the Network Map, then add **stricter browsing** (adult, gambling, social, VPN/proxy), **blocked services** of their own (always, or e.g. TikTok 21:00–07:00), a **bedtime** (school nights and weekends) or **pause** them (1 hour, until tomorrow, until you resume). Followed by MAC address, so new IPs change nothing
 - **New-device alerts**: a device UniSense has never seen shows on Overview: *It's mine* or *Quarantine* (no Internet)
 - **Notifications** to your phone ([ntfy](https://ntfy.sh)) and/or by email: bad-address alerts, unblock requests, new devices, at most one message per kind each hour
 - **Block VPN apps** (optional): known VPN networks and the usual VPN ports, with Xbox and PlayStation party chat left alone
@@ -178,7 +178,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Block countries** from the Traffic Map (one click on a country's connections) or the Shield page: connections from them are dropped and your devices get an instant refusal, so nothing hangs; open connections end straight away
 - **Threat lists that update themselves** — free public feeds of botnet command servers, hijacked/criminal networks and active attackers (Spamhaus DROP, abuse.ch Feodo Tracker, Emerging Threats, CINS Army, DShield; blocklist.de and Tor exits optional), checked every 15 minutes
 - **Alerts** when a device on your network tries to reach a known-bad address — usually the first sign of an infected device — with a red count on the menu
-- Live counters, the latest blocks, an **address check** (country, network, which lists, and VirusTotal / AbuseIPDB scores with a free API key) and a short **security checkup** of your settings
+- Live counters, the latest blocks, an **address check** (country, network, which lists, and VirusTotal / AbuseIPDB scores with a free API key), a **protection score** out of 100 with what would raise it, and a **24-hour timeline** of blocks and what happened
 - **Gaming-safe**: just firewall table lookups (no packet inspection, no added latency), and scanner lists only ever block inbound
 
 - **Alerts you can clear**: *Mark as seen* folds them into "Earlier alerts"; *Dismiss* hides one until that device tries again
@@ -192,6 +192,8 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Ad and tracker blocking for every device**, like Pi-hole or AdGuard, built into the firewall: one switch, three levels (Light, Balanced, Strict) on the hagezi lists that ship with OPNsense, plus scams, pop-ups, gambling, social networks, adult content and DNS-over-HTTPS / VPN services
 - **Gaming-safe** by default: logins, stores, matchmaking, anti-cheat and voice for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord are never blocked
 - **Blocked services**: one switch blocks a whole app (TikTok, Instagram, YouTube, Netflix, Roblox and more) and **Safe Search** for Google, Bing, DuckDuckGo and YouTube
+- **List health**: each list's size, the domains only it has, how much it overlaps the others, when it was last downloaded, and how long the last rebuild took. An extra that adds almost nothing, and a list whose download is failing, are pointed out. A daily job (04:17) keeps the lists fresh.
+- **DNS per device** in the Network Map's device panel: lookups in the last 24 hours and how many were blocked, with a link to that device's query log
 - A dashboard: queries and share blocked, the last 24 hours, top blocked domains, top domains, busiest devices, and a searchable query log with **Allow / Block** on every line
 - **Already run AdGuard Home?** Connect it instead: the same dashboard, allow / block and its filtering switch
 - **Stops devices going around it**: sends hard-coded DNS (8.8.8.8) to the firewall and refuses DNS-over-TLS to other servers
@@ -380,11 +382,26 @@ Gaming-safe stays on in all four. Changing a setting yourself shows *Custom*. Ev
 
 **Address check.** Type any IP (or click 🔍 next to a block or connection): its country and network, the lists it is on, and whether Shield blocks it. Add a free [VirusTotal](https://www.virustotal.com/gui/join-us) or [AbuseIPDB](https://www.abuseipdb.com/register) API key under *Reputation lookups* to see their scores too (the lookup is made by the firewall, only when you click; keys stay in the configuration).
 
-**Security checkup.** A read-only look at a few settings that matter on a home firewall: HTTPS for the GUI, SSH root password login, private/bogon blocking on WAN, DNSSEC, a DNS blocklist for malware domains, the threat lists, and what is open to the whole Internet. Each item links to the page where it is set.
+**Protection score.** The ring on the card at the top of Shield is a score out of 100; click it for what counts and what would raise it, biggest gain first, each with a button that fixes it or opens the page where it is set:
+
+| Counts | Points |
+|---|---|
+| Shield on with threat lists | 25 |
+| No device tried to reach a known-bad address (in the last 24 h: none; earlier this week: half) | 20 |
+| Every list refreshed on time | 10 |
+| Block tables loaded | 10 |
+| A DNS blocklist for malware domains (Lobby: Privacy, or AdGuard Home) | 10 |
+| A scanner list on | 5 |
+| HTTPS for the GUI · no SSH root password login · private/bogon blocking on WAN · DNSSEC | 5 each |
+
+What is open to the whole Internet (port forwards, WAN pass rules) is shown but costs nothing: a console's port forward is a choice. More blocks never raise the score. *Excellent* is 90 or more, *Good* 75, *Fair* 50, below that *At risk*.
+
+**Last 24 hours.** Blocks per hour from the Internet, by your devices and to known-bad addresses (hover an hour for its numbers), and **what happened this week**: a device trying a known-bad address, an unusual wave from the Internet (an hour with at least 200 blocks and five times the usual hour, once a full day has been counted), a list that stopped refreshing and when it came back, block tables that could not load. Only changes are recorded, so a list failing for a day is one line, not a hundred. On a fresh install it says when counting began and fills in over the day.
 
 **Profiles.** The *Profiles* tab groups devices you pick from the Network Map (for example the tablets your kids use). A profile can have:
 
 - **Stricter browsing:** on top of your home blocking, it also blocks adult sites, gambling, social media, and VPN or proxy apps, for those devices only. Gaming services and the phone/PC connectivity checks stay allowed. This needs Privacy's built-in blocking (Unbound): it is one more Unbound blocklist policy per profile, named **UniSense profile: …**, for the profile's addresses only.
+- **Blocked services:** apps blocked for those devices only (TikTok, YouTube, Roblox …), on top of the ones blocked for everyone. Always, or only between two times each day (21:00 until 07:00 runs into the morning). The profile card shows *now* while they are blocked. Needs Privacy's built-in blocking (Unbound), like stricter browsing. At the start and end of the hours Unbound reloads its lists (about a minute) and clears its cache; an app that is already open may keep working until it looks up a new address.
 - **Bedtime:** no Internet between two times, with separate times for school nights (Sunday to Thursday) and weekends (Friday and Saturday). A window can run past midnight.
 - **Pause:** for 1 hour, until tomorrow morning (06:00), or until you resume.
 
@@ -414,6 +431,8 @@ Access is a separate privilege, **Lobby: Shield**. Uninstalling UniSense removes
 - **AdGuard Home.** If you already run it on another machine, enter its address and login. UniSense shows its numbers and query log, and Allow / Block go into its custom rules. Lists stay managed in AdGuard Home.
 
 **Gaming-safe** (on by default) keeps logins, stores, matchmaking, anti-cheat and voice working for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord, whatever the lists say. With AdGuard Home, one button adds the same allow rules there.
+
+**Quick list updates.** Switching a service, typing a block or a profile's hours starting or ending changes only UniSense's own wildcards, so UniSense edits Unbound's compiled blocklist in place (as a full rebuild would make it) and Unbound picks it up within a minute; only changing the lists themselves (the level, an extra) reads every list again.
 
 **Blocked services.** One switch per app blocks every domain it uses, for every device: TikTok, Instagram, Facebook, Snapchat, X, Reddit, Pinterest, WhatsApp, Telegram, YouTube, Netflix, Disney+, Twitch, Roblox and ChatGPT. Built in, they go into the **UniSense Privacy** policy; with AdGuard Home, into its own *Blocked services* (ones you picked there yourself stay). Gaming platforms are left off the list on purpose.
 
@@ -456,7 +475,7 @@ The GUI is switched back to the default **opnsense** theme first, then the Shiel
 ## FAQ
 
 **How do updates work?**
-The firewall asks GitHub for the newest release at most once a day (only when someone with the *Lobby: UniSense updates* privilege opens the GUI). When there is one, the top bar and the UniSense Dashboard card show **Update to X**. Clicking it twice downloads that release's `install.sh`, checks it against the release's `SHA256SUMS`, and runs `install.sh install --version X --no-activate --yes` in the background; the page shows progress and then a Reload button. Nothing is installed without your click, and the selected theme is left as it is. The log is in `/var/db/unisense/update.log`. To stop the daily check, switch off **Check for updates daily** in the top bar's appearance menu.
+The firewall asks GitHub for the newest release every 6 hours at most (only when someone with the *Lobby: UniSense updates* privilege opens the GUI); **Check now** on the UniSense Dashboard card or in the top bar's appearance menu asks at once, and both say when it last looked. When there is a newer release, the top bar and the card show **Update to X**. Clicking it twice downloads that release's `install.sh`, checks it against the release's `SHA256SUMS`, and runs `install.sh install --version X --no-activate --yes` in the background; the page shows progress and then a Reload button. Nothing is installed without your click, and the selected theme is left as it is. The log is in `/var/db/unisense/update.log`. To stop the automatic check, switch off **Check for updates automatically** in the top bar's appearance menu (Check now still works).
 
 <details>
 <summary><b>Does it survive OPNsense updates?</b></summary>
@@ -615,7 +634,8 @@ Issues and pull requests are welcome. For visual bugs, please include the OPNsen
 
 ## Changelog
 
-### 1.23.0 — UniFi OS Integration, In-GUI Control & UniFi UX
+### 1.29.0 — Shield Score, 24-hour Timeline, Privacy List Health & UniFi OS 3.0
+- **Upstream 1.24.0–1.29.0 merge:** Added Shield's actionable **protection score** (0–100 ring with fix actions), **24-hour block timeline & weekly change log**, **list health & overlap metrics** + daily 04:17 auto-rebuild (`lists.py`, `dnsclients.py`, `dnsbl_quick.py`), per-device **24h DNS lookup/block count** in Network Map's device panel, `Status: Online` pill refinements, and OPNsense 25.7/26.1/26.7 dashboard widget loader verification (`6d9015c`).
 - **Auto-discovery & flavor detection:** Added LAN scanning (ARP, DHCP leases, and Ubiquiti UDP `10001`) across ports `11443`, `1443`, `443`, and `8443` with automatic fingerprinting for both **UniFi OS** (`/api/system`, `/proxy/network/*`) and **legacy UniFi Network** (`/status`, `/api/s/{site}/*`), plus a one-click LAN onboarding banner and live **Sites** picker.
 - **Dual authentication:** Added support for both **API keys** (`X-API-KEY`, Classic API and Integration API v1) and **local account** username/password session login (`CookieJar` + CSRF token), with credentials kept server-side in OPNsense's config.
 - **In-GUI UniFi Management (`Manage UniFi`), RF/VLAN Advisor, Wi-Fi QR & Insights:** Edit **Wi-Fi / SSIDs** (enable/disable, name, passphrase, VLAN ID, hide SSID, WPA3/PMF, Fast Roaming 802.11r, Guest isolation, Bandwidth Profile), generate local printable **SVG Wi-Fi QR Codes**, manage **Access Points** (name, LED ring override, per-radio channel/width/TX power, utilization % pills, **RF Scan** trigger), create/edit **Bandwidth Profiles (`usergroup`)**, inspect **Insights** (client band distribution, top 24h talkers, weakest signals) & **RF Advisor** (co-channel overlap, high airtime, sticky clients with 1-click Reconnect, OPNsense ↔ UniFi VLAN mismatch checks), adjust **Site settings** (LEDs, auto-upgrade, meshing), and sync names both ways (`OPNsense ↔ UniFi`).

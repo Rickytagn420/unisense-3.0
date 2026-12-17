@@ -34,6 +34,8 @@
  *   setup_privacy.php sync     bring Unbound's policy and the rules in line with
  *                              the settings; prints the parts that changed
  *   setup_privacy.php sync apply   …and apply it (Shield, when an approved website starts or ends)
+ *   setup_privacy.php sync apply svc:tiktok,roblox   …clearing only those apps' names (a profile's hours)
+ *   setup_privacy.php refresh      rebuild Unbound's blocklists, downloading the lists due (daily, cron)
  *   setup_privacy.php apply dnsbl,filter,…   apply what a save changed (the GUI, in the background)
  *   setup_privacy.php remove   take everything UniSense made out (uninstall)
  *   setup_privacy.php          what is in place, as JSON
@@ -47,6 +49,17 @@ require_once('script/load_phalcon.php');
 use OPNsense\Core\Config;
 use OPNsense\Unisense\Privacy;
 
+/** the home policy's allow list: an approved website starting or ending changes it */
+function main_allowlists($mdl)
+{
+    $ids = $mdl->managedIds();
+    if (!isset($ids['policy'])) {
+        return '';
+    }
+    $node = (new \OPNsense\Unbound\Unbound())->getNodeByReference('dnsbl.blocklist.' . $ids['policy']);
+    return $node ? (string)$node->allowlists : '';
+}
+
 $action = $argv[1] ?? '';
 $cnf = Config::getInstance();
 
@@ -54,6 +67,7 @@ try {
     if ($action === 'sync' || $action === 'remove') {
         $cnf->lock();
         $mdl = new Privacy();
+        $allowBefore = main_allowlists($mdl);
         if ($action === 'remove' && (string)$mdl->managed === '') {
             $cnf->unlock();
             echo "none" . PHP_EOL;
@@ -72,12 +86,35 @@ try {
         echo (count($changed) ? implode(' ', $changed) : ($action === 'remove' ? 'none' : 'unchanged')) . PHP_EOL;
         if (($argv[2] ?? '') === 'apply' && count($changed)) {
             /* from Shield: an approved website ended (or started); a cached answer would outlive it */
-            Privacy::applyChanges(in_array('dnsbl', $changed) ? array_merge($changed, ['flushall']) : $changed);
+            $flush = ['flushall'];
+            if (preg_match('/^svc:([a-z0-9_,]+)$/', $argv[3] ?? '', $m) && main_allowlists(new Privacy()) === $allowBefore) {
+                /* only blocked-services windows moved (profiles): just those apps' names */
+                $flush = [];
+                foreach (explode(',', $m[1]) as $id) {
+                    foreach (Privacy::SERVICES[$id][2] ?? [] as $d) {
+                        $flush[] = 'flush:' . $d;
+                    }
+                }
+            }
+            $quick = $mdl->quickWildcards() !== null ? ['quick'] : [];
+            Privacy::applyChanges(in_array('dnsbl', $changed) ? array_merge($changed, $quick, $flush) : $changed);
+        }
+    } elseif ($action === 'refresh') {
+        /*
+         * daily (cron): Unbound downloads a list only when its blocklists are rebuilt; without this
+         * the copies only renew at a restart. Only with built-in blocking and UniSense's policy in place.
+         */
+        $mdl = new Privacy();
+        if ((string)$mdl->provider !== 'unbound' || (string)$mdl->managed === '') {
+            echo "skipped" . PHP_EOL;
+        } else {
+            Privacy::applyChanges(['dnsbl']);
+            echo "refreshed" . PHP_EOL;
         }
     } elseif ($action === 'apply') {
         /* what a save in the GUI changed, applied in the background (configd: unisense privacy apply) */
         Privacy::applyChanges(array_values(array_filter(explode(',', $argv[2] ?? ''), function ($f) {
-            return in_array($f, ['dnsbl', 'stats', 'filter', 'nat', 'vip', 'blockpage', 'flushall']) ||
+            return in_array($f, ['dnsbl', 'stats', 'filter', 'nat', 'vip', 'blockpage', 'flushall', 'quick']) ||
                 preg_match('/^flush:[a-z0-9_.-]{1,253}$/', $f);
         })));
     } else {

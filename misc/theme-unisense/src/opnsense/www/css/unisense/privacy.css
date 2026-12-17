@@ -196,3 +196,24 @@
 .upv-svc:focus-visible { outline: 2px solid var(--utm-accent); outline-offset: 2px; }
 .utm-card-head .form-control.upv-dev { flex: 0 1 150px; width: 150px; min-width: 100px; height: 28px; margin-left: 0; padding: 0 6px; }
 .upv-dev.is-set { border-color: var(--utm-accent); }
+
+/* list health */
+.upv-health-sum { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 10px; color: var(--utm-text-2); font-size: 12.5px; }
+.upv-health-sum b { color: var(--utm-heading); }
+.upv-health { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
+.upv-health th { padding: 0 6px 6px; color: var(--utm-text-3); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; text-align: left; }
+.upv-health td { padding: 7px 6px; border-top: 1px solid var(--utm-line); color: var(--utm-text-2); vertical-align: middle; }
+.upv-health th:first-child, .upv-health td:first-child { padding-left: 0; }
+.upv-health td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--utm-heading); }
+.upv-health .num { text-align: right; font-variant-numeric: tabular-nums; }
+.upv-hdot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; background: var(--us-ok, #22b573); }
+.upv-hdot.is-warn { background: var(--us-warn, #f5a623); }
+.upv-hdot.is-old { background: var(--utm-text-3); }
+.upv-hdot.is-bad { background: var(--us-crit, #f0383b); }
+.upv-health th:last-child, .upv-health td.upv-hwhen { width: 82px; white-space: nowrap; }
+.upv-health th.num, .upv-health td.num { width: 62px; }
+.upv-hwhen.is-warn { color: var(--us-warn, #f5a623); }
+.upv-hwhen.is-bad { color: var(--us-crit, #f0383b); }
+.utm-card-head [data-upv="health-check"] { margin-left: auto; }
+.upv-health-tips { margin: 10px 0 0; padding-left: 18px; color: var(--utm-text-2); font-size: 12.5px; line-height: 1.5; }
+.upv-health-tips li + li { margin-top: 4px; }

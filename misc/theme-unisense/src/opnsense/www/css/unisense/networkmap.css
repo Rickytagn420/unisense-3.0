@@ -1785,3 +1785,9 @@
 @media (max-width: 640px) {
   .usn-radio-row { grid-template-columns: 1fr 1fr; }
 }
+
+/* device panel: DNS lookups (Privacy) */
+.usn-p-dnsblk { color: var(--usn-text-3); }
+.usn-p-dnsblk.is-blocked { color: var(--us-crit, #f0383b); }
+.usn-p-dnslink { margin-left: 6px; font-size: 12px; white-space: nowrap; }
+.usn-p-dnslink .fa { font-size: 10px; }

@@ -9,6 +9,8 @@
                                     AdGuard Home: change one of your own rules
     privacy.py protection <on|off>  AdGuard Home: switch filtering
     privacy.py gaming               AdGuard Home: add the gaming-safe allow rules
+    privacy.py clients              DNS lookups per device, last 24 hours (cached 5 minutes)
+    privacy.py lists [force]        the blocklists' health: size, own domains, overlap, last download
     privacy.py sync DROP SAFE       AdGuard Home: blocked services (DROP: ids switched off, or -)
                                     and Safe Search (on, off or keep)
 
@@ -37,6 +39,11 @@ STATS = os.environ.get('UNISENSE_UNBOUND_STATS', '/usr/local/opnsense/scripts/un
 UNBOUND_XML = os.environ.get('UNISENSE_UNBOUND_MODEL',
                              '/usr/local/opnsense/mvc/app/models/OPNsense/Unbound/Unbound.xml')
 PYTHON = os.environ.get('UNISENSE_PYTHON', '/usr/local/bin/python3')
+DNSCLIENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dnsclients.py')
+LISTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lists.py')
+CLIENTS_CACHE = os.environ.get('UNISENSE_DNS_CLIENTS', '/var/db/unisense/privacy/clients.json')
+PROFILES_STATE = os.environ.get('UNISENSE_PROFILES_STATE', '/var/db/unisense/profiles/state.json')
+CLIENTS_TTL = 300                  # per-device counts: at most one database query every 5 minutes
 
 # same list as models/OPNsense/Unisense/Privacy.php (a test keeps them equal)
 GAMING = [
@@ -290,6 +297,90 @@ def agh_summary(cfg):
     }
 
 
+def list_health(force=False):
+    """the blocklists' health (lists.py, cached until a list changes)"""
+    try:
+        r = subprocess.run([PYTHON, LISTS] + (['--force'] if force else []), capture_output=True, text=True, timeout=280)
+        d = json.loads(r.stdout or 'null')
+    except (OSError, subprocess.SubprocessError, ValueError):
+        d = None
+    return d if isinstance(d, dict) else {'ok': False, 'error': 'could not check the lists'}
+
+
+def unbound_clients():
+    try:
+        r = subprocess.run([PYTHON, DNSCLIENTS], capture_output=True, text=True, timeout=120)
+        d = json.loads(r.stdout or 'null')
+    except (OSError, subprocess.SubprocessError, ValueError):
+        d = None
+    return d if isinstance(d, dict) else {'ok': False, 'error': 'could not read Unbound\'s query statistics'}
+
+
+def agh_clients(cfg):
+    """AdGuard Home only reports its busiest devices, and without a blocked share"""
+    s = AGH(cfg).call('/control/stats')
+    units = s.get('time_units') if s.get('time_units') in ('hours', 'days') else 'hours'
+    n = len(s.get('dns_queries') or []) or 24
+    return {'ok': True, 'period': n * (86400 if units == 'days' else 3600), 'top_only': True,
+            'clients': {c['client']: {'total': c['count'], 'blocked': None} for c in pairs(s.get('top_clients'), 'client')}}
+
+
+def by_mac(counts):
+    """the counts per device (MAC): all its addresses, IPv6 too, as the profile checker sees them
+    every minute (ARP and NDP)"""
+    try:
+        with open(PROFILES_STATE) as f:
+            devs = json.load(f).get('devices') or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    res = {}
+    for mac, d in devs.items():
+        tot, blk, top_only = 0, 0, False
+        hit = False
+        for ip in (d.get('ips') or {}) if isinstance(d, dict) else []:
+            c = counts.get(ip)
+            if c:
+                hit = True
+                tot += int(c.get('total') or 0)
+                if c.get('blocked') is None:
+                    top_only = True
+                else:
+                    blk += int(c['blocked'])
+        if hit:
+            res[str(mac).lower()] = {'total': tot, 'blocked': None if top_only else blk}
+    return res
+
+
+def clients(cfg, ts=None):
+    """DNS lookups per device address (Network Map), cached for a few minutes"""
+    ts = time.time() if ts is None else ts
+    prov = cfg['provider']
+    try:
+        with open(CLIENTS_CACHE) as f:
+            c = json.load(f)
+        if c.get('provider') == prov and ts - c.get('at', 0) < CLIENTS_TTL:
+            return c
+    except (OSError, ValueError, AttributeError):
+        pass
+    if prov == 'unbound':
+        d = unbound_clients()
+    elif prov == 'adguard':
+        d = agh_clients(cfg)
+    else:
+        return {'ok': False, 'provider': 'off', 'clients': {}}
+    d.update(provider=prov, at=int(ts))
+    if d.get('ok'):
+        d['macs'] = by_mac(d.get('clients') or {})
+        try:
+            os.makedirs(os.path.dirname(CLIENTS_CACHE), exist_ok=True)
+            with open(CLIENTS_CACHE + '.new', 'w') as f:
+                json.dump(d, f)
+            os.replace(CLIENTS_CACHE + '.new', CLIENTS_CACHE)
+        except OSError:
+            pass
+    return d
+
+
 def agh_log(cfg, n):
     d = AGH(cfg).call('/control/querylog?limit=%d' % n)
     res = []
@@ -393,6 +484,10 @@ def main(argv):
             if prov == 'unbound':
                 return out(unbound_why(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))
             return out({'ok': True, 'list': ''})
+        if cmd == 'lists':
+            return out(list_health(len(argv) > 2 and argv[2] == 'force'))
+        if cmd == 'clients':
+            return out(clients(cfg))
         if cmd == 'test':
             if prov == 'adguard':
                 st = AGH(cfg).call('/control/status')

@@ -418,6 +418,8 @@ class Privacy extends BaseModel
             $profiles = new Profiles();
             $addrs = Profiles::addresses();
             $known = array_keys($unbound->dnsbl->blocklist->getTemplateNode()->type->getNodeData());
+            /* a device takes its profile's policy instead of the home one: it starts from the home lists */
+            $home = array_values(array_intersect(array_unique($this->listCodes($unbound)), $known));
             $codes = $this->listCodes($unbound);
             foreach (self::PROFILE_EXTRAS as $x) {
                 $codes = array_merge($codes, self::EXTRAS[$x]);
@@ -426,7 +428,12 @@ class Privacy extends BaseModel
             $allowed = array_merge(self::CONNECTIVITY, self::GAMING, self::csv($this->allow), self::approvedDomains());
             $allow = array_map([self::class, 'pattern'], $allowed);
             $this->profileClients['allow'] = array_values(array_unique(array_map('strtolower', $allowed)));
-            foreach ($profiles->strictProfiles() as $uuid => $p) {
+            $wild = self::csv($this->blockWildcards());
+            foreach ($profiles->policyProfiles() as $uuid => $p) {
+                $pwild = $wild;
+                foreach ($p['services'] as $id) {
+                    $pwild = array_merge($pwild, self::SERVICES[$id][2] ?? []);
+                }
                 $ips = [];
                 foreach ($p['macs'] as $mac) {
                     $ips = array_merge($ips, $addrs[strtolower($mac)] ?? []);
@@ -446,10 +453,10 @@ class Privacy extends BaseModel
                     $want[$prefix . $uuid] = [
                         /* no address known yet: off (a policy without addresses would cover everyone) */
                         'enabled' => count($list) ? '1' : '0',
-                        'type' => implode(',', $codes),
+                        'type' => implode(',', $p['strict'] ? $codes : $home),
                         'allowlists' => implode(',', $allow),
                         /* a device takes its profile's policy, not the home one: same blocks and services */
-                        'wildcards' => $this->blockWildcards(),
+                        'wildcards' => implode(',', array_values(array_unique($pwild))),
                         'source_nets' => implode(',', $list),
                         'description' => 'UniSense profile: ' . $p['name'] . ($prefix === 'prof6-' ? ' (IPv6)' : ''),
                         'address' => $this->blockPageWanted($remove) ? (string)$this->bp_address : '',
@@ -495,7 +502,27 @@ class Privacy extends BaseModel
             if (isset($on['stats'])) {
                 $b->configdRun('unbound restart');
             }
-            $b->configdRun('unbound dnsbl', false, 600);
+            /* timed: the List health card shows how long Unbound takes to load the lists */
+            $t0 = microtime(true);
+            $quick = false;
+            if (isset($on['quick']) && !isset($on['stats'])) {
+                /* only wildcards changed: edit the compiled blocklist; anything odd -> full rebuild */
+                $out = [];
+                $rc = 1;
+                /* through the interpreter: works whatever mode the file was installed with */
+                $script = getenv('UNISENSE_DNSBL_QUICK') ?: '/usr/local/opnsense/scripts/unisense/dnsbl_quick.py';
+                exec((substr($script, -3) === '.py' ? escapeshellarg(getenv('UNISENSE_PYTHON') ?: '/usr/local/bin/python3') . ' ' : '') .
+                    escapeshellarg($script) . ' 2>&1', $out, $rc);
+                $quick = $rc === 0;
+            }
+            if (!$quick) {
+                $b->configdRun('unbound dnsbl', false, 600);
+            }
+            $dir = getenv('UNISENSE_PRIVACY_DIR') ?: '/var/db/unisense/privacy';
+            @mkdir($dir, 0755, true);
+            @file_put_contents($dir . '/reload.json', json_encode(['at' => time(), 'quick' => $quick,
+                'seconds' => round(microtime(true) - $t0, 1),
+                'bytes' => (int)@filesize('/var/unbound/data/dnsbl.json')]));
         }
         if (isset($on['filter']) || isset($on['nat'])) {
             $b->configdRun('filter reload');
@@ -507,16 +534,27 @@ class Privacy extends BaseModel
             $b->configdRun('unisense blockpage restart');
         }
         /* answers Unbound already cached skip the blocklist until they expire: clear them */
-        $ctl = '/usr/local/sbin/unbound-control -c /var/unbound/unbound.conf';
+        $ctl = (getenv('UNISENSE_UNBOUND_CONTROL') ?: '/usr/local/sbin/unbound-control') . ' -c /var/unbound/unbound.conf';
+        $cmds = [];
         if (isset($on['flushall'])) {
-            exec($ctl . ' flush_zone . 2>&1');
-            exec($ctl . ' flush_bogus 2>&1');
+            $cmds = [$ctl . ' flush_zone .', $ctl . ' flush_bogus'];
         } else {
             foreach ($flags as $f) {
                 if (strpos($f, 'flush:') === 0 && preg_match('/^[a-z0-9_.-]{1,253}$/', substr($f, 6))) {
-                    exec($ctl . ' flush_zone ' . escapeshellarg(substr($f, 6)) . ' 2>&1');
+                    $cmds[] = $ctl . ' flush_zone ' . escapeshellarg(substr($f, 6));
                 }
             }
+        }
+        foreach ($cmds as $c) {
+            exec($c . ' 2>&1');
+        }
+        if (count($cmds) && (isset($on['dnsbl']) || isset($on['stats']))) {
+            /*
+             * Unbound's blocklist module looks at the new list at most once a minute: a name asked
+             * for in that minute is cached again with the old answer. Clear the same names once more.
+             */
+            exec('(sleep ' . (int)(getenv('UNISENSE_REFLUSH_SECONDS') ?: 65) . '; ' . implode('; ', $cmds) .
+                ') > /dev/null 2>&1 &');
         }
         if ($lock) {
             flock($lock, LOCK_UN);
@@ -639,6 +677,8 @@ class Privacy extends BaseModel
 
         /* ---- Unbound blocklist policy (built in) */
         $unbound = new Unbound();
+        $before = self::dnsblState($unbound);
+        $this->quick = null;
         $node = isset($ids['policy']) ? $unbound->getNodeByReference('dnsbl.blocklist.' . $ids['policy']) : null;
         if ($remove && $node !== null) {
             $unbound->dnsbl->blocklist->del($ids['policy']);
@@ -805,6 +845,81 @@ class Privacy extends BaseModel
         $this->serializeToConfig(false, true);
         Config::getInstance()->save(['description' => $description]);
         $res['blockpage'] = $this->writeBlockPageConf($remove) || $res['vip'];
+        if ($res['dnsbl'] && !$res['stats']) {
+            /* [] = only switched-off policies changed: nothing for Unbound to load */
+            $this->quick = self::quickChange($before, self::dnsblState($unbound));
+        }
+        self::writeQuick($this->quick);
         return $res;
+    }
+
+    /*
+     * Quick list updates. Most saves only change a policy's own wildcards (blocked services,
+     * your blocks, a profile's hours): then Unbound's compiled blocklist is edited in place
+     * (dnsbl_quick.py) and reloads in seconds, instead of every list being read again.
+     * Anything else (lists, allow lists, a policy added or removed, the block page host)
+     * takes the full rebuild.
+     */
+    private $quick = null;
+
+    /** uuid => wildcards when only wildcards changed since the sync began; null otherwise */
+    public function quickWildcards()
+    {
+        return $this->quick;
+    }
+
+    private static function dnsblState($unbound)
+    {
+        $bl = [];
+        foreach ($unbound->dnsbl->blocklist->iterateItems() as $uuid => $n) {
+            $row = [];
+            foreach ($n->iterateItems() as $k => $v) {
+                $row[$k] = (string)$v;
+            }
+            $bl[$uuid] = $row;
+        }
+        $hosts = [];
+        foreach ($unbound->hosts->host->iterateItems() as $uuid => $n) {
+            $row = [];
+            foreach ($n->iterateItems() as $k => $v) {
+                $row[$k] = (string)$v;
+            }
+            $hosts[$uuid] = $row;
+        }
+        return ['bl' => $bl, 'hosts' => $hosts];
+    }
+
+    private static function quickChange($a, $b)
+    {
+        if ($a['hosts'] != $b['hosts'] || array_keys($a['bl']) != array_keys($b['bl'])) {
+            return null;
+        }
+        $quick = [];
+        foreach ($b['bl'] as $uuid => $row) {
+            $old = $a['bl'][$uuid];
+            /* a switched-off policy is not in Unbound's blocklist: nothing to edit for it */
+            if ($old['wildcards'] !== $row['wildcards'] && ($row['enabled'] ?? '1') === '1') {
+                $quick[$uuid] = $row['wildcards'];
+            }
+            unset($old['wildcards'], $row['wildcards']);
+            if ($old != $row) {
+                return null;
+            }
+        }
+        return $quick;
+    }
+
+    const QUICK_FILE = '/quick.json';
+
+    private static function writeQuick($quick)
+    {
+        $f = (getenv('UNISENSE_PRIVACY_DIR') ?: '/var/db/unisense/privacy') . self::QUICK_FILE;
+        if ($quick === null) {
+            @unlink($f);
+            return;
+        }
+        @mkdir(dirname($f), 0755, true);
+        @file_put_contents($f . '.new', json_encode((object)$quick));
+        @rename($f . '.new', $f);
     }
 }

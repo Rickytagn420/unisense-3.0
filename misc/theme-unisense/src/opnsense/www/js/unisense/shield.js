@@ -182,6 +182,7 @@
         hits: null,
         alerts: null,
         checkup: null,
+        tlAll: false,
         names: null,
         failed: false,
         busy: {},
@@ -194,6 +195,7 @@
     };
 
     var menu = null;   /* the open "Allow for …" menu */
+    var GRADE = { excellent: 'Excellent', good: 'Good', fair: 'Fair', risk: 'At risk' };
 
     /* ------------------------------------------------------------ skeleton */
     function card(name, title, sub, body, extraHead) {
@@ -212,6 +214,10 @@
             '<i class="fa fa-rotate fa-fw"></i> <span>' + esc(t('updateNow', 'Update lists now')) + '</span></button></span></div>' +
             '<div class="utm-banner is-error" data-ush="banner" hidden></div>' +
             '<div class="utm-stats ush-stats" data-ush="stats"></div>' +
+            '<div class="utm-card ush-card ush-tl" data-ush="timeline-card" hidden>' +
+            '<div class="utm-card-head"><b><i class="fa fa-chart-column"></i> ' + esc(t('timeline', 'Last 24 hours')) + '</b>' +
+            '<span class="ush-tl-legend" data-ush="tl-legend"></span></div>' +
+            '<div data-ush="timeline"></div></div>' +
             '<div class="ush-grid">' +
             '<div class="ush-col">' +
             '<div class="utm-card ush-card ush-alerts" data-ush="alerts-card" hidden>' +
@@ -229,7 +235,7 @@
                 'placeholder="203.0.113.7" aria-label="IP address" autocomplete="off" spellcheck="false">' +
                 '<button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-magnifying-glass fa-fw"></i> Check</button></form>' +
                 '<div data-ush="check-result"></div>') +
-            card('checkup', t('checkup', 'Security checkup'), '', '') +
+            card('checkup', t('checkup', 'Protection score'), '', '') +
             '</div>' +
             '<div class="ush-col">' +
             card('lists', t('lists', 'Threat lists'), t('listsHelp', 'Free public lists of botnet servers, criminal networks and attackers, refreshed automatically.'), '',
@@ -315,6 +321,9 @@
             S.failed = false;
             S.settings = d.settings;
             S.status = d.status && d.status.ok ? d.status : S.status;
+            if (S.status && !S.status.protection && !S.checkup) {
+                loadCheckup();                // an older backend: the plain checkup
+            }
             render();
             /* allowed addresses show in these tables too */
             renderAlerts();
@@ -383,6 +392,7 @@
             window.UniSense.deviceNames = names;
             renderRecent();
             renderAlerts();
+            renderTimeline();
         });
     }
 
@@ -417,6 +427,8 @@
         renderForms();
         renderSummaries();
         renderTop();
+        renderTimeline();
+        renderCheckup();
     }
 
     /* ------------------------------------------------------------ settings sections and the status card */
@@ -511,8 +523,12 @@
         if (al.requests) {
             bits.push(plural(al.requests, 'request', 'requests') + ' waiting');
         }
-        var html = '<div class="ush-top-row"><i class="fa ' + (s.enabled ? 'fa-shield-halved is-on' : 'fa-shield is-off') + ' ush-top-icon" aria-hidden="true"></i>' +
-            '<div class="ush-top-text"><b>' + esc(s.enabled ? 'Protected' : 'Shield is off') + '</b><small>' + esc(bits.join(' · ')) + '</small></div>' +
+        var pr = st.protection;
+        var html = '<div class="ush-top-row">' + (pr ? ringHtml(pr) :
+            '<i class="fa ' + (s.enabled ? 'fa-shield-halved is-on' : 'fa-shield is-off') + ' ush-top-icon" aria-hidden="true"></i>') +
+            '<div class="ush-top-text"><b>' + esc(s.enabled ? 'Protected' : 'Shield is off') +
+            (pr ? ' <span class="ush-grade is-' + esc(pr.grade) + '">' + esc(GRADE[pr.grade] || pr.grade) + '</span>' : '') +
+            '</b><small>' + esc(bits.join(' · ')) + '</small></div>' +
             '<label class="ush-switch" title="Shield on or off"><input type="checkbox" data-ush-top="enabled"' + (s.enabled ? ' checked' : '') + '><span></span></label></div>';
         if (pv && pv.provider === 'adguard') {
             html += '<p class="utm-muted ush-top-note">Blocking levels are managed in AdGuard Home.</p>';
@@ -574,6 +590,10 @@
 
     if (top) {
         top.addEventListener('click', function (e) {
+            if (e.target.closest && e.target.closest('[data-ush-top="score"]')) {
+                showScore();
+                return;
+            }
             var b = e.target.closest && e.target.closest('[data-ush-preset]');
             if (b) {
                 applyPreset(b.getAttribute('data-ush-preset'));
@@ -905,7 +925,68 @@
             }).join('') + '</tbody></table></div>');
     }
 
+    function ringHtml(pr) {
+        var r = 19;
+        var len = 2 * Math.PI * r;
+        var part = Math.max(0, Math.min(1, pr.score / (pr.max || 100)));
+        return '<button type="button" class="ush-ring is-' + esc(pr.grade) + '" data-ush-top="score" ' +
+            'title="' + esc('Protection score ' + pr.score + ' of ' + (pr.max || 100) + ': what counts, and how to raise it') + '" ' +
+            'aria-label="' + esc('Protection score ' + pr.score + ' of ' + (pr.max || 100)) + '">' +
+            '<svg viewBox="0 0 44 44" aria-hidden="true"><circle class="ush-ring-bg" cx="22" cy="22" r="' + r + '"></circle>' +
+            '<circle class="ush-ring-fg" cx="22" cy="22" r="' + r + '" stroke-dasharray="' + (len * part).toFixed(1) + ' ' + len.toFixed(1) + '"></circle></svg>' +
+            '<b>' + esc(pr.score) + '</b></button>';
+    }
+
+    function showScore() {
+        var tab = document.querySelector('[data-ush-tab="overview"]');
+        var switched = tab && tab.getAttribute('aria-selected') !== 'true';
+        if (switched) {
+            tab.click();
+        }
+        var c = q('checkup-card');
+        if (c) {
+            // after a tab switch, let Overview lay out first (its new-devices box comes back)
+            setTimeout(function () {
+                c.scrollIntoView({ block: 'start', behavior: switched ? 'auto' : 'smooth' });
+            }, switched ? 120 : 0);
+        }
+    }
+
+    /* a fix that is on this page: do it, or take you to it */
+    function fix(action) {
+        if (action === 'update') {
+            var b = root.querySelector('[data-ush-action="update"]');
+            if (b && !b.disabled) {
+                b.click();
+            }
+        } else if (action === 'alerts') {
+            var a = q('alerts-card');
+            if (a && !a.hidden) {
+                a.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            }
+        } else if (action === 'enable') {
+            top.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            var sw = top.querySelector('[data-ush-top="enabled"]');
+            if (sw) {
+                sw.focus();
+            }
+        } else if (action === 'lists') {
+            var tab = document.querySelector('[data-ush-tab="settings"]');
+            if (tab) {
+                tab.click();
+            }
+            var head = q('lists-card').querySelector('.utm-card-head');
+            toggleSection(head, true);
+            q('lists-card').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+    }
+
     function renderCheckup() {
+        var pr = S.status && S.status.protection;
+        if (pr) {
+            renderScore(pr);
+            return;
+        }
         var c = S.checkup;
         if (!c) {
             return;
@@ -917,6 +998,141 @@
                     '<small>' + esc(x.detail) + '</small></span>' +
                     (x.ok ? '' : '<a class="btn btn-default btn-xs" href="' + esc(x.url) + '">Open</a>') + '</li>';
             }).join('') + '</ul>');
+    }
+
+    function renderScore(pr) {
+        var todo = pr.items.filter(function (x) {
+            return !x.ok && x.max > 0;
+        }).sort(function (a, b) {
+            return (b.max - b.got) - (a.max - a.got);
+        });
+        var note = pr.items.filter(function (x) {
+            return !x.ok && x.max === 0;
+        });
+        var done = pr.items.filter(function (x) {
+            return x.ok;
+        });
+        function row(x, kind) {
+            var gain = x.max - x.got;
+            var icon = kind === 'ok' ? 'fa-circle-check' : kind === 'note' ? 'fa-circle-info' : 'fa-triangle-exclamation';
+            var btn = x.ok ? '' : x.action ? '<button type="button" class="btn btn-default btn-xs" data-ush-fix="' + esc(x.action) + '">' +
+                esc({ update: 'Update now', alerts: 'Show', enable: 'Turn on', lists: 'Lists' }[x.action] || 'Fix') + '</button>' :
+                x.url ? '<a class="btn btn-default btn-xs" href="' + esc(x.url) + '">Open</a>' : '';
+            return '<li class="is-' + kind + '"><i class="fa ' + icon + ' fa-fw"></i><span><b>' + esc(x.title) + '</b>' +
+                '<small>' + esc(x.detail) + '</small></span>' +
+                (kind === 'todo' && gain > 0 ? '<em class="ush-gain">+' + gain + '</em>' : kind === 'note' ? '<em class="ush-gain is-free">no points</em>' : '') +
+                btn + '</li>';
+        }
+        var pct = Math.round(100 * pr.score / (pr.max || 100));
+        setHtml(q('checkup'), '<div class="ush-score is-' + esc(pr.grade) + '"><b>' + esc(pr.score) + '</b><span>/ ' + esc(pr.max) + '</span>' +
+            '<span class="ush-grade is-' + esc(pr.grade) + '">' + esc(GRADE[pr.grade] || pr.grade) + '</span>' +
+            '<i class="ush-score-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></i></div>' +
+            (todo.length ? '<p class="ush-help">' + esc(todo.length === 1 ? 'One thing would raise it:' : 'What would raise it, biggest first:') + '</p>' +
+                '<ul class="ush-checks">' + todo.map(function (x) { return row(x, 'todo'); }).join('') + '</ul>' :
+                '<p class="ush-help">' + esc('Everything that counts is in place.') + '</p>') +
+            (note.length ? '<ul class="ush-checks">' + note.map(function (x) { return row(x, 'note'); }).join('') + '</ul>' : '') +
+            (done.length ? '<details class="ush-done"><summary>' + esc(plural(done.length, 'thing', 'things') + ' already right') + '</summary>' +
+                '<ul class="ush-checks">' + done.map(function (x) { return row(x, 'ok'); }).join('') + '</ul></details>' : ''));
+    }
+
+    /* ------------------------------------------------------------ timeline */
+    function hourLabel(ts) {
+        return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function eventHtml(e) {
+        var icon = 'fa-circle-info';
+        var cls = 'is-info';
+        var text = '';
+        var act = '';
+        if (e.kind === 'alert') {
+            icon = 'fa-skull-crossbones';
+            cls = 'is-bad';
+            text = '<b>' + esc(devName(e.device) || e.device) + '</b> tried to reach a known-bad address ' +
+                remoteHtml(e.remote, e.cc, e.org) + (e.source ? ' <span class="ush-pill is-bad">' + esc(e.source) + '</span>' : '');
+            act = checkBtn(e.remote);
+        } else if (e.kind === 'spike') {
+            icon = 'fa-wave-square';
+            cls = 'is-warn';
+            var usual = (S.status.timeline || {}).usual || 0;
+            text = '<b>' + esc('Unusual wave from the Internet: ' + num(e.count) + ' blocks between ' + hourLabel(e.ts) + ' and ' + hourLabel(e.ts + 3600)) + '</b>' +
+                '<small>' + esc((usual ? 'A usual hour has about ' + num(usual) + '. ' : '') + 'Shield dropped them all; nothing to do unless it keeps going.') + '</small>';
+        } else if (e.kind === 'list-error') {
+            icon = 'fa-triangle-exclamation';
+            cls = 'is-warn';
+            text = '<b>' + esc(e.name + ' could not be refreshed') + '</b><small>' +
+                esc(/previous/i.test(e.error || '') ? e.error : (e.error || '').replace(/\.?\s*$/, '.') + ' The previous copy stays in use.') + '</small>';
+        } else if (e.kind === 'list-back') {
+            icon = 'fa-circle-check';
+            cls = 'is-good';
+            text = '<b>' + esc(e.name + ' refreshes again') + '</b>';
+        } else if (e.kind === 'tables-error') {
+            icon = 'fa-circle-exclamation';
+            cls = 'is-bad';
+            text = '<b>' + esc('Block tables could not load') + '</b><small>' + esc(e.error) + '</small>';
+        } else if (e.kind === 'tables-back') {
+            icon = 'fa-circle-check';
+            cls = 'is-good';
+            text = '<b>' + esc('Block tables load again') + '</b>';
+        } else {
+            return '';
+        }
+        return '<li class="' + cls + '"><i class="fa ' + icon + ' fa-fw" aria-hidden="true"></i><span class="ush-tl-text">' + text + '</span>' +
+            '<time datetime="' + new Date(e.ts * 1000).toISOString() + '" title="' + esc(clock(e.ts)) + '">' + esc(ago(e.ts)) + '</time>' +
+            '<span class="ush-tl-act">' + act + '</span></li>';
+    }
+
+    function renderTimeline() {
+        var tl = S.status && S.status.timeline;
+        var c = q('timeline-card');
+        if (!tl || !c) {
+            return;
+        }
+        c.hidden = false;
+        var hrs = tl.hours || [];
+        var max = 1;
+        var tot = { 'in': 0, out: 0, threat: 0 };
+        hrs.forEach(function (h) {
+            max = Math.max(max, h['in'] + h.out);
+            tot['in'] += h['in'];
+            tot.out += h.out;
+            tot.threat += h.threat;
+        });
+        var spikes = {};
+        (tl.events || []).forEach(function (e) {
+            if (e.kind === 'spike') {
+                spikes[e.ts] = true;
+            }
+        });
+        var nowTs = S.status.ts || Date.now() / 1000;
+        var bars = hrs.map(function (h, i) {
+            var pct = function (n) { return (100 * n / max).toFixed(2) + '%'; };
+            var tip = hourLabel(h.t) + '–' + hourLabel(h.t + 3600) + ': ' +
+                (h['in'] + h.out ? num(h['in']) + ' from the Internet, ' + num(h.out) + ' by your devices' +
+                    (h.threat ? ' (' + num(h.threat) + ' known-bad)' : '') : 'nothing blocked');
+            return '<div class="ush-tl-col' + (spikes[h.t] ? ' is-spike' : '') + (i === hrs.length - 1 ? ' is-now' : '') + '" title="' + esc(tip) + '">' +
+                '<i class="is-in" style="height:' + pct(h['in']) + '"></i>' +
+                '<i class="is-out" style="height:' + pct(h.out - h.threat) + '"></i>' +
+                '<i class="is-threat" style="height:' + pct(h.threat) + '"></i>' +
+                (i % 6 === 0 ? '<span class="ush-tl-x">' + esc(hourLabel(h.t)) + '</span>' : '') +
+                (i === hrs.length - 1 ? '<span class="ush-tl-x is-now">now</span>' : '') + '</div>';
+        }).join('');
+        var collecting = tl.since && nowTs - tl.since < 86400;
+        var evs = (tl.events || []).map(eventHtml).filter(Boolean);
+        var more = S.tlAll ? evs.length : 5;
+        setHtml(q('tl-legend'), '<span class="is-in"><i></i>' + esc(num(tot['in']) + ' from the Internet') + '</span>' +
+            '<span class="is-out"><i></i>' + esc(num(tot.out) + ' by your devices') + '</span>' +
+            '<span class="is-threat"><i></i>' + esc(num(tot.threat) + ' known-bad') + '</span>');
+        setHtml(q('timeline'), '<div class="ush-tl-chart" role="img" aria-label="' +
+            esc('Blocks per hour, last 24 hours: ' + num(tot['in']) + ' from the Internet, ' + num(tot.out) + ' by your devices') + '">' + bars + '</div>' +
+            (collecting ? '<p class="ush-help ush-tl-note"><i class="fa fa-hourglass-half"></i> ' +
+                esc('Counting since ' + hourLabel(tl.since) + ': the chart fills in over the next hours.') + '</p>' : '') +
+            '<div class="ush-tl-events"><b class="ush-tl-h">' + esc('What happened this week') + '</b>' +
+            (evs.length ? '<ul>' + evs.slice(0, more).join('') + '</ul>' +
+                (evs.length > 5 ? '<button type="button" class="btn btn-default btn-xs" data-ush-action="tl-more">' +
+                    esc(S.tlAll ? 'Show fewer' : 'Show all ' + evs.length) + '</button>' : '') :
+                '<p class="utm-muted ush-tl-quiet"><i class="fa fa-circle-check"></i> ' + esc('Nothing unusual: no new alerts, and every list and table working.') + '</p>') +
+            '</div>');
     }
 
     /* "Q-Feeds and CrowdSec" from [{name}] (each name once) */
@@ -1267,6 +1483,9 @@
                     load();
                     loadHits();
                 });
+            } else if (act === 'tl-more') {
+                S.tlAll = !S.tlAll;
+                renderTimeline();
             } else if (act === 'dismiss') {
                 var key = a.getAttribute('data-device') + '|' + a.getAttribute('data-remote');
                 S.dismissed[key] = true;      // the alert list is cached for a few seconds: hide it here at once
@@ -1319,6 +1538,11 @@
             unblock(un.getAttribute('data-ush-unblock'));
             return;
         }
+        var fx = e.target.closest && e.target.closest('[data-ush-fix]');
+        if (fx) {
+            fix(fx.getAttribute('data-ush-fix'));
+            return;
+        }
         var ck = e.target.closest && e.target.closest('[data-ush-check]');
         if (ck) {
             runCheck(ck.getAttribute('data-ush-check'));
@@ -1347,7 +1571,6 @@
         }
     });
     loadNames();
-    loadCheckup();
     document.addEventListener('visibilitychange', function () {
         if (!document.hidden) {
             load();

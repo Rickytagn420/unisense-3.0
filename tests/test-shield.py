@@ -245,6 +245,59 @@ def run(work):
     nets = S.parse_feed('192.168.0.0/15\n192.160.0.0/12\n100.0.0.0/8\n172.0.0.0/8\n2000::/3\n8.8.0.0/16\n')
     t('a block that only partly covers private / CGNAT space is dropped too', [str(n) for n in nets] == ['8.8.0.0/16'], nets)
 
+    print('fast networks: the same answers as ipaddress (the old, exact code)')
+    import random as _r
+    _r.seed(20261217)
+
+    def norm(entries):
+        return {(n.version, int(n.network_address), n.prefixlen) for n in (ipaddress.ip_network(x, strict=False) for x in entries)}
+
+    edges = []
+    for ver, rs in S.SUSPECT.items():
+        bits = 32 if ver == 4 else 128
+        for s_, e_ in rs:
+            for a_ in (s_ - 1, s_, e_, e_ + 1):
+                if 0 <= a_ < 1 << bits:
+                    edges.append(str(ipaddress.ip_address(a_)) if ver == 4 else str(ipaddress.IPv6Address(a_)))
+    for n in S.NEVER:
+        edges += [str(n), str(n.supernet()) if n.prefixlen else str(n)]
+    cands = list(edges)
+    for _ in range(6000):
+        if _r.random() < .7:
+            a_ = _r.getrandbits(32); p_ = _r.choice([32, 32, 31, 30, 24, 22, 20, 16, 12, 9, 8, 7])
+            cands.append('%s/%d' % (ipaddress.IPv4Address(a_), p_))
+        else:
+            a_ = _r.choice([_r.getrandbits(128), (0x2001 << 112) | _r.getrandbits(112), (0x2a00 << 112) | _r.getrandbits(100)])
+            cands.append('%s/%d' % (ipaddress.IPv6Address(a_), _r.choice([128, 64, 48, 32, 29, 20, 19, 18, 16, 3])))
+    diff = []
+    for c in cands:
+        old = ipaddress.ip_network(c, strict=False)
+        r = S.parse_net(c)
+        if r is None or (r[0], r[1], r[3]) != (old.version, int(old.network_address), old.prefixlen) or \
+                S.usable_range(*r) != S.usable(old):
+            diff.append(c)
+    t('%d networks (random, and the edges of every private or special range): same check as before' % len(cands), not diff, diff[:5])
+    for trial in range(40):
+        pool = []
+        base = _r.getrandbits(24) << 8
+        for _ in range(_r.randint(1, 400)):        # nested, adjacent, duplicate and scattered blocks, both families
+            k = _r.random()
+            if k < .5:
+                pool.append('%s/%d' % (ipaddress.IPv4Address(base + _r.randint(0, 4096)), _r.choice([32, 31, 30, 29, 28, 24])))
+            elif k < .8:
+                pool.append('%s/%d' % (ipaddress.IPv4Address(_r.getrandbits(32)), _r.choice([32, 24, 16, 20])))
+            else:
+                pool.append('%s/%d' % (ipaddress.IPv6Address((0x2a06 << 112) + _r.getrandbits(40)), _r.choice([128, 120, 64, 48])))
+        pool += pool[:5]
+        old = {(n.version, int(n.network_address), n.prefixlen) for n in S.collapse([ipaddress.ip_network(x, strict=False) for x in pool])}
+        new = norm(S.ranges_to_entries(S.lines_to_ranges(pool)))
+        if old != new:
+            break
+    t('40 random sets (nested, adjacent, duplicate, IPv4 and IPv6): exactly the same blocks as collapse_addresses', old == new,
+      (len(old), len(new)))
+    t('whole space and single addresses', S.ranges_to_entries({4: [(0, 2 ** 32 - 1)], 6: [(5, 5)]}) == ['0.0.0.0/0', '::5/128'])
+    t('junk is refused, not guessed', [S.parse_net(x) for x in ('1.2.3', '1.2.3.4/33', 'x::y', '1.2.3.4/a', '')] == [None] * 5)
+
     print('settings')
     cfg = S.settings()
     t('countries, lists and allow list read from config.xml',
@@ -293,6 +346,19 @@ def run(work):
       (flags('1.10.17.1'), flags('45.0.0.7'), flags('8.8.8.8'), flags('2a06:e480::1')) ==
       ('threat', 'scanner', '', 'threat'))
     t('Traffic Map knows the blocked countries', trafficmap.shield_countries() == ['SG'])
+    t('pf counted in one call, never a -T show of whole tables', '-T show' not in (pf / 'calls').read_text() and
+      '-sT -vv' in (pf / 'calls').read_text())
+    os.environ['UNISENSE_MEM_BYTES'] = '4000'
+    threats_before = table('unisense_threats')
+    (pf / 'table-unisense_geoblock').write_text('')          # after a reboot: pf's tables are empty
+    r = call('apply')
+    t('lists too big for the memory: refused with a reason, the list tables in pf left as they are',
+      r['ok'] is False and 'switch off a list' in r['errors'][0] and table('unisense_threats') == threats_before, r)
+    t('…while country blocking still loads (a reboot does not leave it empty)', '23.10.0.0/16' in (table('unisense_geoblock') or []),
+      table('unisense_geoblock'))
+    os.environ['UNISENSE_MEM_BYTES'] = str(8 << 30)
+    t('enough memory: applied as usual', call('apply')['ok'])
+    del os.environ['UNISENSE_MEM_BYTES']
     calls = (pf / 'calls').read_text()
     r = call('update')
     t('nothing due: no download, no table reload', r['updated'] == [] and
@@ -624,6 +690,122 @@ def run(work):
       S.ext_orient({'kind': 'ext-in', 'device': '115.64.181.190', 'remote': '45.9.20.15'}, {'115.64.181.190'})['remote'] == '45.9.20.15')
     (pf / 'rules').write_text('')
     os.utime(work / 'rules.debug', (time.time() + 10, time.time() + 10))
+
+    print('protection score')
+    base_now = S.NOW
+    s = call('status')
+    pr = s.get('protection') or {}
+    items = {x['id']: x for x in pr.get('items', [])}
+    t('score out of 100, from weighted items', pr.get('max') == 100 and
+      sum(x['max'] for x in items.values()) == 100 and pr.get('score') == sum(x['got'] for x in items.values()), pr)
+    t('a grade with the score', pr.get('grade') in ('excellent', 'good', 'fair', 'risk'), pr)
+    t('Shield with threat lists: full points', items['shield']['got'] == items['shield']['max'] == 25, items.get('shield'))
+    t('HTTP GUI and root SSH password cost points, each with a fix link',
+      items['https']['got'] == 0 and items['ssh']['got'] == 0 and items['https']['url'] and items['ssh']['url'], items.get('https'))
+    t('open ports are shown but never cost points (a console port forward is a choice)',
+      'exposed' in items and items['exposed']['max'] == 0 and not items['exposed']['ok'], items.get('exposed'))
+    t('a device alert in the last 24 h costs the alert points',
+      items['alerts']['got'] == 0 and 'devices tried to reach' in items['alerts']['detail'], items.get('alerts'))
+    S.NOW += 3 * 86400
+    items = {x['id']: x for x in call('status')['protection']['items']}
+    t('…an older one costs part of them', 0 < items['alerts']['got'] < items['alerts']['max'], items['alerts'])
+    S.NOW += 8 * 86400
+    items = {x['id']: x for x in call('status')['protection']['items']}
+    t('…and after a week none', items['alerts']['got'] == items['alerts']['max'], items['alerts'])
+    stj = json.loads(stf.read_text())
+    for m in stj['feeds'].values():
+        m['updated'] = int(S.NOW) - 10 * 86400
+    stf.write_text(json.dumps(stj))
+    items = {x['id']: x for x in call('status')['protection']['items']}
+    t('lists not refreshed for days: fewer points, and the reason', items['fresh']['got'] < items['fresh']['max'] and
+      'Spamhaus' in items['fresh']['detail'], items['fresh'])
+    before = items['fresh']['got']
+    call('update', 'force')
+    items = {x['id']: x for x in call('status')['protection']['items']}
+    t('…refreshed: the points come back (CINS Army is broken on purpose earlier)',
+      items['fresh']['got'] > before and 'Spamhaus' not in items['fresh']['detail'], items['fresh'])
+    sc1 = call('status')['protection']['score']
+    with (logs / ('filter_%s.log' % time.strftime('%Y%m%d', time.localtime(S.NOW)))).open('a') as f:
+        ts = time.strftime('%Y-%m-%dT%H:%M:%S+08:00', time.localtime(S.NOW - 5))
+        for i in range(50):
+            f.write(filterlog(ts, U['scanner-in'], 'igc0', 'in', '45.0.0.%d' % (i + 10), '115.64.181.190'))
+    t('more blocks never raise the score', call('status')['protection']['score'] == sc1)
+
+    cx = (work / 'config.xml').read_text()
+    (work / 'config.xml').write_text(cx.replace('<blockpriv>1</blockpriv>', ''))
+    items = {x['id']: x for x in call('status')['protection']['items']}
+    t('a private WAN address (private-network blocking off) costs no points; bogons decide',
+      items['bogons']['ok'] and 'private WAN address' in items['bogons']['detail'], items['bogons'])
+    (work / 'config.xml').write_text(cx)
+    t('score items read as goals, right or not', items['ssh']['title'] == 'No root password login over SSH' and
+      items['exposed']['title'] == 'Nothing open to the whole Internet', [items['ssh']['title'], items['exposed']['title']])
+
+    print('timeline')
+    tl = call('status')['timeline']
+    hrs = tl['hours']
+    t('24 hourly buckets, oldest first, ending with this hour',
+      len(hrs) == 24 and hrs[-1]['t'] == int(S.NOW // 3600) * 3600 and hrs[0]['t'] == hrs[-1]['t'] - 23 * 3600, hrs[-1])
+    t('the 50 inbound blocks are in this hour', hrs[-1]['in'] == 50 and hrs[-1]['out'] == 0, hrs[-1])
+    st = json.loads((work / 'db/shield/state.json').read_text())
+    t('buckets are kept compact: [in, out, threat] by epoch hour',
+      all(isinstance(v, list) and len(v) == 3 for v in st['hours'].values()), st['hours'])
+    t('timeline knows when counting started', isinstance(tl.get('since'), int) and tl['since'] > 0, tl.get('since'))
+    # a late hit (the log is read every few minutes) lands in its own hour, not in "now"
+    late = S.NOW - 2 * 3600
+    with (logs / ('filter_%s.log' % time.strftime('%Y%m%d', time.localtime(S.NOW)))).open('a') as f:
+        f.write(filterlog(time.strftime('%Y-%m-%dT%H:%M:%S+08:00', time.localtime(late)), U['threat-out'], 'igc1', 'in',
+                          '10.10.0.22', '1.10.16.9'))
+    hrs = {h['t']: h for h in call('status')['timeline']['hours']}
+    h2 = hrs[int(late // 3600) * 3600]
+    t('a hit read late is counted in the hour it happened', h2['out'] == 1 and h2['threat'] == 1, h2)
+    evs = call('status')['timeline']['events']
+    ev = next((e for e in evs if e['kind'] == 'alert'), {})
+    t('a new alert is an event, with the device and the address it tried',
+      ev.get('device') == '10.10.0.22' and ev.get('remote') == '1.10.16.9' and ev.get('ts') == int(late), evs[:3])
+    # unusual waves from the Internet
+    def seed(per_hour, hours_back, since_back):
+        stj = json.loads(stf.read_text())
+        cur = int(S.NOW // 3600)
+        stj['hours'] = {str(h): [per_hour, 0, 0] for h in range(cur - hours_back, cur)}
+        stj['since'] = int(S.NOW) - since_back
+        stf.write_text(json.dumps(stj))
+
+    def wave(n):
+        with (logs / ('filter_%s.log' % time.strftime('%Y%m%d', time.localtime(S.NOW)))).open('a') as f:
+            ts = time.strftime('%Y-%m-%dT%H:%M:%S+08:00', time.localtime(S.NOW - 1))
+            for i in range(n):
+                f.write(filterlog(ts, U['scanner-in'], 'igc0', 'in', '45.%d.%d.%d' % (n % 200, i // 200, i % 200 + 1), '115.64.181.190'))
+        return [e for e in call('status')['timeline']['events'] if e['kind'] == 'spike']
+
+    seed(0, 0, 3 * 3600)
+    t('no wave without a day of counting first (a busy WAN is not news)', wave(400) == [])
+    seed(350, 48, 3 * 86400)
+    t('a busy network at its usual level is no wave', wave(0) == [])
+    sp = wave(2000)
+    t('five times the usual hour is an unusual wave', len(sp) == 1 and sp[0]['count'] >= 2000 and
+      sp[0]['ts'] == int(S.NOW // 3600) * 3600, sp)
+    stj = json.loads(stf.read_text())
+    stj['hours'][str(int(S.NOW // 3600) - 30)] = [5000, 0, 0]
+    stf.write_text(json.dumps(stj))
+    sp = [e for e in call('status')['timeline']['events'] if e['kind'] == 'spike']
+    t('a wave from yesterday is still in the week\'s events', len(sp) == 2, sp)
+    # a list that stops working, then works again
+    good = S.FEED_BY_ID['feodo']['urls']
+    S.FEED_BY_ID['feodo']['urls'] = [(feeds / 'missing.txt').as_uri()]
+    call('update', 'force')
+    call('update', 'force')
+    S.FEED_BY_ID['feodo']['urls'] = good
+    evs = [e for e in call('status')['timeline']['events'] if e['kind'] in ('list-error', 'list-back') and 'Feodo' in e['name']]
+    t('a failing list is one event, not one per try', len([e for e in evs if e['kind'] == 'list-error']) == 1, evs)
+    call('update', 'force')
+    evs = [e for e in call('status')['timeline']['events'] if e['kind'] in ('list-error', 'list-back') and 'Feodo' in e['name']]
+    t('…and its recovery is the next', evs and evs[0]['kind'] == 'list-back' and 'Feodo' in evs[0]['name'], evs)
+    # old buckets go
+    S.NOW += 8 * 86400
+    call('status')
+    st = json.loads((work / 'db/shield/state.json').read_text())
+    t('hourly buckets older than 7 days are dropped', all(int(k) >= S.NOW // 3600 - 7 * 24 for k in st['hours']), sorted(st['hours'])[:3])
+    S.NOW = base_now
 
     print('switching the lists off')
     (work / 'config.xml').write_text(config_xml(enabled=False))

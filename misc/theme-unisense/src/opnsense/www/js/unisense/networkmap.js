@@ -349,6 +349,7 @@
             fetchJson('/api/unisense/networkmap/usage', 30000),
             fetchJson('/api/unisense/networkmap/unifi', 30000)
         ]).then(function (res) {
+            loadDns();
             /* Internet data per device (24 hours, all time); kept when one poll fails */
             if (res[10] && res[10].ok && res[10].devices) {
                 S.usage = res[10].devices;
@@ -3226,6 +3227,7 @@
                 [t('dataAll', 'Data, all time'), S.usage ? '↓ ' + esc(fmtBytesLong(((S.usage[mac] || {}).all || [0])[0])) + ' · ↑ ' +
                     esc(fmtBytesLong(((S.usage[mac] || {}).all || [0, 0])[1])) +
                     ((S.usage[mac] || {}).first ? ' <small>' + esc(t('since', 'since') + ' ' + new Date(S.usage[mac].first * 1000).toLocaleDateString()) + '</small>' : '') : '&mdash;'],
+                [t('dns24', 'DNS lookups, 24 h'), dnsHtml(d)],
                 [t('hostname', 'Hostname'), esc(d.hostname) || '&mdash;'],
                 [t('network', 'Network'), esc(net ? net.name : d.ifname) || '&mdash;'],
                 [t('via', 'Connected via'), up && S.devices[up] ? '<a href="#" data-usn-goto="' + esc(up) + '">' + esc(label(S.devices[up])) + '</a>' :
@@ -3355,6 +3357,58 @@
             out.push(['Switch ports', '<div class="usn-sw-ports">' + swList + '</div>']);
         }
         return out;
+    }
+
+    /*
+     * DNS lookups per device (Privacy's statistics). Never holds up the map: asked on its own,
+     * at most once a minute (the firewall counts every 5 minutes), whatever the answer was
+     * (no Privacy privilege, AdGuard Home away); the open panel is redrawn when it lands.
+     */
+    function loadDns() {
+        if (Date.now() - (S.dnsAt || 0) < 60000) {
+            return;
+        }
+        S.dnsAt = Date.now();
+        fetchJson('/api/unisense/privacy/clients', 30000).then(function (r) {
+            if (r && r.ok && r.clients) {
+                S.dns = r;
+                if (S.selected) {
+                    renderPanel();
+                }
+            }
+        });
+    }
+
+    /* DNS lookups of the device (by MAC: all its addresses, IPv6 too), with the share blocked */
+    function dnsHtml(d) {
+        if (!S.dns) {
+            return '&mdash;';
+        }
+        var tot = 0;
+        var blk = 0;
+        var seen = false;
+        var m = S.dns.macs && S.dns.macs[d.mac];
+        if (m) {
+            seen = true;
+            tot = m.total || 0;
+            blk = m.blocked || 0;
+        }
+        (m ? [] : d.ips).forEach(function (ip) {
+            var c = S.dns.clients[ip];
+            if (c) {
+                seen = true;
+                tot += c.total || 0;
+                blk += c.blocked || 0;
+            }
+        });
+        var link = d.ips.length ? ' <a class="usn-p-dnslink" href="/ui/unisense/shield#privacy&dev=' + encodeURIComponent(d.ips[0]) + '">' +
+            esc(t('dnsLog', 'Query log')) + ' <i class="fa fa-arrow-right"></i></a>' : '';
+        if (!seen) {
+            return esc(S.dns.top_only ? t('dnsNotTop', 'not among the busiest') : t('dnsNone', 'none')) + link;
+        }
+        var nf = function (n) { return Number(n).toLocaleString(); };
+        return esc(nf(tot)) + (S.dns.top_only ? '' : ' <small class="usn-p-dnsblk' + (blk ? ' is-blocked' : '') + '">· ' + esc(nf(blk)) + ' ' +
+            esc(t('dnsBlocked', 'blocked')) + (tot ? ' (' + Math.round(100 * blk / tot) + '%)' : '') + '</small>') + link;
     }
 
     function portText(mac) {

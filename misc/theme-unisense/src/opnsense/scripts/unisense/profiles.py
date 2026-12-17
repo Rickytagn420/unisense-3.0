@@ -128,6 +128,9 @@ def settings(root=None):
             'wd': (hhmm(t(p, 'wd_from'), 21 * 60), hhmm(t(p, 'wd_to'), 6 * 60 + 30)),
             'we': (hhmm(t(p, 'we_from'), 22 * 60 + 30), hhmm(t(p, 'we_to'), 8 * 60)),
             'paused_until': paused,
+            'services': [x for x in t(p, 'services').split(',') if x],
+            'svc_hours': t(p, 'svc_hours') == '1',
+            'svc': (hhmm(t(p, 'svc_from'), 21 * 60), hhmm(t(p, 'svc_to'), 7 * 60)),
         })
     names = {}
     nm = root.find('OPNsense/unisense/networkmap') if root is not None else None
@@ -175,6 +178,26 @@ def in_bedtime(p, ts):
         elif back == 1 and minute < end:
             return True
     return False
+
+
+def in_window(window, ts):
+    """is ts (local time) inside the daily window (from, to) in minutes? One that runs past midnight
+    (21:00-07:00) covers the evening and the next morning; from == to means all day."""
+    dt = datetime.datetime.fromtimestamp(ts)
+    minute = dt.hour * 60 + dt.minute
+    start, end = window
+    if start == end:
+        return True
+    return start <= minute < end if start < end else (minute >= start or minute < end)
+
+
+def services_now(p, ts):
+    """the profile's blocked services in force at ts: all of them, or only inside its hours"""
+    if not p.get('services'):
+        return []
+    if p.get('svc_hours') and not in_window(p['svc'], ts):
+        return []
+    return list(p['services'])
 
 
 def profile_state(p, ts):
@@ -323,16 +346,20 @@ def fill_tables(st, cfg, ts):
     fill_table(st, addresses(st, cfg['blocked']), BLOCK_TABLE, 'blocked_table', both_ways=True)
 
 
-def strict_profiles(st, cfg):
-    """what the stricter-browsing DNS policies are made from: a change means a resync"""
-    return {p['uuid']: {'name': p['name'], 'ips': addresses(st, p['devices'])}
-            for p in cfg['profiles'] if p['strict'] and p['devices']}
+def strict_profiles(st, cfg, ts):
+    """what the profiles' DNS policies (stricter browsing, blocked services) are made from:
+    a change means a resync"""
+    return {p['uuid']: {'name': p['name'], 'ips': addresses(st, p['devices']), 'strict': p['strict'],
+                        'svc': services_now(p, ts)}
+            for p in cfg['profiles'] if (p['strict'] or p['services']) and p['devices']}
 
 
-def sync_privacy():
-    """-> True when the DNS policies were brought in line (and applied)"""
+def sync_privacy(services=None):
+    """-> True when the DNS policies were brought in line (and applied). With `services` (only
+    blocked-services windows moved), Unbound's cache loses just those apps' names, not everything."""
     try:
-        r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'], capture_output=True, text=True, timeout=600)
+        r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'] + (['svc:' + ','.join(services)] if services else []),
+                           capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.SubprocessError) as e:
         log('could not update the profile DNS policies: %s' % e)
         return False
@@ -551,19 +578,28 @@ def tick(cfg=None, ts=None):
         update_devices(st, seen, ts)
         new_macs = watch_new(st, cfg, seen, ts)
         fill_tables(st, cfg, ts)
-        strict = strict_profiles(st, cfg) if cfg['strict_dns'] else {}
+        strict = strict_profiles(st, cfg, ts) if cfg['strict_dns'] else {}
+        # what Privacy reads for the profiles' policies: the blocked services in force now
+        st['svc_active'] = {u: p['svc'] for u, p in strict.items()}
         # recorded only once the policies are in place; a failure is tried again after a while
         old = st.get('strict', {})
-        renamed = {u: p['name'] for u, p in strict.items()} != {u: p.get('name') for u, p in old.items()}
+        # a new name, stricter browsing switched, or a services window opening or closing: at once
+        urgent = {u: (p['name'], p['strict'], p['svc']) for u, p in strict.items()} != \
+            {u: (p.get('name'), p.get('strict', True), p.get('svc', [])) for u, p in old.items()}
         # new addresses alone (IPv6 privacy addresses come and go) wait a few minutes between updates
         resync = strict != old and ts - st.get('strict_failed', 0) >= RETRY and \
-            (renamed or ts - st.get('strict_at', 0) >= SETTLE)
+            (urgent or ts - st.get('strict_at', 0) >= SETTLE)
+        # only services windows moved (same profiles, names, addresses): clear just those apps' names
+        svc_only = set(strict) == set(old) and all(
+            (p['name'], p['strict'], p['ips']) == (old[u].get('name'), old[u].get('strict', True), old[u].get('ips'))
+            for u, p in strict.items())
+        moved = sorted({x for u, p in strict.items() for x in set(p['svc']) ^ set(old[u].get('svc', []))}) if svc_only else None
         collect_events(st, cfg, new_macs, seen, ts)
         collect_unifi_alerts(st, ts)
         save_state(st)
     flush_queue(cfg, ts)
     if resync:
-        ok = sync_privacy()
+        ok = sync_privacy(moved)
         with Locked():
             st = load_state()
             if ok:
@@ -595,7 +631,9 @@ def cmd_status():
     profiles = []
     for p in cfg['profiles']:
         state, until = profile_state(p, ts)
-        profiles.append({'uuid': p['uuid'], 'state': state, 'until': until, 'ips': addresses(st, p['devices'])})
+        profiles.append({'uuid': p['uuid'], 'state': state, 'until': until, 'ips': addresses(st, p['devices']),
+                         'services_now': services_now(p, ts),
+                         'services_applied': (st.get('strict', {}).get(p['uuid']) or {}).get('svc', [])})
     devices = {mac: {'ips': sorted(d.get('ips', {})), 'last': d.get('last', 0), 'name': cfg['names'].get(mac, '')}
                for mac, d in st.get('devices', {}).items()}
     return out({'ok': True, 'now': int(ts), 'profiles': profiles, 'devices': devices,

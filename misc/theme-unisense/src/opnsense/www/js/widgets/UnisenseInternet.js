@@ -472,14 +472,18 @@ export default class UnisenseInternet extends BaseWidget {
             U.on(() => this.paintUpdate(root));
             btn.on('click', (e) => {
                 e.preventDefault();
-                U.press(e.currentTarget);
+                if (U.view().mode === 'idle' && U.check) {
+                    U.check();             // up to date or never checked: ask GitHub now
+                } else {
+                    U.press(e.currentTarget);
+                }
             });
         }
         const st = U.state() || {};
         const v = U.view();
         ver.text((window.UniSense && window.UniSense.version) || st.current || '–');
         box.removeClass('is-new is-busy is-ok is-bad');
-        btn.prop('hidden', true).removeClass('is-confirm');
+        btn.prop('hidden', true).prop('disabled', false).removeClass('is-confirm is-check');
         if (v.mode === 'available' || v.mode === 'confirm') {
             box.addClass('is-new');
             sub.text(`${v.version} ${T('available', 'available')}`);
@@ -496,7 +500,15 @@ export default class UnisenseInternet extends BaseWidget {
             box.addClass('is-bad');
             sub.text(v.text || T('updateFailed', 'Update failed'));
         } else {
-            sub.text(st.error ? T('cantCheck', 'could not check for updates') : (st.current ? T('upToDate', 'up to date') : ''));
+            const checking = U.checking && U.checking();
+            const when = U.checkedAgo ? U.checkedAgo() : '';
+            sub.text(checking ? T('updChecking', 'checking…') :
+                (st.error ? T('cantCheck', 'could not check for updates') : (st.current ? T('upToDate', 'up to date') : '')) +
+                (when ? ' · ' + when : ''));
+            sub.attr('title', st.error || '');
+            if (st.current && U.check) {
+                btn.prop('hidden', false).prop('disabled', !!checking).addClass('is-check').text(T('checkNow', 'Check now'));
+            }
         }
     }
 

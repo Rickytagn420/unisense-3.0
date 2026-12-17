@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import subprocess
 import time
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -64,6 +65,34 @@ elif a[0] == 'details':
 UNBOUND_XML = '''<model><items><dnsbl><blocklist type="ArrayField"><type type="OptionField"><OptionValues>
 <hgz003>[hagezi] Multi PRO - Extended protection</hgz003><oisd2>[oisd] NSFW Blocklist</oisd2>
 </OptionValues></type></blocklist></dnsbl></items></model>'''
+
+
+HELPER_STANDIN = """
+import duckdb
+
+
+class DbConnection:
+    def __init__(self, path, read_only=True):
+        self._path, self._ro, self.connection = path, read_only, None
+
+    def __enter__(self):
+        try:
+            self.connection = duckdb.connect(database=self._path, read_only=self._ro)
+        except duckdb.CatalogException:
+            return None
+        return self
+
+    def __exit__(self, *a):
+        if self.connection is not None:
+            self.connection.close()
+
+    def table_exists(self, name):
+        try:
+            self.connection.execute('DESCRIBE %s' % name)
+        except duckdb.CatalogException:
+            return False
+        return True
+"""
 
 
 class AGH(BaseHTTPRequestHandler):
@@ -213,6 +242,119 @@ def run(work, url):
     t('service domains are valid names', all(P.DOMAIN.match(d) for d in every), [d for d in every if not P.DOMAIN.match(d)])
     t('ids fit the model mask', all(re.match(r'^[a-z0-9_]{1,20}$', x['id']) for x in P.SERVICES) and len(P.SERVICES) <= 50)
 
+    print('DNS lookups per device (Unbound, a real DuckDB with core\'s schema and helper)')
+    try:
+        import duckdb
+    except ImportError:
+        duckdb = None
+    # core's own helper when a core checkout is at hand, else a stand-in with the same interface
+    core = os.environ.get('UNISENSE_CORE', '')
+    r = subprocess.run(['git', '-C', core, 'show', 'HEAD:src/opnsense/site-python/duckdb_helper.py'],
+                       capture_output=True, text=True) if os.path.isdir(core) else None
+    helper_src = r.stdout if r is not None and r.returncode == 0 else HELPER_STANDIN
+    if duckdb is None:
+        # CI installs it: a missing one there is a failure, not a skip
+        t('DuckDB fixture (skipped: no duckdb here)', not os.environ.get('CI'))
+    else:
+        site = work / 'site-python'
+        site.mkdir()
+        (site / 'duckdb_helper.py').write_text(helper_src)
+        print('  (helper: %s)' % ('core' if helper_src is not HELPER_STANDIN else 'stand-in'))
+        db = work / 'unbound.duckdb'
+        con = duckdb.connect(str(db))
+        con.execute('''CREATE TABLE query (uuid UUID, time INTEGER, client TEXT, family TEXT, type TEXT, domain TEXT,
+                       action INTEGER, source INTEGER, blocklist TEXT, rcode INTEGER, resolve_time_ms INTEGER,
+                       dnssec_status INTEGER, ttl INTEGER)''')
+        nowi = int(time.time())
+        rows = [(nowi - 60, '10.10.0.20', 0)] * 40 + [(nowi - 60, '10.10.0.20', 1)] * 10 + [(nowi - 120, '10.10.0.30', 2)] * 3 + \
+            [(nowi - 90000, '10.10.0.20', 0)] * 500 + [(nowi - 30, '2001:db8::5', 0)] * 7
+        con.executemany('INSERT INTO query (time, client, action) VALUES (?, ?, ?)', rows)
+        con.execute('INSERT INTO query (time, client, action) SELECT ?, ?, 0 FROM range(200000)', [nowi - 10, '10.10.0.40'])
+        con.close()
+        os.environ.update(UNISENSE_SITE_PYTHON=str(site), UNISENSE_UNBOUND_DB=str(db),
+                          UNISENSE_DNS_CLIENTS=str(work / 'clients.json'), UNISENSE_PYTHON=sys.executable)
+        importlib.reload(P)
+        cfgp.write_text(config('unbound'))
+        t0 = time.time()
+        c = call('clients')
+        took = time.time() - t0
+        cl = c.get('clients', {})
+        t('per device: lookups and blocked (blocked and dropped), last 24 hours only', c['ok'] and
+          cl.get('10.10.0.20') == {'total': 50, 'blocked': 10} and cl.get('10.10.0.30') == {'total': 3, 'blocked': 3} and
+          cl.get('2001:db8::5') == {'total': 7, 'blocked': 0}, cl)
+        t('one grouped query: 200,000 lookups in well under 2 s (%.2f s)' % took, cl.get('10.10.0.40', {}).get('total') == 200000 and took < 2)
+        d2 = duckdb.connect(str(db))
+        d2.execute('INSERT INTO query (time, client, action) VALUES (?, ?, 1)', [nowi, '10.10.0.20'])
+        d2.close()
+        t('cached for 5 minutes', call('clients')['clients']['10.10.0.20']['total'] == 50)
+        (work / 'pstate.json').write_text(json.dumps({'devices': {'AA:BB:CC:00:00:20': {'ips': {'10.10.0.20': 1, '2001:db8::5': 1}},
+                                                                  'aa:bb:cc:00:00:99': {'ips': {'10.10.0.99': 1}}}}))
+        os.environ['UNISENSE_PROFILES_STATE'] = str(work / 'pstate.json')
+        importlib.reload(P)
+        m = P.clients(P.settings(), time.time() + P.CLIENTS_TTL + 1)['macs']
+        t('per MAC: all its addresses, IPv6 too (NDP)', m == {'aa:bb:cc:00:00:20': {'total': 58, 'blocked': 11}}, m)
+        t('…then read again', P.clients(P.settings(), time.time() + 2 * P.CLIENTS_TTL + 2)['clients']['10.10.0.20']['total'] == 51)
+        os.environ['UNISENSE_UNBOUND_DB'] = str(work / 'missing.duckdb')
+        (work / 'clients.json').unlink()
+        importlib.reload(P)
+        c = call('clients')
+        t('no database yet: says so, nothing cached', c['ok'] is False and 'statistics' in c['error'] and not (work / 'clients.json').exists(), c)
+        os.environ['UNISENSE_PYTHON'] = sys.executable
+        importlib.reload(P)
+
+    print('List health (lists.py, a real DuckDB)')
+    if duckdb is None:
+        t('list health (skipped: no duckdb here)', not os.environ.get('CI'))
+    else:
+        import hashlib
+        cache = work / 'bl_cache'
+        cache.mkdir()
+        base = ['d%d.example%d.com' % (i, i % 50) for i in range(40000)]
+        spec = {'hgz003': ('https://x/pro.txt', base[:30000], 'wild'), 'oisd1': ('https://x/big', base[5000:33000], 'plain'),
+                'sb': ('https://x/hosts', base[29000:40000], 'hosts'), 'el': ('https://x/el', base[:100], 'plain')}
+        conf = '[blocklist_a]\ndescription=UniSense Privacy\ncache_ttl=72000\n'
+        for code, (lurl, doms, fmt) in spec.items():
+            conf += 'blocklists.%s=%s\n' % (code, lurl)
+            with open(cache / hashlib.md5(lurl.encode()).hexdigest(), 'w') as f:
+                f.write('# a comment\n! adblock syntax\n')
+                for i, d in enumerate(doms):
+                    f.write(('*.' + d if fmt == 'wild' else '0.0.0.0\t%s  # note' % d if fmt == 'hosts' else
+                             d.upper() if i % 97 == 0 else d) + '\n')
+                f.write('0.0.0.0 0.0.0.0\nlocalhost\n||bad.example^\n')
+        conf += 'blocklists.custom1=https://x/missing\n[blocklist_b]\ndescription=My own policy\nblocklists.ag=https://x/ag\n'
+        (work / 'bl.conf').write_text(conf)
+        old = cache / hashlib.md5(b'https://x/el').hexdigest()
+        os.utime(old, (time.time() - 4 * 86400, time.time() - 4 * 86400))
+        os.environ.update(UNISENSE_BL_CONF=str(work / 'bl.conf'), UNISENSE_BL_CACHE=str(cache), UNISENSE_DNSBL=str(work / 'no-dnsbl.json'),
+                          UNISENSE_LISTS=str(work / 'lists.json'), UNISENSE_PYTHON=sys.executable)
+        importlib.reload(P)
+        r = call('lists')
+        L = {x['code']: x for x in r.get('lists', [])}
+        t('UniSense\'s lists only (not your own policy\'s)', sorted(L) == ['custom1', 'el', 'hgz003', 'oisd1', 'sb'], sorted(L))
+        t('domains per list (wildcards, hosts files, upper case, junk lines handled)', L['hgz003']['domains'] == 30000 and
+          L['oisd1']['domains'] == 28000 and L['sb']['domains'] == 11000 and L['el']['domains'] == 100, {k: v.get('domains') for k, v in L.items()})
+        t('own domains: what no other list has', L['hgz003']['unique'] == 4900 and L['oisd1']['unique'] == 0 and L['sb']['unique'] == 7000,
+          {k: v.get('unique') for k, v in L.items()})
+        t('overlap with each other list', L['oisd1']['shared'] == {'hgz003': 25000, 'sb': 4000} and L['el']['shared'] == {'hgz003': 100},
+          L['oisd1'].get('shared'))
+        t('totals: all lists vs distinct names, and names on more than one list', r['total'] == 69100 and r['distinct'] == 40000 and
+          r['multi'] == 28100, (r.get('total'), r.get('distinct'), r.get('multi')))
+        t('a copy past its refresh time, nothing rebuilt since: waiting (not an alarm); never downloaded: missing',
+          L['el']['state'] == 'old' and L['custom1']['state'] == 'missing' and L['hgz003']['state'] == 'ok', L['el'].get('state'))
+        (work / 'dnsbl.json').write_text('{}')
+        os.environ['UNISENSE_DNSBL'] = str(work / 'dnsbl.json')
+        t('a rebuild since left that copy as it was: the download is failing', {x['code']: x for x in call('lists')['lists']}['el']['state'] == 'stale')
+        t('which policies use it', L['hgz003']['policies'] == ['UniSense Privacy'])
+        took = r.get('took')
+        r2 = call('lists')
+        t('cached until a list changes (%.2f s the first time)' % took, r2.get('took') == took and r2.get('at') == r.get('at'))
+        (cache / hashlib.md5(b'https://x/hosts').hexdigest()).write_text('0.0.0.0 only.example.org\n')
+        r3 = call('lists')
+        t('a list changed: checked again', {x['code']: x for x in r3['lists']}['sb']['domains'] == 1 and r3['at'] >= r['at'])
+        t('force checks again anyway', call('lists', 'force').get('ok'))
+        os.environ['UNISENSE_PYTHON'] = sys.executable
+        importlib.reload(P)
+
     print('off')
     cfgp.write_text(config('off'))
     t('nothing to show', call('summary') == {'ok': False, 'provider': 'off'})
@@ -275,6 +417,10 @@ def run(work, url):
     r2 = call('gaming')
     t('gaming-safe rules added once', r['added'] == len(P.GAMING) and r2['added'] == 0 and
       '@@||xboxlive.com^' in AGH.state['rules'])
+
+    c = call('clients')
+    t('AdGuard Home: its busiest devices, lookups only', c['ok'] and c['top_only'] and
+      c['clients'] == {'10.10.0.20': {'total': 900, 'blocked': None}} and c['period'] == 86400, c)
 
     print('adguard: blocked services and Safe Search')
     cfgp.write_text(config('adguard', url, 'admin', 's3cret', services='youtube,instagram', safesearch='1'))

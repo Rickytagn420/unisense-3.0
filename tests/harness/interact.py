@@ -171,8 +171,8 @@ def main():
 
         # ---------------------------------------- UniSense Dashboard, batch 2
         print('UniSense Dashboard: all-time totals, new sections, updates')
-        urllib_post = lambda path: __import__('urllib.request').request.urlopen(__import__('urllib.request').request.Request(
-            base.replace('/pages', '') + path, data=b'1', method='POST')).read()
+        urllib_post = lambda path, data=b'1': __import__('urllib.request').request.urlopen(__import__('urllib.request').request.Request(
+            base.replace('/pages', '') + path, data=data, method='POST')).read()
         urllib_post('/__update')
         ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
         pg = ctx.new_page(); errs = []; watch(pg, errs)
@@ -237,6 +237,30 @@ def main():
         ctx.close()
         urllib_post('/__update')
 
+        # the last check predates the newest release: "Check now" finds it (card and top-bar menu)
+        urllib_post('/__updstale', b'1')
+        ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
+        pg = ctx.new_page(); errs = []; watch(pg, errs)
+        pg.goto(f'{base}/dashboard.html')
+        pg.wait_for_function("/checked/.test((document.querySelector('.usi [data-usd=uni-sub]') || {}).textContent || '')", timeout=15000)
+        sub = pg.inner_text('.usi [data-usd=uni-sub]')
+        check(sub == 'up to date · checked 2 days ago' and pg.inner_text('.usi [data-usd=uni-go]') == 'Check now',
+              f'an old check: the card says when it last looked, and offers Check now ({sub!r})')
+        pg.click('.us-appearance-btn'); pg.wait_for_timeout(300)
+        menu = pg.inner_text('.us-appearance-menu [data-us-update]')
+        check('checked 2 days ago' in menu and pg.locator('.us-appearance-menu [data-us-update-check]').count() == 1,
+              f'…and so does the top-bar menu {menu!r}')
+        pg.keyboard.press('Escape')
+        pg.click('.usi [data-usd=uni-go]')
+        pg.wait_for_function("/Update to/.test((document.querySelector('.usi [data-usd=uni-go]') || {}).textContent || '')", timeout=8000)
+        check('is-new' in pg.get_attribute('.usi [data-usd=uni]', 'class') and
+              'has-update' in pg.get_attribute('.us-appearance-btn', 'class'),
+              'Check now: GitHub is asked at once, the new release shows on the card and the top-bar dot')
+        check(not errs, 'no console errors: ' + '; '.join(errs))
+        ctx.close()
+        urllib_post('/__updstale', b'0')
+        urllib_post('/__update')
+
         # Network Map strip: all time and latency
         ctx = b.new_context(viewport={'width': 1600, 'height': 1000})
         pg = ctx.new_page(); errs = []; watch(pg, errs)
@@ -258,22 +282,35 @@ def main():
             pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net.is-up', timeout=8000)
             st = pg.evaluate(f"""(() => {{ const a = document.querySelector('.us-net'); const d = a.querySelector('.us-net-dot');
                 const r = a.getBoundingClientRect();
-                return {{ inBar: !!a.closest('{where}'), w: Math.round(r.width), bg: getComputedStyle(d).backgroundColor,
-                         ok: getComputedStyle(document.documentElement).getPropertyValue('--us-ok').trim(), title: a.title }}; }})()""")
-            check(st['inBar'] and st['w'] == 34 and 'WAN_DHCP' in st['title'], f'{vw}px: a green light in the top bar, gateways in its tooltip ({st})')
+                const bar = a.closest('.navbar, .page-head') || document.body; const br = bar.getBoundingClientRect();
+                return {{ inBar: !!a.closest('{where}'), w: Math.round(r.width), h: Math.round(r.height), text: a.innerText.replace(/\\s+/g, ' ').trim(),
+                         bg: getComputedStyle(d).backgroundColor, title: a.title, label: a.getAttribute('aria-label'),
+                         inside: r.top >= br.top && r.bottom <= br.bottom + 1 }}; }})()""")
+            want = 'Status: Online' if vw > 800 else 'Online'
+            check(st['inBar'] and st['text'] == want and st['h'] <= 30 and st['inside'] and 'WAN_DHCP' in st['title'] and
+                  st['label'] == 'Internet: connected', f'{vw}px: a "{want}" pill in the top bar, gateways in its tooltip ({st})')
             check(not errs, 'no console errors: ' + '; '.join(errs))
+            ctx.close()
+        for vw in (320, 1024):
+            ctx = b.new_context(viewport={'width': vw, 'height': 860})
+            pg = ctx.new_page()
+            pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net.is-up', timeout=8000); pg.wait_for_timeout(300)
+            fit = pg.evaluate('''() => { const r = document.querySelector('.us-net').getBoundingClientRect();
+                return { over: document.documentElement.scrollWidth - innerWidth, left: Math.round(r.left), right: Math.round(r.right), w: innerWidth }; }''')
+            check(fit['over'] <= 0 and fit['left'] >= 0 and fit['right'] <= fit['w'], f'{vw}px: the status pill fits, no sideways scroll ({fit})')
             ctx.close()
         ctx = b.new_context(viewport={'width': 1440, 'height': 860})
         pg = ctx.new_page()
         down = {'status': 'ok', 'items': [{'name': 'WAN_PPPOE', 'status': 'down', 'status_translated': 'Offline', 'loss': '100.0 %', 'delay': '~'}]}
         pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=200, content_type='application/json', body=_json.dumps(down)))
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.us-net-item', state='attached', timeout=8000); pg.wait_for_timeout(800)
-        check(pg.locator('.us-net.is-down').count() == 1, 'red when no gateway is up')
+        check(pg.locator('.us-net.is-down').count() == 1 and pg.inner_text('.us-net').replace('\n', ' ').strip() == 'Status: Offline',
+              'red "Status: Offline" when no gateway is up')
         warn = {'status': 'ok', 'items': [{'name': 'WAN_PPPOE', 'status': 'loss', 'status_translated': 'Packetloss', 'loss': '25.0 %', 'delay': '30 ms'}]}
         pg.unroute('**/api/routes/gateway/status')
         pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=200, content_type='application/json', body=_json.dumps(warn)))
         pg.reload(); pg.wait_for_selector('.us-net-item', state='attached', timeout=8000); pg.wait_for_timeout(800)
-        check(pg.locator('.us-net.is-warn').count() == 1, 'amber when it loses packets')
+        check(pg.locator('.us-net.is-warn').count() == 1 and 'Unstable' in pg.inner_text('.us-net'), 'amber "Unstable" when it loses packets')
         pg.unroute('**/api/routes/gateway/status')
         pg.route('**/api/routes/gateway/status', lambda r: r.fulfill(status=403, content_type='application/json', body='{}'))
         pg.reload(); pg.wait_for_timeout(1500)
@@ -549,6 +586,20 @@ def main():
         check('7c:2e:0d:de:ad:01' in pg.inner_text('.usn-panel') and pg.locator('[data-mac="7c:2e:0d:de:ad:01"].is-selected').count() == 1,
               'click a device: its panel, and it is highlighted on the map')
         pg.screenshot(path=str(out / 'interact-netmap-panel.png'))
+        p4 = ctx.new_page()
+        n403 = []
+        if p4:
+            p4.route('**/api/unisense/privacy/clients', lambda r, _q=None: (n403.append(1), r.fulfill(status=403, body='')))
+            p4.goto(f'{base}/networkmap.html'); p4.wait_for_selector('[data-mac="7c:2e:0d:de:ad:01"]', timeout=10000)
+            p4.wait_for_timeout(6000)
+            p4.locator('[data-mac="7c:2e:0d:de:ad:01"]').dispatch_event('click'); p4.wait_for_timeout(500)
+            check(len(n403) == 1 and 'DNS lookups, 24 h\n—' in p4.locator('.usn-panel .usn-info').inner_text().replace('\t', '\n'),
+                  f'no Privacy privilege: the map draws, asks once, the panel shows a dash ({len(n403)} asks)')
+            p4.close()
+        dns = pg.locator('.usn-panel .usn-info').inner_text()
+        check('6,022' in dns and '905 blocked (15%)' in dns and
+              pg.get_attribute('.usn-panel .usn-p-dnslink', 'href') == '/ui/unisense/shield#privacy&dev=192.168.1.42',
+              'device panel: DNS lookups (24 h) with the blocked share, and a link to its query log')
         pg.click('[data-usn-tab="settings"]'); pg.wait_for_timeout(200)
         pg.fill('#usn-name', '<b>bad'); pg.click('[data-usn-act="save"]'); pg.wait_for_timeout(200)
         check('64 characters' in pg.inner_text('.usn-panel .usn-dialog-msg'), 'invalid names are rejected')
@@ -1142,6 +1193,53 @@ def main():
         check(pg.is_hidden('[data-ush="lists-card"]') and pg.is_visible('[data-ush="alerts-card"]'), 'Overview shows activity, not settings')
         check(pg.locator('.ush-stat').count() == 4, 'four counters')
         check(pg.is_visible('[data-ush="alerts-card"]') and pg.locator('[data-ush="alerts"] tbody tr').count() == 2, 'device alerts listed')
+        # Phase 4: the protection score and the 24-hour timeline
+        ring = pg.locator('#ush-top .ush-ring')
+        check(ring.count() == 1 and ring.inner_text().strip() == '65' and 'is-fair' in (ring.get_attribute('class') or '') and
+              'Fair' in pg.inner_text('#ush-top .ush-grade'), 'status card: the score ring and its grade', pg.inner_text('#ush-top')[:80])
+        sc = pg.inner_text('[data-ush="checkup-card"]')
+        check('Protection score' in sc and '65' in sc and '/ 100' in sc, 'score card: score out of 100', sc[:120])
+        todo = pg.locator('[data-ush="checkup"] .is-todo')
+        check(todo.count() == 3 and '+20' in todo.first.inner_text() and 'known-bad' in todo.first.inner_text(),
+              'score card: what would raise it, biggest gain first', todo.first.inner_text()[:120] if todo.count() else '')
+        check(pg.locator('[data-ush="checkup"] .is-note').count() == 1 and 'no points' in pg.inner_text('[data-ush="checkup"] .is-note'),
+              'score card: open ports shown, but cost no points')
+        check('7 things already right' in pg.inner_text('details.ush-done summary') and not pg.is_visible('details.ush-done .is-ok'),
+              'score card: what is right is folded away')
+        cols = pg.locator('[data-ush="timeline"] .ush-tl-col')
+        check(cols.count() == 24 and pg.locator('[data-ush="timeline"] .ush-tl-col.is-spike').count() == 1 and
+              'from the Internet' in pg.inner_text('[data-ush="tl-legend"]'), 'timeline: 24 hours, the wave marked, a legend')
+        tip = cols.nth(18).get_attribute('title') or ''
+        check('640 from the Internet' in tip, 'timeline: each hour says what it holds', tip)
+        evs = pg.locator('.ush-tl-events li')
+        check(evs.count() == 5 and 'ps5' in evs.first.inner_text() and 'Unusual wave' in pg.inner_text('.ush-tl-events'),
+              'timeline: newest events, device by name, the wave explained', [evs.count(), evs.first.inner_text()[:80] if evs.count() else ''])
+        pg.click('[data-ush-action="tl-more"]'); pg.wait_for_timeout(200)
+        check(evs.count() == 7 and 'Block tables could not load' in pg.inner_text('.ush-tl-events') and
+              pg.inner_text('[data-ush-action="tl-more"]') == 'Show fewer', 'timeline: Show all lists the whole week')
+        pg.click('[data-ush-fix="alerts"]'); pg.wait_for_timeout(700)
+        top_alerts = pg.evaluate("document.querySelector('[data-ush=\\'alerts-card\\']').getBoundingClientRect().top")
+        check(-5 < top_alerts < 200, 'score card: Show takes you to the alerts', top_alerts)
+        pg.click('[data-ush-tab="privacy"]'); pg.wait_for_timeout(400)
+        pg.click('#ush-top .ush-ring'); pg.wait_for_timeout(800)
+        sel = pg.get_attribute('[data-ush-tab="overview"]', 'aria-selected')
+        top_sc = pg.evaluate("(function (r) { return [r.top, innerHeight - r.top]; })(document.querySelector('[data-ush=\\'checkup-card\\']').getBoundingClientRect())")
+        check(sel == 'true' and -5 < top_sc[0] and top_sc[1] > 150, 'the ring opens Overview at the score (in view), from any tab', [sel, top_sc])
+        pg.click('[data-ush-tab="settings"]'); pg.wait_for_timeout(500)
+        check(pg.is_hidden('[data-ush="timeline-card"]') and pg.is_hidden('[data-ush="checkup-card"]') and pg.is_visible('[data-ush="lists-card"]'),
+              'Settings tab: settings only, no timeline or score')
+        pg.click('[data-ush-tab="overview"]'); pg.wait_for_timeout(500)
+        check(pg.is_visible('[data-ush="timeline-card"]'), 'back on Overview: the timeline again')
+        sh_items = pg.inner_text('[data-ush="checkup"]')
+        check('No root password login over SSH' in sh_items, 'score card: items read as goals', sh_items[:200])
+        urllib_post('/__shnew', b'1')
+        pn = ctx.new_page(); pe = []; watch(pn, pe)
+        pn.goto(f'{base}/shield.html'); pn.wait_for_selector('.ush-tl-col', timeout=15000); pn.wait_for_timeout(600)
+        check('Counting since' in pn.inner_text('[data-ush="timeline"]') and 'Nothing unusual' in pn.inner_text('.ush-tl-events'),
+              'just installed: the timeline says it is filling in, and that all is quiet', pn.inner_text('[data-ush="timeline"]')[:160])
+        check(not pe, 'no console errors (new timeline): ' + '; '.join(pe))
+        pn.close()
+        urllib_post('/__shnew', b'0')
         badge = pg.locator('#mainmenu a[href="/ui/unisense/shield"] .us-alert-badge')
         check(badge.count() == 1, 'unseen alerts counted on the Shield menu entry')
         check(pg.locator('[data-ush="recent"] tbody tr').count() > 10, 'recent blocks listed')
@@ -1165,7 +1263,7 @@ def main():
         check(pg.is_visible('[data-ush="lists"]') and pg.get_attribute('[data-ush="lists-card"] .utm-card-head', 'aria-expanded') == 'true',
               'a section opens in place')
         pg.evaluate("document.querySelectorAll('.ush-sec').forEach(function (c) { c.classList.add('is-open'); })")
-        check(pg.locator('.ush-feed').count() == 7 and pg.locator('.ush-feed.is-on').count() == 5, 'threat lists with their switches')
+        check(pg.locator('#ush .ush-feed').count() == 7 and pg.locator('#ush .ush-feed.is-on').count() == 5, 'threat lists with their switches')
         check(pg.locator('#ush .ush-chip').count() == 2, 'blocked countries as chips')
         pg.fill('[data-ush="add-cc"]', 'China (CN)')
         pg.click('[data-ush="add-form"] button'); pg.wait_for_timeout(800)
@@ -1340,6 +1438,36 @@ def main():
         pg.wait_for_timeout(200)
         check(pg.input_value('[data-upv="dev"]') == '192.168.1.42', 'log: the device choice stays after a refresh')
         pg.select_option('[data-upv="dev"]', ''); pg.wait_for_timeout(200)
+        p3 = ctx.new_page()
+        p3.goto(f'{base}/shield.html#privacy&dev=192.168.1.42'); p3.wait_for_timeout(3000)
+        devs3 = p3.locator('[data-upv="log"] tbody .utm-dev small').all_inner_texts()
+        check(p3.get_attribute('[data-ush-tab="privacy"]', 'aria-selected') == 'true' and p3.input_value('[data-upv="dev"]') == '192.168.1.42' and
+              devs3 and set(devs3) == {'192.168.1.42'}, f'from the Network Map (#privacy&dev=…): Privacy opens on that device {set(devs3)}')
+        p3.close()
+        # list health
+        pg.wait_for_selector('[data-upv="health"] table', timeout=8000)
+        ht = pg.inner_text('[data-upv="health-card"]')
+        rows = pg.locator('[data-upv="health"] tbody tr').all_inner_texts()
+        check('905k domains blocked' in ht and '4 lists, 16% on more than one' in ht and 'Last rebuild of the lists: 38.4 s, 1 h ago' in ht,
+              f'list health: totals, overlap and the last reload time {ht[:200]!r}')
+        check(len(rows) == 4 and rows[0].startswith('[hagezi] Threat Intelligence Feeds') and '598k' in rows[0],
+              f'one row per list, biggest first, with its own domains {rows[:1]}')
+        check('[hagezi] Pop-Up Ads adds only 3,100 domains of its own: 98% of it is already in the other lists (most in [hagezi] Multi PRO). '
+              'Switching off Pop-up ads under Blocking' in ht, f'a list an extra adds, mostly inside the others: name the switch {ht[-600:]!r}')
+        check(ht.count('adds only') == 1, 'no such advice for the level\'s own lists (they come back with every save)')
+        check('could not be downloaded for a while' in ht and pg.locator('[data-upv="health"] td.upv-hwhen.is-warn').count() == 1,
+              'a list that stopped updating is flagged (amber age)')
+        fit = pg.evaluate('''() => [...document.querySelectorAll('[data-upv="health"] td.upv-hwhen')].every(x => x.scrollWidth <= x.clientWidth + 1 &&
+            getComputedStyle(x).whiteSpace === 'nowrap')''')
+        check(fit, 'the Updated column fits on one line')
+        check(pg.locator('[data-upv="health-card"] .upv-hdot.is-warn').count() == 1, 'its dot is amber')
+        nl = len(getattr(__import__('server').Handler, 'PV_LISTS_CALLS', []))
+        pg.click('[data-upv="health-check"]'); pg.wait_for_timeout(800)
+        calls = getattr(__import__('server').Handler, 'PV_LISTS_CALLS', [])
+        check(len(calls) == nl + 1 and calls[-1].endswith('?force=1'), f'Check again asks the firewall to read the lists again {calls[-1:]}')
+        hw = pg.evaluate('''() => { const t = document.querySelector('[data-upv="health"] table'); const c = t.closest('.ush-card');
+            return t.getBoundingClientRect().right <= c.getBoundingClientRect().right + 1; }''')
+        check(hw, 'the table fits its card')
         # blocked services and Safe Search
         svc = pg.locator('[data-upv="services"] .upv-svc')
         check(svc.count() == 15 and pg.locator('[data-upv="services"] .upv-svc-group').count() == 5 and
@@ -1351,7 +1479,8 @@ def main():
               pg.get_attribute('[data-upv-svc="youtube"]', 'aria-pressed') == 'true', f'switch a service on {sent[-1:]}')
         pg.click('[data-upv-svc="tiktok"]'); pg.wait_for_timeout(900)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
-        check(sent[-1] == {'privacy': {'services': ['youtube']}} and 'Saved' in pg.inner_text('[data-upv="svc-msg"]'), 'switch a service off')
+        check(sent[-1] == {'privacy': {'services': ['youtube']}} and 'Saved. Unbound picks it up within a minute.' in pg.inner_text('[data-upv="svc-msg"]'),
+              'switch a service off: a quick edit, "within a minute"')
         pg.click('[data-upv-set="safesearch"] + span'); pg.wait_for_timeout(900)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/privacy/set')]
         check(sent[-1] == {'privacy': {'safesearch': '1'}} and pg.is_checked('[data-upv-set="safesearch"]'), 'Safe Search switched on')
@@ -1416,9 +1545,13 @@ def main():
         check(pg.evaluate("location.hash") == '#profiles' and pg.is_hidden('#upr-new'), 'Profiles tab in the address; no new-device card there')
         txt = pg.inner_text('#upr')
         check('Kids' in txt and 'pixel-9' in txt and 'Rehenomas-iPad' in txt, 'profile with device names from the Network Map', txt[:300])
+        check('Blocks TikTok, Roblox 21:00–07:00' in txt and pg.locator('.upr-prof .upr-now').count() == 1,
+              f"the profile card says which services it blocks, when, and that it is on now {pg.inner_text('.upr-rules')!r}")
         check('Quarantined devices' in txt and 'Let back on' in txt, 'quarantined device listed with a way back')
         pg.click('.upr-prof [data-upr-menu]'); pg.wait_for_timeout(200)
         check(pg.locator('.upr-prof [data-upr-pause]').count() == 3, 'Pause offers 1 hour, until tomorrow, until I resume')
+        pg.evaluate("window.UniSense && window.UniSense.profilesShow && window.UniSense.profilesShow()"); pg.wait_for_timeout(1200)
+        check(pg.locator('.upr-prof [data-upr-pause="1h"]').is_visible(), 'a refresh in the background keeps the open Pause menu open')
         pg.click('.upr-prof [data-upr-pause="1h"]'); pg.wait_for_timeout(900)
         check('Paused until' in pg.inner_text('.upr-prof') and pg.locator('.upr-prof [data-upr-pause="resume"]').count() == 1, 'paused for an hour; Resume offered')
         pg.click('.upr-prof [data-upr-pause="resume"]'); pg.wait_for_timeout(900)
@@ -1435,11 +1568,22 @@ def main():
         pg.check('[data-upr-f="bedtime"]'); pg.wait_for_timeout(100)
         check(pg.is_visible('.upr-times'), 'bedtime shows school-night and weekend times')
         pg.fill('[data-upr-f="wd_from"]', '22:00')
+        check(pg.locator('[data-upr-svc]').count() == 15 and pg.locator('.upr-svc-times').is_hidden(),
+              'editor: the 15 service tiles; hours hidden until asked for')
+        pg.click('[data-upr-svc="youtube"]'); pg.click('[data-upr-svc="tiktok"]'); pg.click('[data-upr-svc="youtube"]')
+        check(pg.get_attribute('[data-upr-svc="tiktok"]', 'aria-pressed') == 'true' and
+              pg.get_attribute('[data-upr-svc="youtube"]', 'aria-pressed') == 'false' and
+              pg.inner_text('[data-upr="svc-count"]') == '1 chosen', 'service tiles toggle')
+        pg.check('[data-upr-f="svc_hours"]'); pg.wait_for_timeout(100)
+        pg.fill('[data-upr-f="svc_from"]', '20:30')
+        check(pg.locator('.upr-svc-times').is_visible(), 'Only between shows the times')
         pg.click('[data-upr="save"]'); pg.wait_for_timeout(900)
         sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/profiles/save')]
         p = sent[-1]['profile'] if sent else {}
         check(p.get('name') == 'Gaming PC' and p.get('devices') == ['a4:83:e7:11:22:33'] and p.get('bedtime') is True and
               p.get('strict') is False and p.get('wd_from') == '22:00', f'new profile saved {p}')
+        check(p.get('services') == ['tiktok'] and p.get('svc_hours') is True and p.get('svc_from') == '20:30' and p.get('svc_to') == '07:00',
+              f"with its blocked services and hours {p.get('services')} {p.get('svc_hours')} {p.get('svc_from')}")
         check(pg.locator('.upr-prof').count() == 2 and pg.locator('[data-upr="editor"]').count() == 0, 'listed; the form closes')
         last = pg.locator('.upr-prof').nth(1)
         last.locator('[data-upr-del]').click(); pg.wait_for_timeout(200)

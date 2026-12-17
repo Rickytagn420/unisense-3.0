@@ -37,6 +37,47 @@ or email.
 Plugin Changelog
 ================
 
+1.29.0
+
+* Shield: protection score out of 100 with what would raise it, and a
+  24-hour timeline of blocks and what happened this week
+* Tests: core's own dashboard loader runs on every widget (catches 1.28.0)
+
+1.28.1
+
+* Fix: Lobby Dashboard showed "Unexpected error" in 1.28.0 (a repeated
+  text name in the Internet widget); the plugin check now catches this
+
+1.28.0
+
+* Updates: checked every 6 hours (was daily), a Check now button on the
+  dashboard card and in the top-bar menu, "checked N ago"
+
+1.27.0
+
+* Privacy: quick list updates (a service, a block or a profile's hours
+  edits Unbound's blocklist in place instead of reading every list)
+* Shield: a memory guard before building very large tables
+
+1.26.0
+
+* Top bar: an Internet status pill (Status: Online / Unstable / Offline)
+* Shield: lists checked and built about 10x faster with a fifth of the
+  memory (a million addresses: 83 s and 2.5 GB before, 8 s and 0.5 GB now)
+* Performance budgets in CI
+
+1.25.0
+
+* Privacy: List health (size, own domains, overlap, last download,
+  rebuild time); a daily list refresh (04:17); a profile's hours clear
+  only those apps' names from Unbound's cache
+
+1.24.0
+
+* Profiles: blocked services per profile, always or between two times
+* Network Map: DNS lookups per device (24 hours, share blocked) in the
+  device panel, with a link to its query log
+
 1.23.0
 
 * Privacy (upstream 1.23.0): blocked services (one switch per app) and

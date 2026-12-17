@@ -88,6 +88,48 @@ class PrivacyController extends ApiControllerBase
     }
 
     /**
+     * the health of the lists UniSense's policies use, with their names as Unbound shows them;
+     * ?force=1 checks again even when no list changed
+     */
+    public function listsAction()
+    {
+        return $this->listHealth($this->request->get('force') === '1');
+    }
+
+    protected function listHealth($force)
+    {
+        $res = $this->runJson('unisense privacy lists', [$force ? 'force' : 'cached'], 290);
+        $names = [];
+        foreach ((new \OPNsense\Unbound\Unbound())->dnsbl->blocklist->iterateItems() as $n) {
+            foreach ($n->type->getNodeData() as $code => $o) {
+                $names[$code] = is_array($o) ? (string)($o['value'] ?? $code) : (string)$o;
+            }
+            break;
+        }
+        /* where a list comes from: the level (UniSense's choice), an extra switch, or a profile's stricter set */
+        $pv = new Privacy();
+        $level = Privacy::LEVELS[(string)$pv->level] ?? [];
+        $extras = self::csv($pv->extras);
+        foreach ($res['lists'] ?? [] as $i => $l) {
+            $res['lists'][$i]['name'] = $names[$l['code']] ?? (strpos($l['code'], 'custom') === 0 ? $l['url'] : $l['code']);
+            $from = in_array($l['code'], $level) ? 'level' : 'other';
+            foreach (Privacy::EXTRAS as $x => $codes) {
+                if ($from === 'other' && in_array($l['code'], $codes)) {
+                    $from = in_array($x, $extras) ? 'extra:' . $x : 'profile';
+                }
+            }
+            $res['lists'][$i]['from'] = $from;
+        }
+        return $res;
+    }
+
+    /** DNS lookups per device address over the last 24 hours (the Network Map's device panel) */
+    public function clientsAction()
+    {
+        return $this->runJson('unisense privacy clients', [], 130);
+    }
+
+    /**
      * settings + what this firewall offers (extras on this core, interfaces, NAT model)
      */
     public function getAction()
@@ -171,6 +213,8 @@ class PrivacyController extends ApiControllerBase
         $applied = array_keys(array_filter($res, function ($v, $k) {
             return $k !== 'errors' && $v;
         }, ARRAY_FILTER_USE_BOTH));
+        /* only a policy's own wildcards changed (a service, a block): edit the blocklist in place */
+        $quick = $mdl->quickWildcards() !== null ? ['quick'] : [];
         /*
          * Unbound answers from its cache without asking the blocklist: names it already knows
          * would keep working until they expire. Clear the newly blocked ones, or everything
@@ -197,7 +241,7 @@ class PrivacyController extends ApiControllerBase
         }
         if (count($applied)) {
             /* the saved settings are final; reloading Unbound and the firewall takes seconds: do it in the background */
-            (new Backend())->configdpRun('unisense privacy apply', [implode(',', array_merge($applied, $flush))], true);
+            (new Backend())->configdpRun('unisense privacy apply', [implode(',', array_merge($applied, $quick, $flush))], true);
         }
         $now = $this->settings();
         $sync = null;
@@ -215,7 +259,7 @@ class PrivacyController extends ApiControllerBase
                 $sync = $this->runJson('unisense privacy sync', [count($drop) ? implode(',', $drop) : '-', $safe], 30);
             }
         }
-        $out = ['result' => 'saved', 'settings' => $now, 'applied' => $applied];
+        $out = ['result' => 'saved', 'settings' => $now, 'applied' => $applied, 'quick' => count($quick) > 0];
         if ($sync !== null) {
             $out['adguard'] = $sync;
         }

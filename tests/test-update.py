@@ -42,6 +42,9 @@ def setv(v):
 
 
 # ---- versions
+t('the box looks for a new release every 6 hours (releases can come several a day)', up.CHECK_EVERY == 6 * 3600)
+st6 = {'checked': 1000, 'latest': '1.20.0'}
+t('…and an answer from 7 hours ago is old enough to ask again', 1000 + 7 * 3600 - (st6['checked']) > up.CHECK_EVERY)
 t('versions: numeric, not text', up.is_newer('1.19.0', '1.18.1') and up.is_newer('1.10.0', '1.9.9') and not up.is_newer('1.18.1', '1.18.1'))
 t('versions: a v prefix is fine, junk is never newer', up.is_newer('v2.0.0', '1.0.0') and not up.is_newer('main', '1.0.0') and not up.is_newer('1.2', '1.0.0'))
 setv('1.18.1')

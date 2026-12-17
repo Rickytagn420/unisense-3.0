@@ -72,7 +72,7 @@ chmod +x "$S/service" "$S/configctl"
 export UNISENSE_SERVICE="$S/service" UNISENSE_CONFIGCTL="$S/configctl"
 # the cron model validates commands against configd's action list; core
 # caches that list here until configd restarts (no socket here: never stale)
-printf '%s' '{"unisense geoip update": {"description": "UniSense: update IP-to-country databases (Traffic Map)"}, "unisense trafficmap sample": {"description": "UniSense: record Traffic Map history (every minute)"}, "unisense shield update": {"description": "UniSense: refresh the Shield threat lists (every 15 minutes)"}, "unisense profiles tick": {"description": "UniSense: device profiles, new devices and notifications (every minute)"}, "unisense internet sample": {"description": "UniSense: record Internet health (every minute)"}, "firmware poll": {"description": "Firmware update check"}}' \
+printf '%s' '{"unisense geoip update": {"description": "UniSense: update IP-to-country databases (Traffic Map)"}, "unisense trafficmap sample": {"description": "UniSense: record Traffic Map history (every minute)"}, "unisense shield update": {"description": "UniSense: refresh the Shield threat lists (every 15 minutes)"}, "unisense profiles tick": {"description": "UniSense: device profiles, new devices and notifications (every minute)"}, "unisense internet sample": {"description": "UniSense: record Internet health (every minute)"}, "unisense privacy refresh": {"description": "UniSense: refresh the Privacy blocklists (daily)"}, "firmware poll": {"description": "Firmware update check"}}' \
     > /var/lib/php/tmp/configdmodelfield.data
 SETUPCRON=/usr/local/opnsense/scripts/unisense/setup_cron.php
 SETTHEME=/usr/local/opnsense/scripts/unisense/settheme.php
@@ -89,6 +89,53 @@ t "backup made" '[ -n "$(ls /conf/backup)" ]'
 t "nothing else in the config changed" 'stable "$S/config.orig.xml" | diff -q - "$(stable /conf/config.xml > "$S/now.xml"; echo "$S/now.xml")" >/dev/null'
 t "network map config section created" 'grep -q "<unisense>" /conf/config.xml'
 
+echo "dashboard: core's own DashboardController loads every widget"
+# 1.28.0 shipped a widget whose texts core could not translate, and the whole
+# Lobby: Dashboard failed with "Unexpected error". Run core's real loader on
+# core's widgets plus ours (only the login check is stubbed).
+mkdir -p "$S/opnsense/www/js/widgets/Metadata"
+cp -n "$CORE"/src/opnsense/www/js/widgets/*.js "$S/opnsense/www/js/widgets/" 2>/dev/null || true
+cp -n "$CORE"/src/opnsense/www/js/widgets/Metadata/*.xml "$S/opnsense/www/js/widgets/Metadata/" 2>/dev/null || true
+cat > "$S/dash.php" <<'PHP'
+<?php
+require_once 'script/load_phalcon.php';
+class UsDash extends \OPNsense\Core\Api\DashboardController
+{
+    public function getUserName() { return 'root'; }
+}
+$c = (new ReflectionClass('UsDash'))->newInstanceWithoutConstructor();
+$p = new ReflectionProperty('OPNsense\Core\Api\DashboardController', 'acl');
+$p->setAccessible(true);
+$p->setValue($c, new class { public function isPageAccessible($u, $e) { return true; } });
+if (property_exists('OPNsense\Core\Api\DashboardController', 'usermdl')) {        // 26.1 and later: no saved dashboard
+    $u = new ReflectionProperty('OPNsense\Core\Api\DashboardController', 'usermdl');
+    $u->setAccessible(true);
+    $u->setValue($c, new class { public function getUserByName($n) { return null; } });
+}
+try {
+    if (method_exists('OPNsense\Core\Api\DashboardController', 'getAvailableModules')) {   // 26.7 and later
+        $m = new ReflectionMethod('OPNsense\Core\Api\DashboardController', 'getAvailableModules');
+        $m->setAccessible(true);
+        $mods = $m->invoke($c);
+    } else {                                                                                   // 25.7, 26.1
+        $mods = $c->getDashboardAction()['modules'];
+    }
+} catch (Throwable $e) {
+    echo 'ERROR ', get_class($e), ': ', $e->getMessage(), "\n";
+    exit(1);
+}
+foreach ($mods as $mod) {
+    if (stripos($mod['id'], 'unisense') === 0) {
+        $bad = array_filter($mod['translations'], function ($v) { return !is_string($v); });
+        echo $mod['id'], ' ', count($mod['translations']), ($bad ? ' NONSTRING' : ''), "\n";
+    }
+}
+echo 'modules ', count($mods), "\n";
+PHP
+out="$(cd /usr/local/opnsense/mvc && "$PHP" "$S/dash.php" 2>&1)" || true
+t "core's DashboardController loads all widgets without an error" '! printf "%s" "$out" | grep -q -E "ERROR|Fatal|Warning|Deprecated"' show
+t "UniSense widgets are offered, every text a plain string" 'printf "%s" "$out" | grep -q "^unisenseinternet [0-9]" && printf "%s" "$out" | grep -q "^unisenseshield [0-9]" && ! printf "%s" "$out" | grep -q NONSTRING' show
+
 echo "Traffic Map cron jobs (real cron model)"
 t "configd restarted for the new actions" 'grep -q "service configd restart" "$S/calls"'
 t "cron job saved" 'grep -q "<command>unisense geoip update</command>" /conf/config.xml && grep -q "<origin>UniSense</origin>" /conf/config.xml'
@@ -96,6 +143,7 @@ t "IP database at 01:00" '"$PHP" "$SETUPCRON" 2>&1 | grep -qx "0 1 \* \* \* unis
 t "Shield lists refreshed every 15 minutes" '"$PHP" "$SETUPCRON" 2>&1 | grep -qx "\*/15 \* \* \* \* unisense shield update"' show
 t "history sampled every minute" '"$PHP" "$SETUPCRON" 2>&1 | grep -qx "\* \* \* \* \* unisense trafficmap sample"' show
 t "Internet health sampled every minute" '"$PHP" "$SETUPCRON" 2>&1 | grep -qx "\* \* \* \* \* unisense internet sample"' show
+t "Privacy blocklists refreshed daily at 04:17" '"$PHP" "$SETUPCRON" 2>&1 | grep -qx "17 4 \* \* \* unisense privacy refresh"' show
 t "crontab regenerated" 'grep -q "configctl cron restart" "$S/calls"'
 t "first download started in the background" 'grep -q "configctl -dq unisense geoip update" "$S/calls"'
 t "second install keeps the existing jobs" '[ "$("$PHP" "$SETUPCRON" install 2>&1)" = exists ] && [ "$(grep -c "<command>unisense geoip update</command>" /conf/config.xml)" = 1 ] && [ "$(grep -c "<command>unisense trafficmap sample</command>" /conf/config.xml)" = 1 ] && [ "$(grep -c "<command>unisense shield update</command>" /conf/config.xml)" = 1 ]'
@@ -163,7 +211,11 @@ while True:
     c, _ = s.accept()
     cmd = c.recv(4096).decode()
     open(sys.argv[1], 'a').write(cmd + '\n')
-    c.sendall(b'{}' + b'\0\0\0')
+    if cmd.startswith('unisense privacy lists'):
+        c.sendall(b'{"ok": true, "lists": [{"code": "hgz003", "url": "https://x/pro.txt"}, '
+                  b'{"code": "custom1", "url": "https://lists.example/mine.txt"}]}' + b'\0\0\0')
+    else:
+        c.sendall(b'{}' + b'\0\0\0')
     c.close()
 PY
 CONFIGD_PID=$!
@@ -433,6 +485,55 @@ nat="$(pv nat)"
 out="$nat"
 t "plain DNS on LAN goes to the firewall (26.1 and later)" '[ "$nat" = n/a ] || [ "$nat" = "rdr-lan:lan tcp/udp !lanip:53 -> 127.0.0.1:53" ]' show
 t "second sync changes nothing" '[ "$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")" = unchanged ]'
+# quick list updates: only a policy's wildcards changed -> edit Unbound's compiled list in place
+mkdir -p "$S/privq"
+pv set services tiktok >/dev/null
+out="$(UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+t "a service switched on: only wildcards changed, so a quick edit is prepared for that policy" '[ "$out" = dnsbl ] && python3 -c "
+import json, sys
+q = json.load(open(sys.argv[1]))
+assert len(q) == 1 and list(q.values())[0].startswith(\"tiktok.com,tiktokv.com\")
+" "$S/privq/quick.json"' show
+pv set level strict >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "the lists changed (a level): no quick edit, the full rebuild" '[ ! -e "$S/privq/quick.json" ]'
+pv set level balanced services "" >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+printf '#!/bin/sh\necho quick >> "%s/quick.log"\nexit 0\n' "$S" > "$S/quick-ok"; printf '#!/bin/sh\nexit 2\n' > "$S/quick-no"; chmod +x "$S/quick-ok" "$S/quick-no"
+: > "$S/configd.log"
+UNISENSE_DNSBL_QUICK="$S/quick-ok" UNISENSE_PRIVACY_DIR="$S/privq" UNISENSE_UNBOUND_CONTROL=/bin/true "$PHP" "$SETUPPRIV" apply dnsbl,quick >/dev/null 2>>"$S/priv.err"
+out="$(cat "$S/configd.log")"
+t "quick edit done: Unbound's lists are not read again (no unbound dnsbl), timed as quick" '[ -s "$S/quick.log" ] && ! grep -q "^unbound dnsbl" "$S/configd.log" && grep -q "\"quick\":true" "$S/privq/reload.json"' show
+: > "$S/configd.log"
+UNISENSE_DNSBL_QUICK="$S/quick-no" UNISENSE_PRIVACY_DIR="$S/privq" UNISENSE_UNBOUND_CONTROL=/bin/true "$PHP" "$SETUPPRIV" apply dnsbl,quick >/dev/null 2>>"$S/priv.err"
+out="$(cat "$S/configd.log")"
+t "quick edit unsure (exit 2): the full rebuild instead" 'grep -q "^unbound dnsbl" "$S/configd.log" && grep -q "\"quick\":false" "$S/privq/reload.json"' show
+pv set services tiktok >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err"
+mkdir -p "$S/ubdata"
+python3 - "$S/privq/quick.json" "$S/ubdata/dnsbl.json" <<'PY'
+import json, sys
+uuid = list(json.load(open(sys.argv[1])))[0]
+json.dump({'data': {'ads.example': [{'bl': 'hgz003', 'wildcard': False, 'idx': uuid}]},
+           'config': {'general': {'has_wildcards': False}, uuid: {'source_nets': [], 'passlist': '', 'address': '0.0.0.0'}}},
+          open(sys.argv[2], 'w'))
+PY
+printf '#!/bin/sh\necho "$*" >> "%s/uc.log"\n' "$S" > "$S/unbound-control"; chmod +x "$S/unbound-control"
+: > "$S/configd.log"; : > "$S/uc.log"
+UNISENSE_DNSBL="$S/ubdata/dnsbl.json" UNISENSE_PYTHON="$(command -v python3)" UNISENSE_PRIVACY_DIR="$S/privq" UNISENSE_REFLUSH_SECONDS=1 \
+    UNISENSE_UNBOUND_CONTROL="$S/unbound-control" "$PHP" "$SETUPPRIV" apply dnsbl,quick,flush:tiktok.com >/dev/null 2>>"$S/priv.err"
+out="$(cat "$S/configd.log" "$S/ubdata/dnsbl.json")"
+t "the installed dnsbl_quick.py, run by PHP: TikTok's names in Unbound's list, no rebuild" 'python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d[\"data\"][\"tiktok.com\"][0][\"wildcard\"] is True and d[\"config\"][\"general\"][\"has_wildcards\"] is True
+assert d[\"data\"][\"ads.example\"][0][\"bl\"] == \"hgz003\"
+" "$S/ubdata/dnsbl.json" && ! grep -q "^unbound dnsbl" "$S/configd.log" && [ ! -e "$S/privq/quick.json" ]' show
+sleep 3
+out="$(cat "$S/uc.log")"
+t "its names are cleared from the cache now, and again a minute later (when Unbound has loaded the list)" '[ "$(grep -c "flush_zone tiktok.com$" "$S/uc.log")" = 2 ]' show
+pv set services "" >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 pv set provider off >/dev/null
 out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 t "off: policy kept but disabled, rules removed" 'printf "%s" "$(pv policy)" | grep -q "\"enabled\":\"0\"" && [ "$(pv pf)" = none ] && { [ "$(pv nat)" = n/a ] || [ "$(pv nat)" = none ]; }' show
@@ -492,6 +593,15 @@ uuid="$(pr add name Kids devices aa:aa:aa:aa:aa:01,aa:aa:aa:aa:aa:02 strict 1)"
 out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
 pol="$(pr policy "$uuid")"
 t "no address known yet: the profile policy is there but off (it would cover everyone)" 'printf "%s" "$pol" | grep -q "\"enabled\":\"0\"" && printf "%s" "$pol" | grep -q "\"src\":\"\""' show
+pv set block "tiktok.com,nowhere.example" >/dev/null
+UNISENSE_PRIVACY_DIR="$S/privq" "$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "a block typed while a profile policy is off: the edit covers the policies Unbound has, not the switched-off one" 'python3 -c "
+import json, sys
+q = json.load(open(sys.argv[1]))
+assert sys.argv[2] not in q and len(q) == 1, q
+" "$S/privq/quick.json" "$uuid"' show
+pv set block "tiktok.com" >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
 printf '{"devices":{"aa:aa:aa:aa:aa:01":{"ips":{"10.0.0.50":1,"2001:db8::50":1}},"aa:aa:aa:aa:aa:02":{"ips":{"10.0.0.51":1,"bogus":1}}}}' > "$S/profiles/state.json"
 out="$("$PHP" "$SETUPPRIV" sync 2>&1)" || true
 pol="$(pr policy "$uuid")"
@@ -512,6 +622,44 @@ t "profile deleted: its policies go too" 'printf "%s" "$out" | grep -q dnsbl && 
 uuid="$(pr add name "Mum & Dad's" devices aa:aa:aa:aa:aa:01 strict 1)"
 out="$("$PHP" "$SETUPPRIV" sync 2>&1)" || true
 t "a name with & and an apostrophe goes through Unbound's model" 'printf "%s" "$out" | grep -q dnsbl && printf "%s" "$(pr policy "$uuid")" | grep -qF "UniSense profile: Mum & Dad'"'"'s"' show
+pr del "$uuid" >/dev/null
+ALLSVC=tiktok,instagram,facebook,snapchat,twitter,reddit,pinterest,whatsapp,telegram,youtube,netflix,disneyplus,twitch,roblox,chatgpt
+uuid="$(pr add name Teens devices aa:aa:aa:aa:aa:01 strict 0 services $ALLSVC)"
+out="$("$PHP" "$SETUPPRIV" sync 2>>"$S/priv.err")"
+pol="$(pr policy "$uuid")"
+t "blocked services only (no stricter browsing): a policy with the home lists, your blocks and all 15 services" 'printf "%s" "$out" | grep -q dnsbl && printf "%s" "$pol" | grep -q "\"enabled\":\"1\"" && ! printf "%s" "$pol" | grep -q "oisd2" && printf "%s" "$pol" | grep -q "hgz011" && printf "%s" "$pol" | grep -q "\"wild\":\"tiktok.com,tiktokv.com" && printf "%s" "$pol" | grep -q "chatgpt.com" && printf "%s" "$pol" | grep -q "rbxinfra.net"' show
+pr del "$uuid" >/dev/null
+uuid="$(pr add name Teens devices aa:aa:aa:aa:aa:01 strict 0 services tiktok svc_hours 1 svc_from 21:00 svc_to 07:00)"
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+t "with hours, outside them: the policy stays, without the service" 'pr policy "$uuid" | grep -q "\"wild\":\"tiktok.com\"" && pr policy "$uuid" | grep -q "\"enabled\":\"1\""' show
+python3 - "$S/profiles/state.json" "$uuid" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); st['svc_active'] = {sys.argv[2]: ['tiktok']}; json.dump(st, open(sys.argv[1], 'w'))
+PY
+printf '#!/bin/sh\necho "$*" >> "%s/uc.log"\n' "$S" > "$S/unbound-control"; chmod +x "$S/unbound-control"
+: > "$S/uc.log"; : > "$S/configd.log"; rm -f "$S/privdir/reload.json"
+out="$(UNISENSE_UNBOUND_CONTROL="$S/unbound-control" UNISENSE_PRIVACY_DIR="$S/privdir" "$PHP" "$SETUPPRIV" sync apply svc:tiktok 2>>"$S/priv.err")"
+t "inside the hours (profiles.py says so): the service is added; only the policy changes, no Unbound restart" 'pr policy "$uuid" | grep -q "\"wild\":\"tiktok.com,tiktokv.com" && [ "$out" = dnsbl ] && ! grep -q "unbound restart" "$S/configd.log"' show
+out="$(cat "$S/uc.log")"
+t "…and Unbound's cache loses only TikTok's names, not everything" 'grep -q "flush_zone tiktok.com$" "$S/uc.log" && grep -q "flush_zone tiktokv.com$" "$S/uc.log" && ! grep -q "flush_zone \.$" "$S/uc.log"' show
+pv set allow gigabyte.com,approved.example >/dev/null
+python3 - "$S/profiles/state.json" "$uuid" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); st['svc_active'] = {sys.argv[2]: []}; json.dump(st, open(sys.argv[1], 'w'))
+PY
+: > "$S/uc.log"
+UNISENSE_UNBOUND_CONTROL="$S/unbound-control" UNISENSE_PRIVACY_DIR="$S/privdir" "$PHP" "$SETUPPRIV" sync apply svc:tiktok >/dev/null 2>>"$S/priv.err"
+out="$(cat "$S/uc.log")"
+t "but if the allow list changed in the same sync (an approval started or ended), everything is cleared as before" 'grep -q "flush_zone \.$" "$S/uc.log"' show
+pv set allow gigabyte.com >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+ndnsbl="$(grep -c "^unbound dnsbl" "$S/configd.log")"
+out="$(UNISENSE_PRIVACY_DIR="$S/privdir" "$PHP" "$SETUPPRIV" refresh 2>>"$S/priv.err")"
+t "daily refresh: with built-in blocking, Unbound rebuilds its lists (downloading the ones due)" '[ "$out" = refreshed ] && [ "$(grep -c "^unbound dnsbl" "$S/configd.log")" = $((ndnsbl + 1)) ]' show
+t "the list reload is timed for the List health card" 'grep -q "^unbound dnsbl" "$S/configd.log" && python3 -c "import json,sys; r=json.load(open(sys.argv[1])); assert r[\"seconds\"] >= 0 and r[\"at\"] > 0" "$S/privdir/reload.json"' show
+pr del "$uuid" >/dev/null
+"$PHP" "$SETUPPRIV" sync >/dev/null 2>>"$S/priv.err" || true
+uuid="$(pr add name "Mum & Dad's" devices aa:aa:aa:aa:aa:01 strict 1)"
 
 echo "Profiles API controller (real models, configd stand-in)"
 cat > "$S/prapi.php" <<'PHP'
@@ -547,6 +695,13 @@ $r = $change->invoke($c, function ($m) {
     return null;
 }, 't', true);
 echo $r['result'], "\n";
+$r = $change->invoke($c, function ($m) {
+    $n = $m->profiles->profile->Add();
+    $n->setNodes(['name' => 'Teens', 'devices' => 'aa:aa:aa:aa:aa:04', 'services' => 'tiktok,youtube', 'svc_hours' => '1']);
+    return null;
+}, 't');
+$p = end($r['settings']['profiles']);
+echo 'svc ', $r['result'], ' ', implode(',', $p['services']), ' ', json_encode($p['svc_hours']), ' ', $p['svc_from'], '-', $p['svc_to'], ' ', count($c->getAction()['services']), "\n";
 PHP
 sh_ delrule pause-out >/dev/null
 sh_ delrule block-to >/dev/null
@@ -555,6 +710,7 @@ out="$("$PHP" "$S/prapi.php" 2>>"$S/priv.err")" || true
 t "profile saved through the controller" '[ "$(printf "%s\n" "$out" | sed -n 1p)" = "saved 2 true" ]' show
 t "the paused and blocked device rules are put back when missing, and the firewall reloaded" '"$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"pause-out\":{" && "$PHP" "$SETUPSHIELD" 2>&1 | grep -q "\"block-to\":{" && grep -q "^filter reload" "$S/configd.log"' show
 t "the tick runs in the background after a save" 'grep -q "unisense profiles tick" "$S/configd.log"' show
+t "a profile's blocked services and hours saved; the catalogue offered" 'printf "%s\n" "$out" | grep -q "^svc saved tiktok,youtube true 21:00-07:00 15$"' show
 t "email password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = "saved true https://ntfy.sh/unisense-test" ] && grep -q "<smtp_pass>secret1</smtp_pass>" /conf/config.xml' show
 t "a bad ntfy address refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed profiles.ntfy_url" ]' show
 t "block: saved, and the tables filled before answering" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved aa:aa:aa:aa:aa:09" ] && grep -q "^unisense profiles tables" "$S/configd.log"' show
@@ -615,6 +771,9 @@ echo $r['result'], "\n";
 $r = $change->invoke($c, function ($s) { $s['services'] = ['tiktok']; $s['safesearch'] = true; return $s; }, 't');
 echo $r['result'], ' ', implode(',', $r['settings']['services']), ' ', json_encode($r['settings']['safesearch']), "\n";
 echo 'core-safe ', json_encode($c->getAction()['info']['safesearch_core']), "\n";
+$lh = new ReflectionMethod($c, 'listHealth');
+$lh->setAccessible(true);
+echo 'lists ', implode(' | ', array_column($lh->invoke($c, false)['lists'] ?? [], 'name')), "\n";
 $r = $change->invoke($c, function ($s) { $s['provider'] = 'adguard'; $s['agh_url'] = 'http://192.168.1.5:3000'; return $s; }, 't');
 echo 'agh-move ', $r['result'], ' ', isset($r['adguard']) ? 'synced' : 'not', "\n";
 $r = $change->invoke($c, function ($s) { $s['services'] = ['youtube']; return $s; }, 't');
@@ -633,9 +792,10 @@ t "invalid level refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed pri
 t "password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved true" ] && grep -q "<agh_pass>pw1</agh_pass>" /conf/config.xml' show
 out="$(cat "$S/configd.log")"
 t "Unbound is reloaded in the background (one configd call, the save never waits)" 'grep -qE "unisense privacy apply .*dnsbl" "$S/configd.log" && ! grep -q "template reload OPNsense/Unbound" "$S/configd.log"' show
-t "a level change clears Unbound's whole cache; a new block clears just that name" 'grep -qE "unisense privacy apply .?dnsbl.*,flushall" "$S/configd.log" && grep -qE "unisense privacy apply .?dnsbl,flush:www.ox1de.xyz.?$" "$S/configd.log" && ! grep -q "flush:youtube.com" "$S/configd.log"' show
+t "a level change clears Unbound's whole cache (full rebuild); a new block is a quick edit and clears just that name" 'grep -qE "unisense privacy apply .?dnsbl.*,flushall" "$S/configd.log" && grep -qE "unisense privacy apply .?dnsbl,quick,flush:www.ox1de.xyz.?$" "$S/configd.log" && ! grep -q "flush:youtube.com" "$S/configd.log"' show
 t "AdGuard Home: chosen -> services and Safe Search sent; a switch off sends only that one; other changes send nothing" 'grep -q "^agh-move saved synced$" "$S/papi.out" && grep -qE "unisense privacy sync .?-.? .?on" "$S/configd.log" && grep -qE "unisense privacy sync .?tiktok.? .?keep" "$S/configd.log" && grep -q "^agh-other not$" "$S/papi.out" && [ "$(grep -c "privacy sync" "$S/configd.log")" = 2 ]' show
 out="$(grep -iE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err" || true; cat "$S/papi.out")"
+t "List health: names as Unbound shows them; your own list by its address" 'grep -qE "^lists .*PRO.* \| https://lists.example/mine.txt$" "$S/papi.out" && grep -q "unisense privacy lists" "$S/configd.log"' show
 t "Unbound Safe Search state offered; no PHP warnings from Privacy" 'grep -q "^core-safe true$" "$S/papi.out" && ! grep -qiE "(warning|notice|deprecated|fatal).*unisense" "$S/priv.err"' show
 t "a blocked service: saved, catalogue offered, just its names cleared from the cache" 'grep -q "^saved tiktok true$" "$S/papi.out" && grep -q "\"services\":15" "$S/papi.out" && grep -qE "unisense privacy apply .?dnsbl,stats,flush:tiktok.com,flush:tiktokv.com" "$S/configd.log"' show
 
