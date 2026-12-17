@@ -2427,6 +2427,77 @@
         });
     }
 
+    function mountNotifCenter() {
+        var navRight = document.querySelector('.page-head .navbar-right');
+        if (!navRight || document.querySelector('.us-notif-item')) {
+            return;
+        }
+        var li = el('li', { 'class': 'us-notif-item' });
+        li.innerHTML = '<button type="button" class="us-notif-btn" title="Activity &amp; Alerts" aria-label="Activity and Alerts" aria-expanded="false">' +
+            '<i class="fa fa-bell" aria-hidden="true"></i></button>' +
+            '<div class="us-notif-menu" role="menu" hidden><div class="us-appearance-title">Recent Activity</div><div class="us-notif-list"></div></div>';
+        var appItem = navRight.querySelector('.us-appearance-item');
+        navRight.insertBefore(li, appItem || navRight.firstChild);
+
+        var nBtn = li.querySelector('.us-notif-btn');
+        var nMenu = li.querySelector('.us-notif-menu');
+        var nList = li.querySelector('.us-notif-list');
+
+        function fetchFeed(url, cb) {
+            var x = new XMLHttpRequest();
+            x.open('GET', url);
+            x.timeout = 5000;
+            x.onload = function () {
+                try {
+                    cb(x.status === 200 ? JSON.parse(x.responseText) : null);
+                } catch (err) { cb(null); }
+            };
+            x.onerror = x.ontimeout = function () { cb(null); };
+            x.send();
+        }
+
+        function loadNotifs() {
+            nList.innerHTML = '<div class="us-notif-empty">Loading recent activity...</div>';
+            var done = 0;
+            var lines = [];
+            function finish() {
+                if (++done < 2) { return; }
+                nList.innerHTML = lines.length ? lines.slice(0, 8).join('') : '<div class="us-notif-empty">No recent alerts or Wi-Fi events.</div>';
+            }
+            fetchFeed('/api/unisense/shield/alerts', function (res) {
+                var al = (res && Array.isArray(res.alerts)) ? res.alerts : [];
+                al.slice(0, 4).forEach(function (a) {
+                    lines.push('<a class="us-notif-row" href="/ui/unisense/shield"><b>Shield alert</b><span>' +
+                        escapeHtml(a.ip || a.msg || a.domain || 'Threat blocked') + '</span></a>');
+                });
+                finish();
+            });
+            fetchFeed('/api/unisense/networkmap/unifi_events', function (res) {
+                var evs = (res && Array.isArray(res.events)) ? res.events : [];
+                evs.slice(0, 4).forEach(function (ev) {
+                    lines.push('<a class="us-notif-row" href="/ui/unisense/networkmap"><b>UniFi Wi-Fi</b><span>' +
+                        escapeHtml(ev.msg || ev.key || 'Event') + '</span></a>');
+                });
+                finish();
+            });
+        }
+
+        nBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            var open = nMenu.hidden;
+            nMenu.hidden = !open;
+            nBtn.setAttribute('aria-expanded', String(open));
+            if (open) { loadNotifs(); }
+        });
+        nMenu.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        document.addEventListener('click', function () {
+            if (!nMenu.hidden) {
+                nMenu.hidden = true;
+                nBtn.setAttribute('aria-expanded', 'false');
+            }
+        });
+    }
+
     function onReady() {
         try {
             syncLogo();
@@ -2461,6 +2532,7 @@
         try {
             mountTopbarApps();
             mountCommandPalette();
+            mountNotifCenter();
             watchDirtyForms();
             enhanceFirewallUI();
             mountTableInspector();

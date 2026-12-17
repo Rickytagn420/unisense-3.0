@@ -51,8 +51,9 @@ Plugin Changelog
   history, recent UniFi Wi-Fi events, optional combined firewall + Wi-Fi
   blocking (block-sta), Locate LED / Restart AP / Reconnect Wi-Fi /
   client alias actions, SVG topology export, LAN onboarding banner, and
-  in-GUI UniFi management (Wi-Fi/SSIDs, AP radios & LEDs, RF/channel
-  advisor, site settings, two-way OPNsense<->UniFi name sync)
+  in-GUI UniFi management (Wi-Fi/SSIDs with Fast Roaming & local SVG
+  QR code cards, AP radios/RF scan/LEDs, Bandwidth Profiles, Insights,
+  RF/VLAN advisor, site settings, two-way OPNsense<->UniFi name sync)
 * Profiles & Notifications: UniFi access point offline/online push alerts
   delivered through configured ntfy and email channels
 * Dashboard: Wi-Fi & Access Points section in the UniSense Dashboard

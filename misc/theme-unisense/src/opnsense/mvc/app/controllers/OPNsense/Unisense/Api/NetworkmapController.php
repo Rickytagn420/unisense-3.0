@@ -225,7 +225,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
         }
         $cmd = strtolower(trim((string)($body['action'] ?? '')));
         $mac = strtolower(trim((string)($body['mac'] ?? '')));
-        if (!in_array($cmd, ['locate', 'unlocate', 'restart', 'reconnect', 'block_sta', 'unblock_sta'], true)) {
+        if (!in_array($cmd, ['locate', 'unlocate', 'restart', 'rf_scan', 'reconnect', 'block_sta', 'unblock_sta'], true)) {
             return ['ok' => false, 'error' => 'Unsupported action'];
         }
         if (!preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $mac)) {
@@ -266,7 +266,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
             return ['ok' => false, 'error' => 'Invalid JSON body'];
         }
         $op = strtolower(trim((string)($body['op'] ?? '')));
-        $allowed = ['wlan_save', 'device_save', 'client_save', 'site_save', 'sync_names', 'poe_cycle'];
+        $allowed = ['wlan_save', 'device_save', 'client_save', 'site_save', 'sync_names', 'poe_cycle', 'usergroup_save'];
         if (!in_array($op, $allowed, true)) {
             return ['ok' => false, 'error' => 'Unsupported operation'];
         }

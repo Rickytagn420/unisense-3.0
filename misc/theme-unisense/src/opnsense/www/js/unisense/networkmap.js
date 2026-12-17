@@ -3246,6 +3246,8 @@
             btns.push('<button type="button" class="btn btn-default btn-sm' + (loc ? ' btn-primary' : '') + '" data-usn-uact="' +
                 (loc ? 'unlocate' : 'locate') + '" data-usn-umac="' + esc(d.mac) + '"><i class="fa fa-lightbulb"></i> ' +
                 (loc ? 'Stop locating' : 'Locate LED') + '</button>');
+            btns.push('<button type="button" class="btn btn-default btn-sm" data-usn-uact="rf_scan" data-usn-umac="' + esc(d.mac) + '">' +
+                '<i class="fa fa-tower-broadcast"></i> RF Scan</button>');
             var confirming = S.confirmRestart === d.mac;
             btns.push('<button type="button" class="btn btn-default btn-sm' + (confirming ? ' btn-danger' : '') + '" data-usn-uact="restart" data-usn-umac="' + esc(d.mac) + '">' +
                 '<i class="fa fa-power-off"></i> ' + (confirming ? 'Click again to restart' : 'Restart AP') + '</button>');
@@ -3651,6 +3653,7 @@
                         }
                         toast(actName === 'reconnect' ? 'Wi-Fi client reconnected.' :
                             actName === 'restart' ? 'Access point restart requested.' :
+                            actName === 'rf_scan' ? 'RF environment scan started on AP.' :
                             actName === 'locate' ? 'AP LED locate started.' : 'AP LED locate stopped.', 'info');
                         renderAll();
                     } else {
@@ -4205,11 +4208,11 @@
                     statsByRadio[rs.radio] = rs;
                 }
             });
-            (ap.radio_table || []).forEach(function (rt) {
+            (ap.radios || ap.radio_table || []).forEach(function (rt) {
                 var st = statsByRadio[rt.radio] || {};
-                var ch = st.channel || (rt.channel && rt.channel !== 'auto' ? rt.channel : '');
-                var band = rt.radio === 'ng' ? '2.4 GHz' : rt.radio === 'na' ? '5 GHz' : rt.radio === '6e' ? '6 GHz' : rt.radio;
-                var cu = st.cu_total !== undefined && st.cu_total !== null ? +st.cu_total : null;
+                var ch = rt.cur_channel || st.channel || (rt.channel && rt.channel !== 'auto' ? rt.channel : '');
+                var band = rt.band || (rt.radio === 'ng' ? '2.4 GHz' : rt.radio === 'na' ? '5 GHz' : rt.radio === '6e' ? '6 GHz' : rt.radio);
+                var cu = rt.cu_total !== undefined && rt.cu_total !== null ? +rt.cu_total : (st.cu_total !== undefined && st.cu_total !== null ? +st.cu_total : null);
                 if (cu !== null && cu >= 70) {
                     issues.push({
                         sev: cu >= 85 ? 'crit' : 'warn',
@@ -4278,6 +4281,172 @@
         return issues;
     }
 
+    /* compact ISO Byte-mode QR code SVG (versions 1..5, ECC-L, mask 0) */
+    function qrSvg(text) {
+        var bytes = [];
+        try {
+            var enc = new TextEncoder().encode(String(text || ''));
+            for (var bi = 0; bi < enc.length; bi++) {
+                bytes.push(enc[bi]);
+            }
+        } catch (err) {
+            return '';
+        }
+        var VERS = [
+            [21, 19, 7, []],
+            [25, 34, 10, [6, 18]],
+            [29, 55, 15, [6, 22]],
+            [33, 80, 20, [6, 26]],
+            [37, 108, 26, [6, 30]]
+        ];
+        var v = -1;
+        for (var vi = 0; vi < VERS.length; vi++) {
+            if (bytes.length + 2 <= VERS[vi][1]) {
+                v = vi;
+                break;
+            }
+        }
+        if (v < 0) {
+            return '';
+        }
+        var sz = VERS[v][0], dcLen = VERS[v][1], ecLen = VERS[v][2], align = VERS[v][3];
+        var exp = new Array(512), log = new Array(256);
+        var x = 1;
+        for (var gi = 0; gi < 255; gi++) {
+            exp[gi] = x;
+            exp[gi + 255] = x;
+            log[x] = gi;
+            x = x << 1;
+            if (x & 256) {
+                x ^= 0x11d;
+            }
+        }
+        function rsGen(deg) {
+            var p = [1];
+            for (var k = 0; k < deg; k++) {
+                var np = new Array(p.length + 1);
+                for (var z = 0; z < np.length; z++) { np[z] = 0; }
+                for (var a = 0; a < p.length; a++) {
+                    np[a] ^= p[a];
+                    np[a + 1] ^= p[a] ? exp[log[p[a]] + k] : 0;
+                }
+                p = np;
+            }
+            return p;
+        }
+        var bits = [];
+        function pushBits(val, len) {
+            for (var k = len - 1; k >= 0; k--) {
+                bits.push((val >> k) & 1);
+            }
+        }
+        pushBits(4, 4);
+        pushBits(bytes.length, 8);
+        bytes.forEach(function (by) { pushBits(by, 8); });
+        pushBits(0, Math.min(4, dcLen * 8 - bits.length));
+        while (bits.length % 8) { bits.push(0); }
+        var pad = [0xec, 0x11], pi = 0;
+        while (bits.length < dcLen * 8) {
+            pushBits(pad[pi++ % 2], 8);
+        }
+        var dc = [];
+        for (var ci = 0; ci < dcLen; ci++) {
+            var val = 0;
+            for (var kj = 0; kj < 8; kj++) { val = (val << 1) | bits[ci * 8 + kj]; }
+            dc.push(val);
+        }
+        var gp = rsGen(ecLen);
+        var rem = dc.concat(new Array(ecLen).fill(0));
+        for (var ri = 0; ri < dcLen; ri++) {
+            var coef = rem[ri];
+            if (coef) {
+                for (var rj = 0; rj < gp.length; rj++) {
+                    rem[ri + rj] ^= gp[rj] ? exp[log[gp[rj]] + log[coef]] : 0;
+                }
+            }
+        }
+        var codewords = dc.concat(rem.slice(dcLen));
+        var grid = [], used = [];
+        for (var rr = 0; rr < sz; rr++) {
+            grid.push(new Array(sz).fill(0));
+            used.push(new Array(sz).fill(false));
+        }
+        function putFinder(top, left) {
+            for (var dy = -1; dy <= 7; dy++) {
+                for (var dx = -1; dx <= 7; dx++) {
+                    var py = top + dy, px = left + dx;
+                    if (py < 0 || py >= sz || px < 0 || px >= sz) { continue; }
+                    var dark = (dy >= 0 && dy <= 6 && dx >= 0 && dx <= 6) &&
+                        (dy === 0 || dy === 6 || dx === 0 || dx === 6 || (dy >= 2 && dy <= 4 && dx >= 2 && dx <= 4));
+                    grid[py][px] = dark ? 1 : 0;
+                    used[py][px] = true;
+                }
+            }
+        }
+        putFinder(0, 0);
+        putFinder(0, sz - 7);
+        putFinder(sz - 7, 0);
+        if (align.length === 2) {
+            for (var ay = -2; ay <= 2; ay++) {
+                for (var ax = -2; ax <= 2; ax++) {
+                    grid[align[1] + ay][align[1] + ax] = (Math.max(Math.abs(ay), Math.abs(ax)) !== 1) ? 1 : 0;
+                    used[align[1] + ay][align[1] + ax] = true;
+                }
+            }
+        }
+        for (var ti = 8; ti < sz - 8; ti++) {
+            grid[6][ti] = grid[ti][6] = (ti % 2 === 0) ? 1 : 0;
+            used[6][ti] = used[ti][6] = true;
+        }
+        grid[sz - 8][8] = 1;
+        used[sz - 8][8] = true;
+        var fmt = 0x77c4; /* ECC-L, mask 0 */
+        for (var fi = 0; fi < 15; fi++) {
+            var fb = (fmt >> (14 - fi)) & 1;
+            var r1 = fi < 6 ? fi : fi < 8 ? fi + 1 : sz - 15 + fi;
+            var c1 = fi < 8 ? 8 : 14 - fi;
+            grid[r1][8] = fb; used[r1][8] = true;
+            if (fi < 7) {
+                grid[sz - 1 - fi][8] = fb; used[sz - 1 - fi][8] = true;
+                grid[8][fi < 6 ? fi : 7] = fb; used[8][fi < 6 ? fi : 7] = true;
+            } else {
+                grid[8][c1 === 8 ? 7 : c1] = fb; used[8][c1 === 8 ? 7 : c1] = true;
+            }
+            grid[8][sz - 15 + fi] = fb; used[8][sz - 15 + fi] = true;
+        }
+        var bitIdx = 0;
+        var allBits = [];
+        codewords.forEach(function (cw) {
+            for (var bk = 7; bk >= 0; bk--) { allBits.push((cw >> bk) & 1); }
+        });
+        for (var col = sz - 1; col > 0; col -= 2) {
+            if (col === 6) { col--; }
+            for (var rowStep = 0; rowStep < sz; rowStep++) {
+                var up = (((col + 1) >> 1) + (col < 6 ? 1 : 0)) % 2 === 1;
+                var y = up ? sz - 1 - rowStep : rowStep;
+                for (var dx2 = 0; dx2 < 2; dx2++) {
+                    var cx = col - dx2;
+                    if (!used[y][cx]) {
+                        var bval = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
+                        if ((y + cx) % 2 === 0) { bval ^= 1; }
+                        grid[y][cx] = bval;
+                    }
+                }
+            }
+        }
+        var rects = '';
+        for (var ry = 0; ry < sz; ry++) {
+            for (var rx = 0; rx < sz; rx++) {
+                if (grid[ry][rx]) {
+                    rects += '<rect x="' + (rx + 2) + '" y="' + (ry + 2) + '" width="1" height="1"/>';
+                }
+            }
+        }
+        var tot = sz + 4;
+        return '<svg class="usn-qr-svg" viewBox="0 0 ' + tot + ' ' + tot + '" shape-rendering="crispEdges">' +
+            '<rect width="' + tot + '" height="' + tot + '" fill="#ffffff"/><g fill="#111827">' + rects + '</g></svg>';
+    }
+
     function renderUnifiManageModal() {
         var el = unifiModalEl();
         if (!el) {
@@ -4288,7 +4457,9 @@
         var tabs = [
             ['ssids', 'Wi-Fi / SSIDs'],
             ['aps', 'Access Points'],
+            ['profiles', 'Bandwidth Profiles'],
             ['rf', 'RF Advisor'],
+            ['insights', 'Insights'],
             ['site', 'Site & Sync']
         ];
         var nav = '<div class="usn-mtabs">' + tabs.map(function (tb) {
@@ -4299,8 +4470,12 @@
             body = '<p class="usn-pop-empty">' + esc(md.error || 'Could not load UniFi management data.') + '</p>';
         } else if (tab === 'ssids') {
             var wlans = md.wlans || [];
+            var ugs = md.usergroups || [];
             body = wlans.length ? wlans.map(function (wl) {
                 var id = wl._id || wl.id || '';
+                var ugOpts = '<option value="">Default</option>' + ugs.map(function (ug) {
+                    return '<option value="' + esc(ug.id) + '"' + (wl.usergroup_id === ug.id ? ' selected' : '') + '>' + esc(ug.name) + '</option>';
+                }).join('');
                 return '<div class="usn-mcard-item" data-usn-wlan-card="' + esc(id) + '">' +
                     '<div class="usn-mcard-head">' +
                     '  <b>' + esc(wl.name || 'SSID') + '</b>' +
@@ -4308,31 +4483,43 @@
                     '</div>' +
                     '<div class="usn-grid-2">' +
                     '  <div class="form-group"><label>SSID Name</label><input type="text" class="form-control input-sm" data-usn-wf="name" value="' + esc(wl.name || '') + '"></div>' +
-                    '  <div class="form-group"><label>New Passphrase <small>(optional)</small></label><input type="password" class="form-control input-sm" data-usn-wf="passphrase" autocomplete="new-password" placeholder="Leave blank to keep"></div>' +
+                    '  <div class="form-group"><label>New Passphrase <small>(optional / for QR)</small></label><input type="password" class="form-control input-sm" data-usn-wf="passphrase" autocomplete="new-password" placeholder="Leave blank to keep"></div>' +
                     '  <div class="form-group"><label>VLAN ID <small>(empty = untagged)</small></label><input type="number" class="form-control input-sm" min="2" max="4094" data-usn-wf="vlan" value="' + esc(wl.vlan_enabled && wl.vlan ? wl.vlan : '') + '" placeholder="None"></div>' +
                     '  <div class="form-group"><label>PMF</label><select class="form-control input-sm" data-usn-wf="pmf_mode">' +
                     '    <option value="disabled"' + (wl.pmf_mode === 'disabled' ? ' selected' : '') + '>Disabled</option>' +
                     '    <option value="optional"' + (wl.pmf_mode === 'optional' || !wl.pmf_mode ? ' selected' : '') + '>Optional</option>' +
                     '    <option value="required"' + (wl.pmf_mode === 'required' ? ' selected' : '') + '>Required</option>' +
                     '  </select></div>' +
+                    (ugs.length ? '<div class="form-group"><label>Bandwidth Profile</label><select class="form-control input-sm" data-usn-wf="usergroup_id">' + ugOpts + '</select></div>' : '') +
+                    '</div>' +
+                    '<div class="usn-mcard-flags">' +
+                    '  <label class="usn-switch"><input type="checkbox" data-usn-wf="hide_ssid"' + (wl.hide_ssid ? ' checked' : '') + '> <span>Hide SSID</span></label>' +
+                    '  <label class="usn-switch"><input type="checkbox" data-usn-wf="wpa3_support"' + (wl.wpa3_support ? ' checked' : '') + '> <span>WPA3</span></label>' +
+                    '  <label class="usn-switch"><input type="checkbox" data-usn-wf="fast_roaming_enabled"' + (wl.fast_roaming_enabled ? ' checked' : '') + '> <span>Fast Roaming (802.11r)</span></label>' +
+                    '  <label class="usn-switch"><input type="checkbox" data-usn-wf="is_guest"' + (wl.is_guest ? ' checked' : '') + '> <span>Guest Isolation</span></label>' +
                     '</div>' +
                     '<div class="usn-mcard-head">' +
-                    '  <span><label class="usn-switch"><input type="checkbox" data-usn-wf="hide_ssid"' + (wl.hide_ssid ? ' checked' : '') + '> <span>Hide SSID</span></label> ' +
-                    '  <label class="usn-switch"><input type="checkbox" data-usn-wf="wpa3_support"' + (wl.wpa3_support ? ' checked' : '') + '> <span>WPA3</span></label></span>' +
+                    '  <button type="button" class="btn btn-default btn-xs" data-usn-wlan-qr="' + esc(id) + '"><i class="fa fa-qrcode"></i> Wi-Fi QR Code</button>' +
                     '  <button type="button" class="btn btn-primary btn-xs" data-usn-wlan-save="' + esc(id) + '">Save SSID</button>' +
-                    '</div></div>';
+                    '</div>' +
+                    '<div class="usn-qr-box" data-usn-qr-slot hidden></div>' +
+                    '</div>';
             }).join('') : '<p class="usn-pop-empty">No Wi-Fi networks returned by controller.</p>';
         } else if (tab === 'aps') {
             var aps = md.devices || [];
             body = aps.length ? aps.map(function (ap) {
                 var mac = normMac(ap.mac) || ap.mac;
                 var led = ap.led_override || 'default';
-                var radiosHtml = (ap.radio_table || []).map(function (rt) {
-                    var band = rt.radio === 'ng' ? '2.4 GHz' : rt.radio === 'na' ? '5 GHz' : rt.radio === '6e' ? '6 GHz' : rt.radio;
+                var statsByR = {};
+                (ap.radio_table_stats || []).forEach(function (rs) { if (rs && rs.radio) { statsByR[rs.radio] = rs; } });
+                var radiosHtml = (ap.radios || ap.radio_table || []).map(function (rt) {
+                    var band = rt.band || (rt.radio === 'ng' ? '2.4 GHz' : rt.radio === 'na' ? '5 GHz' : rt.radio === '6e' ? '6 GHz' : rt.radio);
                     var ht = String(rt.ht || '20');
                     var tx = rt.tx_power_mode || 'auto';
+                    var cu = rt.cu_total !== undefined && rt.cu_total !== null ? +rt.cu_total : ((statsByR[rt.radio] || {}).cu_total !== undefined ? +statsByR[rt.radio].cu_total : null);
+                    var cuHtml = cu !== null ? '<span class="usn-cu-pill' + (cu >= 75 ? ' is-crit' : cu >= 50 ? ' is-warn' : '') + '">' + cu + '% ch util</span>' : '';
                     return '<div class="usn-radio-row" data-usn-rrow="' + esc(rt.radio) + '">' +
-                        '<b>' + esc(band) + '</b>' +
+                        '<span><b>' + esc(band) + '</b>' + cuHtml + '</span>' +
                         '<input type="text" class="form-control input-sm" data-usn-rf="channel" value="' + esc(rt.channel || 'auto') + '" placeholder="auto / ch" title="Channel">' +
                         '<select class="form-control input-sm" data-usn-rf="ht" title="Channel width">' +
                         ['20', '40', '80', '160'].map(function (w) { return '<option value="' + w + '"' + (ht === w ? ' selected' : '') + '>' + w + ' MHz</option>'; }).join('') +
@@ -4344,7 +4531,10 @@
                 return '<div class="usn-mcard-item" data-usn-ap-card="' + esc(mac) + '">' +
                     '<div class="usn-mcard-head">' +
                     '  <b>' + esc(ap.name || ap.model || mac) + ' <small class="usn-hint-inline">' + esc(ap.model || '') + ' · ' + esc(mac) + '</small></b>' +
-                    '  <button type="button" class="btn btn-primary btn-xs" data-usn-ap-save="' + esc(mac) + '">Save AP</button>' +
+                    '  <span class="usn-onboard-acts">' +
+                    '    <button type="button" class="btn btn-default btn-xs" data-usn-uact="rf_scan" data-usn-umac="' + esc(mac) + '"><i class="fa fa-tower-broadcast"></i> RF Scan</button>' +
+                    '    <button type="button" class="btn btn-primary btn-xs" data-usn-ap-save="' + esc(mac) + '">Save AP</button>' +
+                    '  </span>' +
                     '</div>' +
                     '<div class="usn-grid-2">' +
                     '  <div class="form-group"><label>AP Name</label><input type="text" class="form-control input-sm" data-usn-af="name" value="' + esc(ap.name || '') + '"></div>' +
@@ -4355,6 +4545,70 @@
                     '  </select></div>' +
                     '</div>' + radiosHtml + '</div>';
             }).join('') : '<p class="usn-pop-empty">No UniFi access points found.</p>';
+        } else if (tab === 'profiles') {
+            var ugroups = md.usergroups || [];
+            body = ugroups.map(function (ug) {
+                return '<div class="usn-mcard-item" data-usn-ug-card="' + esc(ug.id) + '">' +
+                    '<div class="usn-mcard-head"><b>' + esc(ug.name) + '</b>' +
+                    '<button type="button" class="btn btn-primary btn-xs" data-usn-ug-save="' + esc(ug.id) + '">Save Profile</button></div>' +
+                    '<div class="usn-grid-2">' +
+                    '  <div class="form-group"><label>Name</label><input type="text" class="form-control input-sm" data-usn-ugf="name" value="' + esc(ug.name) + '"></div>' +
+                    '  <div class="form-group"><label>Down / Up Limit (Kbps, -1 = Unlimited)</label>' +
+                    '    <div class="usn-url-row"><input type="number" class="form-control input-sm" data-usn-ugf="down" value="' + esc(ug.qos_rate_max_down) + '">' +
+                    '    <input type="number" class="form-control input-sm" data-usn-ugf="up" value="' + esc(ug.qos_rate_max_up) + '"></div></div>' +
+                    '</div></div>';
+            }).join('') +
+            '<div class="usn-mcard-item" data-usn-ug-card="">' +
+            '<div class="usn-mcard-head"><b>+ New Bandwidth Profile</b>' +
+            '<button type="button" class="btn btn-default btn-xs" data-usn-ug-save="">Create Profile</button></div>' +
+            '<div class="usn-grid-2">' +
+            '  <div class="form-group"><label>Name</label><input type="text" class="form-control input-sm" data-usn-ugf="name" placeholder="e.g. Guest 25 Mbps"></div>' +
+            '  <div class="form-group"><label>Down / Up Limit (Kbps)</label>' +
+            '    <div class="usn-url-row"><input type="number" class="form-control input-sm" data-usn-ugf="down" value="25000">' +
+            '    <input type="number" class="form-control input-sm" data-usn-ugf="up" value="10000"></div></div>' +
+            '</div></div>';
+        } else if (tab === 'insights') {
+            var bands = { '5G': 0, '2.4G': 0, '6G': 0, wired: 0 };
+            var wifiList = [];
+            var topTalkers = [];
+            Object.keys(S.devices).forEach(function (mk) {
+                var dv = S.devices[mk];
+                var du = dv && dv.unifi;
+                if (!dv || !dv.online) { return; }
+                if (du && du.link === 'wifi') {
+                    if (du.band === '6G') { bands['6G']++; }
+                    else if (du.band === '5G') { bands['5G']++; }
+                    else { bands['2.4G']++; }
+                    wifiList.push(dv);
+                } else if (!du || du.kind === 'client') {
+                    bands.wired++;
+                }
+                if (S.usage && S.usage[mk] && Array.isArray(S.usage[mk].day)) {
+                    var btot = (+S.usage[mk].day[0] || 0) + (+S.usage[mk].day[1] || 0);
+                    if (btot > 0) {
+                        topTalkers.push({ d: dv, bytes: btot });
+                    }
+                }
+            });
+            wifiList.sort(function (a, b) { return (+(a.unifi.signal || 0)) - (+(b.unifi.signal || 0)); });
+            topTalkers.sort(function (a, b) { return b.bytes - a.bytes; });
+            body = '<div class="usn-mcard-item"><b>Connected Clients by Band</b>' +
+                '<div class="usn-band-chips">' +
+                '  <span class="usn-sig-pill is-good">5 GHz: ' + bands['5G'] + '</span>' +
+                '  <span class="usn-sig-pill">2.4 GHz: ' + bands['2.4G'] + '</span>' +
+                (bands['6G'] ? '<span class="usn-sig-pill is-good">6 GHz: ' + bands['6G'] + '</span>' : '') +
+                '  <span class="usn-sig-pill">Wired: ' + bands.wired + '</span>' +
+                '</div></div>' +
+                '<div class="usn-mcard-item"><b>Top 24h Data Consumers</b>' +
+                (topTalkers.length ? topTalkers.slice(0, 5).map(function (tk) {
+                    return '<div class="usn-rf-item"><span><b>' + esc(label(tk.d)) + '</b> <small>' + esc((tk.d.unifi && tk.d.unifi.essid) || tk.d.ifname || '') + '</small></span>' +
+                        '<b>' + esc(fmtBytesLong(tk.bytes)) + '</b></div>';
+                }).join('') : '<p class="usn-pop-empty">24h per-device usage will appear once sampled.</p>') + '</div>' +
+                '<div class="usn-mcard-item"><b>Weakest Wi-Fi Clients</b>' +
+                (wifiList.length ? wifiList.slice(0, 5).map(function (wc) {
+                    return '<div class="usn-rf-item"><span><b>' + esc(label(wc)) + '</b> <small>' + esc(wc.unifi.essid || '') + ' · ' + esc(wc.unifi.band || '') + '</small></span>' +
+                        '<span>' + esc(wc.unifi.signal ? wc.unifi.signal + ' dBm' : '–') + '</span></div>';
+                }).join('') : '<p class="usn-pop-empty">No online Wi-Fi clients reported.</p>') + '</div>';
         } else if (tab === 'rf') {
             var issues = computeRfIssues(md.devices);
             body = issues.length ? issues.map(function (iss) {
@@ -4450,6 +4704,60 @@
                 renderUnifiManageModal();
                 return;
             }
+            var muact = e.target.closest ? e.target.closest('[data-usn-uact]') : null;
+            if (muact) {
+                var mAct = muact.getAttribute('data-usn-uact');
+                var mMac = muact.getAttribute('data-usn-umac');
+                var mMsg = el.querySelector('[data-usn-umodal="msg"]');
+                muact.disabled = true;
+                postJson('/api/unisense/networkmap/unifi_action', { action: mAct, mac: mMac }).then(function (res) {
+                    muact.disabled = false;
+                    if (mMsg) {
+                        mMsg.textContent = (res && res.ok) ? ('UniFi action "' + mAct + '" sent.') : ((res && res.error) || 'UniFi action failed.');
+                        mMsg.classList.toggle('is-ok', !!(res && res.ok));
+                    }
+                });
+                return;
+            }
+            var wqr = e.target.closest ? e.target.closest('[data-usn-wlan-qr]') : null;
+            if (wqr) {
+                var qcard = wqr.closest('[data-usn-wlan-card]');
+                var qslot = qcard.querySelector('[data-usn-qr-slot]');
+                var qssid = String(qcard.querySelector('[data-usn-wf="name"]').value || '').trim();
+                var qpass = String(qcard.querySelector('[data-usn-wf="passphrase"]').value || '');
+                var qhidden = !!qcard.querySelector('[data-usn-wf="hide_ssid"]').checked;
+                var qesc = function (s) { return String(s || '').replace(/([\\;,:""])/g, '\\$1'); };
+                var wifiUri = 'WIFI:T:' + (qpass ? 'WPA' : 'nopass') + ';S:' + qesc(qssid) + ';' +
+                    (qpass ? ('P:' + qesc(qpass) + ';') : '') + (qhidden ? 'H:true;' : '') + ';';
+                var svg = qrSvg(wifiUri);
+                qslot.hidden = false;
+                qslot.innerHTML = svg ? (svg + '<div class="usn-qr-meta"><b>' + esc(qssid) + '</b><small>' +
+                    esc(qpass ? 'Scan with phone camera to connect.' : 'No passphrase entered above — enter passphrase if encrypted.') +
+                    '</small></div>') : '<small>SSID + passphrase is too long for local QR card.</small>';
+                return;
+            }
+            var ugsave = e.target.closest ? e.target.closest('[data-usn-ug-save]') : null;
+            if (ugsave) {
+                var ugId = ugsave.getAttribute('data-usn-ug-save');
+                var ugCard = ugsave.closest('[data-usn-ug-card]');
+                var ugMsg = el.querySelector('[data-usn-umodal="msg"]');
+                ugsave.disabled = true;
+                postJson('/api/unisense/networkmap/unifi_cmd', {
+                    op: 'usergroup_save',
+                    id: ugId,
+                    name: String(ugCard.querySelector('[data-usn-ugf="name"]').value || '').trim(),
+                    qos_rate_max_down: parseInt(ugCard.querySelector('[data-usn-ugf="down"]').value, 10),
+                    qos_rate_max_up: parseInt(ugCard.querySelector('[data-usn-ugf="up"]').value, 10)
+                }).then(function (res) {
+                    ugsave.disabled = false;
+                    if (ugMsg) {
+                        ugMsg.textContent = (res && res.ok) ? 'Saved UniFi bandwidth profile.' : ((res && res.error) || 'Could not save profile.');
+                        ugMsg.classList.toggle('is-ok', !!(res && res.ok));
+                    }
+                    if (res && res.ok) { openUnifiManageModal('profiles'); }
+                });
+                return;
+            }
             var wsave = e.target.closest ? e.target.closest('[data-usn-wlan-save]') : null;
             if (wsave) {
                 var wid = wsave.getAttribute('data-usn-wlan-save');
@@ -4457,6 +4765,7 @@
                 var wmsg = el.querySelector('[data-usn-umodal="msg"]');
                 var wvlan = String(wcard.querySelector('[data-usn-wf="vlan"]').value || '').trim();
                 var wpass = String(wcard.querySelector('[data-usn-wf="passphrase"]').value || '');
+                var wugEl = wcard.querySelector('[data-usn-wf="usergroup_id"]');
                 var wpayload = {
                     op: 'wlan_save',
                     id: wid,
@@ -4464,9 +4773,14 @@
                     enabled: !!wcard.querySelector('[data-usn-wf="enabled"]').checked,
                     hide_ssid: !!wcard.querySelector('[data-usn-wf="hide_ssid"]').checked,
                     wpa3_support: !!wcard.querySelector('[data-usn-wf="wpa3_support"]').checked,
+                    fast_roaming_enabled: !!wcard.querySelector('[data-usn-wf="fast_roaming_enabled"]').checked,
+                    is_guest: !!wcard.querySelector('[data-usn-wf="is_guest"]').checked,
                     pmf_mode: String(wcard.querySelector('[data-usn-wf="pmf_mode"]').value || 'optional'),
                     vlan_enabled: wvlan !== ''
                 };
+                if (wugEl && wugEl.value) {
+                    wpayload.usergroup_id = wugEl.value;
+                }
                 if (wvlan !== '') {
                     wpayload.vlan = wvlan;
                 }
@@ -4722,6 +5036,9 @@
         renderShell();
         refresh(false);   /* starts live traffic once the interfaces are known */
         inetStart();
+        if (window.location && window.location.hash === '#umanage') {
+            openUnifiManageModal('ssids');
+        }
     }
 
     if (document.readyState === 'loading') {

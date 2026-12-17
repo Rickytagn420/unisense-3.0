@@ -1735,6 +1735,53 @@
   gap: 8px;
   font-size: 12px;
 }
+.usn-mcard-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 10px;
+}
+.usn-qr-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--usn-line-strong);
+  border-radius: var(--usn-radius-sm);
+  background: var(--usn-surface-2);
+  &[hidden] { display: none; }
+}
+.usn-qr-svg {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  border-radius: 6px;
+}
+.usn-qr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  small { color: var(--usn-text-3); }
+}
+.usn-cu-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--usn-ok-soft);
+  color: var(--usn-ok-text);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.usn-cu-pill.is-warn { background: var(--usn-warn-soft); color: var(--usn-warn-text); }
+.usn-cu-pill.is-crit { background: var(--usn-crit-soft); color: var(--usn-crit-text); }
+.usn-band-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
 @media (max-width: 640px) {
   .usn-radio-row { grid-template-columns: 1fr 1fr; }
 }

@@ -998,6 +998,17 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
 .usd-port-slot.is-fast .usd-port-led { background: var(--us-accent); box-shadow: 0 0 0 2px var(--us-accent-soft); }
 .usd-port-slot.is-gbe .usd-port-led { background: var(--us-ok); box-shadow: 0 0 0 2px var(--us-ok-soft); }
 .usd-port-slot.is-amber .usd-port-led { background: var(--us-warn); box-shadow: 0 0 0 2px var(--us-warn-soft); }
+.usd-wifi-head-right { display: inline-flex; align-items: center; gap: 6px; }
+.usd-wifi-bands {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
+  &[hidden] { display: none; }
+}
+.usd-band-tag {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  background: var(--us-surface-2); color: var(--us-text-2); font-size: 11px;
+  b { color: var(--us-heading); font-weight: 700; }
+  &.is-weak { background: var(--us-warn-soft); color: var(--us-warn-text); b { color: var(--us-warn-text); } }
+}
 .usd-err { padding: 1px 7px; border-radius: 999px; background: var(--us-warn-soft); color: var(--us-warn-text); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .usd-err[hidden] { display: none; }
 .usd-tag { margin-left: 4px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--us-accent) 16%, transparent);

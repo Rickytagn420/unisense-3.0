@@ -196,7 +196,9 @@ export default class UnisenseInternet extends BaseWidget {
           </section>
           <section class="usd-sec" data-usd-sec="wifi" hidden>
             <div class="usd-head"><span><i class="fa fa-wifi" aria-hidden="true"></i>${T('wifi', 'Wi-Fi & Access Points')}</span>
-                <a class="usd-chip" href="/ui/unisense/networkmap" data-usd="wifi-count" hidden></a></div>
+                <span class="usd-wifi-head-right"><a class="usd-chip" href="/ui/unisense/networkmap#umanage" title="Manage SSIDs &amp; APs">Manage</a>
+                <a class="usd-chip" href="/ui/unisense/networkmap" data-usd="wifi-count" hidden></a></span></div>
+            <div class="usd-wifi-bands" data-usd="wifi-bands" hidden></div>
             <div class="usd-list usd-gws" data-usd="wifi" role="list"></div>
           </section>
           <section class="usd-sec" data-usd-sec="firewall">
@@ -682,6 +684,23 @@ export default class UnisenseInternet extends BaseWidget {
         const upAps = aps.filter((x) => x.online).length;
         root.find('[data-usd="wifi-count"]').prop('hidden', !aps.length && !wifiClients.length)
             .text(`${upAps} / ${aps.length} ${T('up_', 'up')} · ${wifiClients.length} ${T('clientsShort', 'clients')}${weakClients ? ` · ${weakClients} weak` : ''}`);
+        const bCounts = { '5G': 0, '2.4G': 0, '6G': 0 };
+        wifiClients.forEach((wc) => {
+            if (wc.band === '6G') { bCounts['6G']++; }
+            else if (wc.band === '5G') { bCounts['5G']++; }
+            else { bCounts['2.4G']++; }
+        });
+        const bandBar = root.find('[data-usd="wifi-bands"]');
+        if (wifiClients.length) {
+            bandBar.prop('hidden', false).html(
+                `<span class="usd-band-tag is-5g">5 GHz: <b>${bCounts['5G']}</b></span>` +
+                `<span class="usd-band-tag is-2g">2.4 GHz: <b>${bCounts['2.4G']}</b></span>` +
+                (bCounts['6G'] ? `<span class="usd-band-tag is-6g">6 GHz: <b>${bCounts['6G']}</b></span>` : '') +
+                (weakClients ? `<span class="usd-band-tag is-weak">Weak (&lt;-75 dBm): <b>${weakClients}</b></span>` : '')
+            );
+        } else {
+            bandBar.prop('hidden', true).empty();
+        }
         const list = root.find('[data-usd="wifi"]');
         aps.sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || String(a.name || '').localeCompare(String(b.name || '')));
         list.html(aps.map((ap) => {

@@ -109,8 +109,11 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                 else:
                     self.send_json(401, {'meta': {'rc': 'error', 'msg': 'api.err.Invalid'}})
                 return
-            if self.path.endswith('/cmd/devmgr') and body.get('cmd') in ('set-locate', 'unset-locate', 'restart'):
+            if self.path.endswith('/cmd/devmgr') and body.get('cmd') in ('set-locate', 'unset-locate', 'restart', 'spectrum-scan', 'power-cycle'):
                 self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
+                return
+            if self.path.endswith('/rest/usergroup'):
+                self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [body]})
                 return
             if self.path.endswith('/cmd/stamgr') and body.get('cmd') in ('kick-sta', 'block-sta', 'unblock-sta'):
                 self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []})
@@ -179,6 +182,9 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                     if self.path.endswith('/rest/setting'):
                         self.send_json(200, {'meta': {'rc': 'ok'}, 'data': SETTINGS})
                         return
+                    if self.path.endswith('/rest/usergroup'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'_id': '65a1b2c3d4e5f60123456009', 'name': 'Default', 'qos_rate_max_down': -1, 'qos_rate_max_up': -1}]})
+                        return
                 self.send_json(404, {'error': 'not found'})
             else:
                 if self.path == '/status':
@@ -204,6 +210,9 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                         return
                     if self.path.endswith('/rest/setting'):
                         self.send_json(200, {'meta': {'rc': 'ok'}, 'data': SETTINGS})
+                        return
+                    if self.path.endswith('/rest/usergroup'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [{'_id': '65a1b2c3d4e5f60123456009', 'name': 'Default', 'qos_rate_max_down': -1, 'qos_rate_max_up': -1}]})
                         return
                 self.send_json(404, {'error': 'not found'})
 
@@ -255,22 +264,26 @@ if has_openssl:
     act_kick = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'reconnect', '11:22:33:44:55:01')
     act_blk = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'block_sta', '11:22:33:44:55:01')
     act_unblk = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'unblock_sta', '11:22:33:44:55:01')
-    t('UniFi write commands locate, reconnect, block_sta + unblock_sta succeed',
-      all(r.get('meta', {}).get('rc') == 'ok' for r in (act_loc, act_kick, act_blk, act_unblk)))
+    act_rf = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).run_command(uos_cfg, 'rf_scan', 'aa:bb:cc:11:22:01')
+    t('UniFi write commands locate, rf_scan, reconnect, block_sta + unblock_sta succeed',
+      all(r.get('meta', {}).get('rc') == 'ok' for r in (act_loc, act_rf, act_kick, act_blk, act_unblk)))
     evs = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).fetch_events(uos_cfg)
     t('fetch_events returns UniFi roam/status events', evs and evs[0]['key'] == 'EVT_WU_Roam', evs)
     uc = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg)
     mg = uc.fetch_manage(uos_cfg)
-    t('fetch_manage returns SSIDs, AP radios and site settings',
-      mg['wlans'][0]['name'] == 'IoT' and mg['devices'][0]['radios'][0]['channel'] == '36' and mg['site_settings']['mesh_enabled'] is True, mg)
-    r_wlan = uc.apply_command(uos_cfg, {'op': 'wlan_save', 'id': '65a1b2c3d4e5f60123456003', 'name': 'IoT-New', 'enabled': True, 'vlan_enabled': True, 'vlan': '20'})
+    t('fetch_manage returns SSIDs, AP radios, usergroups and site settings',
+      mg['wlans'][0]['name'] == 'IoT' and mg['devices'][0]['radios'][0]['channel'] == '36' and
+      mg['site_settings']['mesh_enabled'] is True and mg['usergroups'][0]['name'] == 'Default', mg)
+    r_wlan = uc.apply_command(uos_cfg, {'op': 'wlan_save', 'id': '65a1b2c3d4e5f60123456003', 'name': 'IoT-New', 'enabled': True, 'vlan_enabled': True, 'vlan': '20', 'fast_roaming_enabled': True, 'is_guest': False})
     r_ap = uc.apply_command(uos_cfg, {'op': 'device_save', 'mac': 'aa:bb:cc:11:22:01', 'name': 'Hallway AP 2', 'led_override': 'off', 'radios': [{'radio': 'na', 'channel': '44', 'ht': '80', 'tx_power_mode': 'medium'}]})
-    r_cli = uc.apply_command(uos_cfg, {'op': 'client_save', 'mac': '99:88:77:66:55:44', 'name': 'Kids Kindle'})
+    r_cli = uc.apply_command(uos_cfg, {'op': 'client_save', 'mac': '99:88:77:66:55:44', 'name': 'Kids Kindle', 'usergroup_id': '65a1b2c3d4e5f60123456009'})
+    r_ug = uc.apply_command(uos_cfg, {'op': 'usergroup_save', 'name': 'Guest 20M', 'qos_rate_max_down': 20000, 'qos_rate_max_up': 10000})
+    r_poe = uc.apply_command(uos_cfg, {'op': 'poe_cycle', 'mac': 'aa:bb:cc:11:22:09', 'port_idx': 1})
     r_site = uc.apply_command(uos_cfg, {'op': 'site_save', 'led_enabled': False, 'auto_upgrade': True, 'mesh_enabled': False})
     r_sync = uc.apply_command(uos_cfg, {'op': 'sync_names', 'names': {'aa:bb:cc:11:22:01': 'Main AP', '99:88:77:66:55:44': 'Reader'}})
-    t('apply_command edits WLANs, AP radios, clients, site settings and syncs names',
+    t('apply_command edits WLANs, AP radios, clients, usergroups, poe_cycle, site settings and syncs names',
       r_wlan['meta']['rc'] == 'ok' and r_ap['meta']['rc'] == 'ok' and r_cli['meta']['rc'] == 'ok' and
-      r_site['mgmt']['meta']['rc'] == 'ok' and r_sync['updated'] == 2)
+      r_ug['meta']['rc'] == 'ok' and r_poe['meta']['rc'] == 'ok' and r_site['mgmt']['meta']['rc'] == 'ok' and r_sync['updated'] == 2)
     sw_norm = unifi.normalize_classic([{
         'mac': 'aa:bb:cc:11:22:09', 'type': 'usw', 'state': 1, 'name': 'Core Switch',
         'port_table': [{'port_idx': 1, 'name': 'AP Link', 'up': True, 'speed': 2500, 'poe_enable': True, 'poe_power': '7.20'}],

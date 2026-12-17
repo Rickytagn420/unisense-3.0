@@ -593,6 +593,7 @@ class UniFiClient:
             'locate': ('devmgr', {'cmd': 'set-locate', 'mac': mac}),
             'unlocate': ('devmgr', {'cmd': 'unset-locate', 'mac': mac}),
             'restart': ('devmgr', {'cmd': 'restart', 'mac': mac}),
+            'rf_scan': ('devmgr', {'cmd': 'spectrum-scan', 'mac': mac}),
             'reconnect': ('stamgr', {'cmd': 'kick-sta', 'mac': mac}),
             'block_sta': ('stamgr', {'cmd': 'block-sta', 'mac': mac}),
             'unblock_sta': ('stamgr', {'cmd': 'unblock-sta', 'mac': mac}),
@@ -660,6 +661,10 @@ class UniFiClient:
             settings_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/setting').get('data') or []
         except Exception:
             settings_raw = []
+        try:
+            ug_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/usergroup').get('data') or []
+        except Exception:
+            ug_raw = []
         wlans = []
         for w in wlans_raw:
             if not isinstance(w, dict) or not w.get('_id'):
@@ -676,6 +681,13 @@ class UniFiClient:
                 'vlan_enabled': bool(w.get('vlan_enabled')),
                 'vlan': int(w.get('vlan') or 0) if w.get('vlan') else None,
                 'is_guest': bool(w.get('is_guest')),
+                'fast_roaming_enabled': bool(w.get('fast_roaming_enabled')),
+                'uapsd_enabled': bool(w.get('uapsd_enabled')),
+                'bss_transition': bool(w.get('bss_transition', True)),
+                'mac_filter_enabled': bool(w.get('mac_filter_enabled')),
+                'mac_filter_policy': str(w.get('mac_filter_policy') or 'allow'),
+                'wlan_bands': [b for b in (w.get('wlan_bands') or []) if b in ('2g', '5g', '6g')],
+                'usergroup_id': str(w.get('usergroup_id') or ''),
                 'has_passphrase': bool(w.get('x_passphrase')),
             })
         aps = []
@@ -722,7 +734,17 @@ class UniFiClient:
                 site_cfg['auto_upgrade'] = bool(s.get('auto_upgrade', False))
             elif key == 'connectivity':
                 site_cfg['mesh_enabled'] = bool(s.get('enabled', False))
-        return {'wlans': wlans, 'devices': aps, 'site_settings': site_cfg}
+        usergroups = []
+        for ug in ug_raw:
+            if not isinstance(ug, dict) or not ug.get('_id'):
+                continue
+            usergroups.append({
+                'id': str(ug['_id']),
+                'name': str(ug.get('name') or 'Default'),
+                'qos_rate_max_down': int(ug.get('qos_rate_max_down') or -1),
+                'qos_rate_max_up': int(ug.get('qos_rate_max_up') or -1),
+            })
+        return {'wlans': wlans, 'devices': aps, 'site_settings': site_cfg, 'usergroups': usergroups}
 
     def apply_command(self, cfg, cmd):
         op = cmd.get('op')
@@ -760,6 +782,24 @@ class UniFiClient:
                 body['pmf_mode'] = cmd['pmf_mode']
             if 'wpa3_support' in cmd:
                 body['wpa3_support'] = bool(cmd['wpa3_support'])
+            if 'is_guest' in cmd:
+                body['is_guest'] = bool(cmd['is_guest'])
+            if 'fast_roaming_enabled' in cmd:
+                body['fast_roaming_enabled'] = bool(cmd['fast_roaming_enabled'])
+            if 'uapsd_enabled' in cmd:
+                body['uapsd_enabled'] = bool(cmd['uapsd_enabled'])
+            if 'bss_transition' in cmd:
+                body['bss_transition'] = bool(cmd['bss_transition'])
+            if 'mac_filter_enabled' in cmd:
+                body['mac_filter_enabled'] = bool(cmd['mac_filter_enabled'])
+            if 'mac_filter_policy' in cmd and cmd['mac_filter_policy'] in ('allow', 'deny'):
+                body['mac_filter_policy'] = cmd['mac_filter_policy']
+            if isinstance(cmd.get('wlan_bands'), list):
+                bands = [b for b in cmd['wlan_bands'] if b in ('2g', '5g', '6g')]
+                if bands:
+                    body['wlan_bands'] = bands
+            if 'usergroup_id' in cmd and re.match(r'^[0-9a-f]{16,32}$', str(cmd['usergroup_id'] or ''), re.I):
+                body['usergroup_id'] = str(cmd['usergroup_id'])
             return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/wlanconf/{wid}', body)
 
         if op == 'device_save':
@@ -812,7 +852,25 @@ class UniFiClient:
                 body['name'] = str(cmd['name']).strip()[:64]
             if 'note' in cmd:
                 body['note'] = str(cmd['note']).strip()[:256]
+            if 'usergroup_id' in cmd:
+                ug_id = str(cmd['usergroup_id'] or '').strip()
+                if ug_id == '' or re.match(r'^[0-9a-f]{16,32}$', ug_id, re.I):
+                    body['usergroup_id'] = ug_id
             return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/user/{uid}', body)
+
+        if op == 'usergroup_save':
+            ug_id = str(cmd.get('id') or '').strip()
+            nm = str(cmd.get('name') or '').strip()[:64]
+            if not nm:
+                raise ValueError('Profile name is required')
+            down = int(cmd.get('qos_rate_max_down') or -1)
+            up = int(cmd.get('qos_rate_max_up') or -1)
+            body = {'name': nm, 'qos_rate_max_down': down, 'qos_rate_max_up': up}
+            if ug_id:
+                if not re.match(r'^[0-9a-f]{16,32}$', ug_id, re.I):
+                    raise ValueError('Invalid profile ID')
+                return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/usergroup/{ug_id}', body)
+            return self._api_call(cfg, 'POST', f'{self.prefix}/api/s/{self.site}/rest/usergroup', body)
 
         if op == 'site_save':
             res = {}
@@ -1049,6 +1107,7 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'tx_retries': int(c.get('tx_retries') or 0),
             'satisfaction': c.get('satisfaction'),
             'sw_port': c.get('sw_port'),
+            'usergroup_id': str(c.get('usergroup_id') or ''),
             'last_seen': int(c.get('last_seen') or 0),
             'known_only': False,
         }
