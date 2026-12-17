@@ -288,10 +288,16 @@ def main():
             pg.goto(f'{base}/networkmap.html'); pg.wait_for_timeout(1200)
             sb = pg.evaluate("""(() => { const lum = (c) => { const m = c.match(/[\\d.]+/g).map(Number); return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
                 const nav = getComputedStyle(document.querySelector('#navigation')).backgroundColor;
-                const tiles = [...document.querySelectorAll('#mainmenu > div > a.list-group-item > .__iconspacer')].map(i => getComputedStyle(i));
+                const icons = [...document.querySelectorAll('#mainmenu > div > a.list-group-item > .__iconspacer')];
                 const act = document.querySelector('#mainmenu .list-group-item.active');
-                return { nav: lum(nav), tiles: tiles.length, grad: tiles.every(t => t.backgroundImage.includes('gradient') && t.borderRadius === '7px'),
-                         colours: new Set(tiles.map(t => t.backgroundImage)).size, act: act && getComputedStyle(act).backgroundColor,
+                const open = document.querySelector('#mainmenu > div > a.list-group-item.active-menu-title > .__iconspacer, #mainmenu > div > a.list-group-item[aria-expanded="true"] > .__iconspacer');
+                const rest = icons.filter(i => i !== open).map(i => getComputedStyle(i).color);
+                const sub = [...document.querySelectorAll('#mainmenu > div > div > a.list-group-item > div > div > div:last-child')];
+                return { nav: lum(nav), tiles: icons.length, plain: icons.every(i => { const c = getComputedStyle(i); return c.backgroundImage === 'none' &&
+                             (c.backgroundColor === 'rgba(0, 0, 0, 0)' || c.backgroundColor === 'transparent'); }),
+                         restSame: new Set(rest).size === 1, openAccent: !!open && getComputedStyle(open).color !== rest[0],
+                         subIcons: sub.filter(x => getComputedStyle(x).display !== 'none').length, subs: sub.length,
+                         act: act && getComputedStyle(act).backgroundColor,
                          accent: getComputedStyle(document.documentElement).getPropertyValue('--us-accent').trim(),
                          logo: document.querySelector('img.brand-logo').getAttribute('src'),
                          icons: [...document.querySelectorAll('#mainmenu > div > a[href="#Lobby"] > .__iconspacer, #mainmenu > div > a[href="#Firewall"] > .__iconspacer')]
@@ -299,9 +305,10 @@ def main():
             got = [pg.evaluate("(u) => new Promise((ok) => { const i = new Image(); i.onload = () => ok('svg ' + i.naturalWidth); i.onerror = () => ok('broken'); i.src = u; })", u)
                    for u in sb['icons'] if u.startswith('http')]
             check(len(got) == 2 and all(g.startswith('svg ') and g != 'svg 0' for g in got), f"{scheme}: the section icons load (line icons in the theme's own files) {sb['icons']} {got}")
-            check((sb['nav'] > 200) == light and sb['tiles'] >= 8 and sb['grad'] and sb['colours'] >= 8 and sb['act']
-                  and sb['logo'].endswith('default-logo-light.svg' if light else 'default-logo.svg'),
-                  f"{scheme}: {'a light' if light else 'a graphite'} sidebar, a coloured tile per section, the page an accent pill, the logo to match {sb}")
+            check((sb['nav'] > 200) == light and sb['tiles'] >= 8 and sb['plain'] and sb['restSame'] and sb['openAccent'] and sb['act']
+                  and sb['subs'] > 10 and sb['subIcons'] == 0 and sb['logo'].endswith('default-logo-light.svg' if light else 'default-logo.svg'),
+                  f"{scheme}: {'a light' if light else 'a graphite'} sidebar, plain line icons (the open section in the accent), sub-pages without icons, "
+                  f"the page an accent pill, the logo to match {sb}")
             check(not errs, 'no console errors: ' + '; '.join(errs))
             ctx.close()
 

@@ -604,6 +604,10 @@ Issues and pull requests are welcome. For visual bugs, please include the OPNsen
 - **Dual authentication:** Added support for both **API keys** (`X-API-KEY`, Classic API and Integration API v1) and **local account** username/password session login (`CookieJar` + CSRF token), with credentials kept server-side in OPNsense's config.
 - **Automatic network mapping:** Added `unifi.py`, new `NetworkmapController` API endpoints, and a **UniFi** settings modal in the Network Map toolbar to automatically map UniFi APs, switches, wired/Wi-Fi links, SSIDs, channel/signal, switch ports, and cross-VLAN parent links (with **Group by network** off), while keeping manual UniSense overrides higher priority.
 - **Fork & CI updates:** Pointed installer, updater, package metadata, badges, and test fixtures to `Rickytagn420/unisense-3.0`, and added `tests/test-unifi.py` to CI.
+- **Includes upstream 1.22.1:** Cleaner UniFi OS–style sidebar line icons without coloured boxes, no sub-page icons, and updated screenshots.
+
+### 1.22.1 (upstream)
+- UniFi OS–style sidebar line icons without coloured boxes, sub-pages without icons, and updated screenshots.
 
 Full release notes are on the [Releases](https://github.com/Rickytagn420/unisense-3.0/releases) page.
 

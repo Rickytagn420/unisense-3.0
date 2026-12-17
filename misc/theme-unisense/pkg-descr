@@ -50,6 +50,11 @@ Plugin Changelog
 * Fork maintenance: updated installer, updater, badges, and documentation
   links to Rickytagn420/unisense-3.0
 
+1.22.1
+
+* Sidebar: UniFi OS-style line icons without coloured boxes; sub-pages
+  without icons
+
 1.22
 
 * Shield: blocks by other firewall tables (Q-Feeds, CrowdSec, aliases) in
