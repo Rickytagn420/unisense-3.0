@@ -963,8 +963,41 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
 .usd-rates { display: flex; gap: 10px; font-variant-numeric: tabular-nums; white-space: nowrap;
   em { font-style: normal; font-weight: 600; }
   .is-dl { color: var(--us-accent); }
-  .is-ul { color: var(--us-ok-text); }
+  .is-ul { color: var(--us-ok-text); } }
+
+.usd-port-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--us-line);
+  border-radius: 9px;
+  background: var(--us-surface-2);
+  &[hidden] { display: none; }
 }
+.usd-port-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--us-line);
+  border-radius: 6px;
+  background: var(--us-surface);
+  color: var(--us-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.usd-port-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--us-text-3);
+}
+.usd-port-slot.is-fast .usd-port-led { background: var(--us-accent); box-shadow: 0 0 0 2px var(--us-accent-soft); }
+.usd-port-slot.is-gbe .usd-port-led { background: var(--us-ok); box-shadow: 0 0 0 2px var(--us-ok-soft); }
+.usd-port-slot.is-amber .usd-port-led { background: var(--us-warn); box-shadow: 0 0 0 2px var(--us-warn-soft); }
 .usd-err { padding: 1px 7px; border-radius: 999px; background: var(--us-warn-soft); color: var(--us-warn-text); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .usd-err[hidden] { display: none; }
 .usd-tag { margin-left: 4px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--us-accent) 16%, transparent);

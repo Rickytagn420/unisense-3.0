@@ -189,10 +189,12 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 
 **Coverage**
 - Every MVC page: forms, tabs, data grids (Tabulator), edit dialogs, dropdowns, tooltips, popovers, the status dialog
+- **UniFi OS global chrome:** desktop top-bar quick app switcher (`Dashboard`, `Topology`, `Traffic`, `Shield`, `Firewall`), live gateway latency badge on the status dot, `Ctrl+K` / `Cmd+K` spotlight command palette searching OPNsense pages and live devices/APs, and an optional **Compact sidebar** density toggle
+- **Core OPNsense UX polish:** floating bottom **Unsaved changes** save bar on settings forms, pill-styled policy badges (`pass` / `block` / `reject`) in firewall/log tables, double-click row inspector drawer across diagnostic/lease tables, and a hardware port link/speed LED strip inside the Dashboard **Interfaces** section
 - Dashboard widgets as cards. The CPU widget gets a taller live graph with the load in large type, user / system / interrupt, a one-minute average and the CPU temperature. Memory, Disk, Firewall States, Swap and Mbuf become live meters: the value in large type, a live graph of the last minutes, a capacity bar and a legend. Ring charts with dot legends, thin smooth traffic lines, pill-shaped thermal bars, a modern series palette — all follow the accent colour and recolour when you switch modes
 - Classic PHP pages (bare inputs, `opnsense_standard_table_form` tables), the date picker, tokenizer, jqTree and nv.d3 charts
 - Collapsed sidebar (core's icon rail with hover fly-outs) and the phone drawer
-- Sign-in page: app-icon card, show-password button, Caps Lock hint, busy state while signing in
+- Sign-in page: app-icon card, console status badge, show-password button, Caps Lock hint, busy state while signing in
 
 **Smooth on big screens**
 - Motion only on transform and opacity (GPU-composited); menu highlights are instant, so nothing trails the pointer

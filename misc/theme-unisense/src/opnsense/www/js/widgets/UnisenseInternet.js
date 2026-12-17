@@ -182,6 +182,7 @@ export default class UnisenseInternet extends BaseWidget {
           </section>
           <section class="usd-sec" data-usd-sec="interfaces">
             <div class="usd-head"><span><i class="fa fa-ethernet" aria-hidden="true"></i>${T('interfaces', 'Interfaces')}</span><span class="usd-chip" data-usd="if-count" hidden></span></div>
+            <div class="usd-port-bar" data-usd="ports" hidden></div>
             <div class="usd-list usd-ifs" data-usd="ifs" role="list"></div>
           </section>
           <section class="usd-sec" data-usd-sec="gateways">
@@ -550,7 +551,30 @@ export default class UnisenseInternet extends BaseWidget {
         });
         list.html(frag.join('') || `<span class="usd-none">${T('noIfs', 'No interfaces')}</span>`);
         Object.keys(prevRates).forEach((k) => list.find(`[data-ifr="${k}"]`).html(prevRates[k]));
+        this.portsTick(root);
         this.ifRates();
+    }
+
+    async portsTick(root) {
+        const bar = root.find('[data-usd="ports"]');
+        if (!bar.length) {
+            return;
+        }
+        const pd = await this.get('/api/unisense/networkmap/ports');
+        const plist = pd && pd.ok && Array.isArray(pd.ports) ? pd.ports : [];
+        if (!plist.length) {
+            bar.prop('hidden', true).empty();
+            return;
+        }
+        bar.prop('hidden', false).html(plist.map((p) => {
+            const media = String(p.media || '').toLowerCase();
+            const isUp = p.status === 'active' || p.status === 'up' || p.up === true;
+            const fast = /2500|5000|10g|25g|40g|100g/.test(media);
+            const gbe = /1000/.test(media);
+            const cls = !isUp ? '' : fast ? 'is-fast' : gbe ? 'is-gbe' : 'is-amber';
+            const title = `${p.name || ''} (${p.device || ''}) · ${isUp ? (p.media || 'up') : 'down'}`;
+            return `<span class="usd-port-slot ${cls}" title="${this.esc(title)}"><i class="usd-port-led" aria-hidden="true"></i>${this.esc(p.name || p.device || '')}</span>`;
+        }).join(''));
     }
 
     startIfRates() {

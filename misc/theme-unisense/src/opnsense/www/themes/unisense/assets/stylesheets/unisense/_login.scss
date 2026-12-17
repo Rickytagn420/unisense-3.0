@@ -145,6 +145,29 @@ html.us-login {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .us-login-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 3px 10px;
+    border: 1px solid var(--us-line);
+    border-radius: 999px;
+    background: var(--us-surface-2);
+    color: var(--us-text-2);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .03em;
+
+    &::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--us-accent);
+      box-shadow: 0 0 0 3px var(--us-accent-soft);
+    }
+  }
 
   // server-side error: a soft alert, hidden when empty
   .login-modal-content #inputerrors {

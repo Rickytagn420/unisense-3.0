@@ -397,3 +397,9 @@ $us-l3-text:  54px;   // where level-3 text starts (a step further in)
   #navigation.col-sidebar-left > div > nav > #mainmenu > div > div.collapse.in,
   #navigation.col-sidebar-left > div > nav > #mainmenu > div > div.collapse.in > div.collapse.in { animation: none; }
 }
+
+// UniFi-style compact rail density option
+html.us-rail-compact #navigation.page-side {
+  #mainmenu > div > a.list-group-item { padding: 4px 26px 4px 8px; font-size: 13px; }
+  #mainmenu > div > div > a.list-group-item { padding: 3px 22px 3px 36px; font-size: 12.5px; }
+}

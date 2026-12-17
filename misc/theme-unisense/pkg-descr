@@ -56,7 +56,13 @@ Plugin Changelog
 * Profiles & Notifications: UniFi access point offline/online push alerts
   delivered through configured ntfy and email channels
 * Dashboard: Wi-Fi & Access Points section in the UniSense Dashboard
-  card showing online APs, connected clients, SSIDs, and radios
+  card showing online APs, connected clients, SSIDs, and radios, plus a
+  hardware port link/speed LED strip inside the Interfaces section
+* Global UniFi OS UX: desktop top-bar quick switcher, gateway latency
+  badge, Ctrl+K / Cmd+K spotlight command palette (menus & devices),
+  Compact sidebar density toggle, floating Unsaved changes bar on core
+  settings forms, policy action pills, double-click row inspector
+  drawer, and Console badge on the sign-in screen
 * Fork maintenance: updated installer, updater, badges, and documentation
   links to Rickytagn420/unisense-3.0
 

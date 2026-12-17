@@ -399,6 +399,102 @@ main.page-content.col-lg-12 {
   margin-left: auto;
   + .us-appearance { margin-left: 2px; }
   .us-net:hover { background: var(--us-side-hover); }
+  .us-net-ms { display: none; }
+}
+.us-net-ms {
+  display: none;
+  color: var(--us-text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (min-width: $us-md) {
+  .navbar-right .us-net-item .us-net.has-ms {
+    width: auto;
+    gap: 7px;
+    padding: 0 10px !important;
+    border: 1px solid var(--us-line);
+    border-radius: 999px;
+    background: var(--us-surface-2);
+    .us-net-ms { display: inline; }
+  }
+}
+
+// ------------------------------------------ UniFi OS top-bar apps + Ctrl+K
+.us-topbar-apps {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin: 0 12px 0 8px;
+  padding: 3px;
+  border: 1px solid var(--us-line);
+  border-radius: 999px;
+  background: var(--us-surface-2);
+  list-style: none;
+  float: left;
+
+  > li > a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    color: var(--us-text-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 28px;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color .14s, color .14s;
+
+    &:hover { background: var(--us-surface-hover); color: var(--us-heading); }
+    &.is-active {
+      background: var(--us-accent-soft);
+      color: var(--us-accent-strong);
+      font-weight: 600;
+    }
+  }
+}
+@media (min-width: $us-lg) {
+  .us-topbar-apps { display: inline-flex; }
+}
+.us-cmdk-item {
+  display: inline-flex;
+  align-items: center;
+  list-style: none;
+}
+.us-cmdk-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--us-line);
+  border-radius: 999px;
+  background: var(--us-surface-2);
+  color: var(--us-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+
+  kbd {
+    padding: 1px 5px;
+    border: 1px solid var(--us-line);
+    border-radius: 4px;
+    background: var(--us-surface);
+    color: var(--us-text-3);
+    font-family: var(--us-mono);
+    font-size: 10.5px;
+    box-shadow: none;
+  }
+  &:hover { border-color: var(--us-line-strong); background: var(--us-surface-3); color: var(--us-heading); }
+}
+@media (max-width: ($us-md - 1)) {
+  .us-cmdk-trigger span,
+  .us-cmdk-trigger kbd { display: none; }
+  .us-cmdk-trigger { width: 34px; padding: 0; justify-content: center; }
 }
 
 // --------------------------------------------- appearance menu (theme.js)
