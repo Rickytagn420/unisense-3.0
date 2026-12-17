@@ -194,25 +194,62 @@ class NetworkmapController extends ApiMutableModelControllerBase
         $cnf = Config::getInstance();
         $cnf->lock();
         try {
-            $obj = $cnf->object();
-            if (!isset($obj->nat)) {
-                $obj->addChild('nat');
+            if (class_exists('\OPNsense\Firewall\DNat')) {
+                $dnat = new \OPNsense\Firewall\DNat();
+                $rule = $dnat->rule->add();
+                $rule->setNodes([
+                    'interface' => 'wan',
+                    'ipprotocol' => 'inet',
+                    'protocol' => $proto,
+                    'destination' => ['network' => 'wanip', 'port' => (string)$ext],
+                    'target' => $target,
+                    'local-port' => (string)$int,
+                    'descr' => $descr ?: 'UniSense Port Forward',
+                    'pass' => 'pass',
+                ]);
+                $errs = [];
+                foreach ($dnat->performValidation() as $msg) {
+                    $errs[] = $msg->getMessage();
+                }
+                if (count($errs)) {
+                    $cnf->unlock();
+                    return ['ok' => false, 'error' => implode(' ', $errs)];
+                }
+                $dnat->serializeToConfig(false, true);
+            } else {
+                $obj = $cnf->object();
+                if (!isset($obj->nat)) {
+                    $obj->addChild('nat');
+                }
+                $rule = $obj->nat->addChild('rule');
+                $rule->addAttribute('uuid', sprintf(
+                    '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+                    mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff),
+                    mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000,
+                    mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)
+                ));
+                $rule->addChild('interface', 'wan');
+                $rule->addChild('ipprotocol', 'inet');
+                $rule->addChild('protocol', $proto);
+                $src = $rule->addChild('source');
+                $src->addChild('any');
+                $dst = $rule->addChild('destination');
+                $dst->addChild('network', 'wanip');
+                $dst->addChild('port', (string)$ext);
+                $rule->addChild('target', $target);
+                $rule->addChild('local-port', (string)$int);
+                $rule->addChild('descr', $descr ?: 'UniSense Port Forward');
+                $rule->addChild('pass', 'pass');
+                $rule->addChild('associated-rule-id', 'pass');
             }
-            $rule = $obj->nat->addChild('rule');
-            $rule->addChild('interface', 'wan');
-            $rule->addChild('protocol', $proto);
-            $dst = $rule->addChild('destination');
-            $dst->addChild('network', 'wanip');
-            $dst->addChild('port', (string)$ext);
-            $rule->addChild('target', $target);
-            $rule->addChild('local-port', (string)$int);
-            $rule->addChild('descr', $descr ?: 'UniSense Port Forward');
-            $rule->addChild('associated-rule-id', 'pass');
             $cnf->save(['description' => 'UniSense 1-step Port Forward: ' . $descr]);
             $cnf->unlock();
         } catch (\Throwable $e) {
             $cnf->unlock();
             return ['ok' => false, 'error' => $e->getMessage()];
+        }
+        if (class_exists('\OPNsense\Firewall\DNat')) {
+            (new Backend())->configdRun('template reload OPNsense/Filter', false, 15);
         }
         (new Backend())->configdRun('filter reload', false, 15);
         return ['ok' => true, 'ext_port' => $ext, 'target_ip' => $target, 'int_port' => $int];
@@ -465,6 +502,46 @@ class NetworkmapController extends ApiMutableModelControllerBase
         }
         @chmod($stage, 0600);
         $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unificmd', false, 25)), true);
+        @unlink($stage);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
+    }
+
+    /**
+     * UI Toolkit unified telemetry (Network Pulse, Wi-Fi Stalker, Threat Watch, House Arrest)
+     */
+    public function toolkitAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap toolkit', false, 20)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
+    }
+
+    /**
+     * Apply UI Toolkit command (Stalker track, Webhooks, Threat filter, House Arrest, DNS Lock)
+     */
+    public function toolkitCmdAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $body = json_decode($this->request->getRawBody(), true);
+        if (!is_array($body)) {
+            return ['ok' => false, 'error' => 'Invalid JSON body'];
+        }
+        $op = strtolower(trim((string)($body['op'] ?? '')));
+        $allowed = ['stalk_add', 'stalk_remove', 'stalk_clear', 'webhook_save', 'webhook_test', 'threat_filter_save', 'house_arrest', 'dns_lockdown'];
+        if (!in_array($op, $allowed, true)) {
+            return ['ok' => false, 'error' => 'Unsupported toolkit operation'];
+        }
+        $dir = getenv('UNISENSE_DB') ?: '/var/db/unisense';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0750, true);
+        }
+        $stage = $dir . '/toolkit_cmd.json';
+        if (@file_put_contents($stage, json_encode($body)) === false) {
+            return ['ok' => false, 'error' => 'Cannot stage toolkit command'];
+        }
+        @chmod($stage, 0600);
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap toolkitcmd', false, 25)), true);
         @unlink($stage);
         return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
     }

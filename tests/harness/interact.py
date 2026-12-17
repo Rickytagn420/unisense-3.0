@@ -1100,8 +1100,8 @@ def main():
         pg = ctx.new_page(); errs = []; watch(pg, errs)
         pg.goto(f'{base}/dashboard.html'); pg.wait_for_timeout(1500)
         credit = pg.locator('.page-foot .us-credit')
-        check(credit.count() == 1 and credit.inner_text().strip() == f'Author Ox1d3x3 × UniSense v{version}',
-              f'credit reads "Author Ox1d3x3 × UniSense v{version}"')
+        check(credit.count() == 1 and credit.inner_text().strip() == f'Rickytagn420 × UniSense v{version}',
+              f'credit reads "Rickytagn420 × UniSense v{version}"')
         box = credit.bounding_box()
         check(box is not None and 1500 < box['x'] + box['width'] <= 1600, 'credit sits at the bottom right, on screen')
         foot = pg.locator('.page-foot').bounding_box()

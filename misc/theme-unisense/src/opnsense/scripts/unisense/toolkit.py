@@ -317,22 +317,13 @@ def _fetch_unifi_pulse(cfg):
     if not cfg.get('enabled'):
         return out
     try:
-        resolved = unifi.discover_or_resolve(cfg)
-        if not resolved.get('url'):
-            out['error'] = 'No UniFi controller configured or discovered'
-            return out
-        client = unifi.UniFiClient(resolved)
-        cached_sess = unifi.read_json(unifi.SESSION_CACHE)
-        if cached_sess.get('url') == resolved['url']:
-            client.prefix = cached_sess.get('prefix', client.prefix)
-            if cached_sess.get('csrf'):
-                client.csrf = cached_sess['csrf']
-        client.authenticate(cfg)
+        ctrl = unifi.resolve_controller(cfg)
+        client = unifi.UniFiClient(ctrl, cfg)
         out['controller'] = {
-            'url': resolved['url'],
+            'url': ctrl['url'],
             'flavor': client.flavor,
             'site': client.site,
-            'name': client.controller_name,
+            'name': ctrl.get('name') or '',
         }
         out['connected'] = True
 
@@ -359,11 +350,11 @@ def _fetch_unifi_pulse(cfg):
         except Exception:
             pass
 
-        # Devices & clients via normalized fetch
+        # Devices & clients via unifi.fetch_topology (handles API key + Integration v1 + local session)
         try:
-            norm = client.fetch_all(cfg)
+            norm = unifi.fetch_topology(cfg)
             all_devs = norm.get('devices') or {}
-            out['devices'] = [d for d in all_devs.values() if d.get('kind') in ('ap', 'switch', 'gateway')]
+            out['devices'] = [d for d in all_devs.values() if d.get('kind') in ('ap', 'switch', 'router')]
             out['clients'] = {m: d for m, d in all_devs.items() if d.get('kind') == 'client'}
         except Exception:
             pass
@@ -788,16 +779,21 @@ def run_cmd():
             unifi_sync = None
             if cfg.get('enabled') and mode in ('quarantine', 'release'):
                 try:
-                    resolved = unifi.discover_or_resolve(cfg)
-                    if resolved.get('url'):
-                        uc = unifi.UniFiClient(resolved)
-                        uc.authenticate(cfg)
-                        uc.client_action(cfg, 'block_sta' if mode == 'quarantine' else 'unblock_sta', mac)
-                        unifi_sync = True
+                    ctrl = unifi.resolve_controller(cfg)
+                    uc = unifi.UniFiClient(ctrl, cfg)
+                    uc.run_command(cfg, 'block_sta' if mode == 'quarantine' else 'unblock_sta', mac)
+                    unifi_sync = True
                 except Exception as exc:
                     unifi_sync = str(exc)
 
             pf_res = _apply_pf_anchor(st, nets)
+            if ip and mode in ('quarantine', 'lan_only'):
+                pfctl_bin = shutil.which('pfctl') or ('/sbin/pfctl' if os.path.isfile('/sbin/pfctl') else '')
+                if pfctl_bin:
+                    try:
+                        subprocess.run([pfctl_bin, '-k', ip], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
             save_state(st)
             return unifi.out({'ok': True, 'dry_run': False, 'mode': mode, 'mac': mac, 'unifi_sync': unifi_sync, **plan, **pf_res})
 

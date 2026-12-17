@@ -97,8 +97,10 @@
 
 .usn-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 8px 10px;
+  max-width: 100%;
   margin-left: auto;
 }
 .usn-switch {

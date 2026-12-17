@@ -1080,7 +1080,7 @@
         document.addEventListener('click', function (e) {
             var p = panelEl();
             if (S.selected && p && document.contains(e.target) && !p.contains(e.target) &&
-                    !(e.target.closest && e.target.closest('[data-mac], .usn-toast, .modal'))) {
+                    !(e.target.closest && e.target.closest('[data-mac], [data-fp-mac], .usn-toast, .modal, .usn-modal-backdrop'))) {
                 closePanel();
             }
         });
@@ -5413,6 +5413,7 @@
         var savedMap = {};
         try {
             bgImg = window.localStorage.getItem(IMG_KEY) || '';
+            if (bgImg && bgImg.indexOf('data:image/') !== 0) { bgImg = ''; }
             savedMap = JSON.parse(window.localStorage.getItem(POS_KEY) || '{}') || {};
         } catch (err) { /* ignore */ }
         var allMatched = sortDevices(Object.keys(S.devices).filter(function (m) { return matches(S.devices[m]); }).map(function (m) { return S.devices[m]; }));

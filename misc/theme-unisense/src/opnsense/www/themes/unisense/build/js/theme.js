@@ -1245,7 +1245,7 @@
                 if (bksEl) { bksEl.textContent = 'snapshotting...'; }
                 var doSnap = function () {
                     var req = (window.jQuery && window.jQuery.ajax) ?
-                        window.jQuery.ajax({ url: '/api/unisense/networkmap/create_snapshot', type: 'POST', contentType: 'application/json', data: '{}' }) : null;
+                        window.jQuery.ajax({ url: '/api/unisense/networkmap/create_snapshot', type: 'POST', contentType: 'application/json', data: '{}', global: false }) : null;
                     if (req && req.then) {
                         req.then(function (r) {
                             t.disabled = false;
@@ -1862,7 +1862,7 @@
 
     /* ----------------------------------------------------------- credit */
     function creditHtml() {
-        return 'Author <a href="' + REPO_URL + '" target="_blank" rel="noopener">Ox1d3x3</a>' +
+        return '<a href="' + REPO_URL + '" target="_blank" rel="noopener">Rickytagn420</a>' +
             ' <span class="us-credit-x" aria-hidden="true">&times;</span> UniSense v' + VERSION;
     }
 

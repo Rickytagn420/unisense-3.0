@@ -58,6 +58,8 @@ jobs:
         run: python3 tests/test-ports.py
       - name: UniFi OS / Network integration (discovery, auth, topology)
         run: python3 tests/test-unifi.py
+      - name: UI Toolkit (Network Pulse, Wi-Fi Stalker, Threat Watch, House Arrest)
+        run: python3 tests/test-toolkit.py
       - name: Diagnostics, WoL, WireGuard & log tail helpers
         run: python3 tests/test-diag.py
       - name: Internet health (counters, gateway, pf, 24 hours)

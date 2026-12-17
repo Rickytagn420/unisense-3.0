@@ -124,6 +124,77 @@ class TestUiToolkit(unittest.TestCase):
         self.assertNotIn('24:62:ab:00:00:01', toolkit.load_state()['arrested_macs'])
         print('  ok   House Arrest DNS lockdown, isolation presets, [HouseArrest] rules & release succeed')
 
+    def test_live_unifi_pulse_and_house_arrest(self):
+        cmds = []
+
+        class MockUniFi(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == '/status':
+                    body = {'meta': {'rc': 'ok', 'server_version': '8.6.9'}}
+                elif self.path.endswith('/stat/health'):
+                    body = {'data': [{'subsystem': 'wan', 'status': 'ok', 'wan_ip': '198.51.100.1', 'isp_name': 'Fiber', 'latency': 7}]}
+                elif self.path.endswith('/stat/device'):
+                    body = {'data': [{'_id': 'ap1', 'mac': 'b4:fb:e4:12:34:56', 'type': 'uap', 'name': 'Hallway U6-Pro', 'model': 'U6-Pro', 'state': 1, 'version': '6.6.77'}]}
+                elif self.path.endswith('/stat/sta'):
+                    body = {'data': [{'mac': '24:62:ab:00:00:01', 'ip': '192.168.20.11', 'name': 'Cam', 'ap_mac': 'b4:fb:e4:12:34:56', 'is_wired': False, 'signal': -62}]}
+                elif self.path.endswith('/rest/user') or self.path.endswith('/stat/rogueap'):
+                    body = {'data': []}
+                elif self.path.endswith('/rest/wlanconf'):
+                    body = {'data': [{'_id': 'w1', 'name': 'IoT', 'enabled': True, 'vlan_enabled': True, 'vlan': 20, 'is_guest': True}]}
+                elif self.path.endswith('/stat/ips/event') or self.path.endswith('/rest/alarm'):
+                    body = {'data': []}
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                raw = json.dumps(body).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_POST(self):
+                n = int(self.headers.get('Content-Length') or 0)
+                cmds.append((self.path, json.loads(self.rfile.read(n).decode('utf-8'))))
+                raw = json.dumps({'meta': {'rc': 'ok'}, 'data': []}).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args):
+                pass
+
+        srv = http.server.HTTPServer(('127.0.0.1', 0), MockUniFi)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        port = srv.server_address[1]
+        env_backup = {k: os.environ.get(k) for k in ('UNISENSE_UNIFI_ENABLED', 'UNISENSE_UNIFI_URL', 'UNISENSE_UNIFI_AUTH', 'UNISENSE_UNIFI_KEY')}
+        try:
+            os.environ['UNISENSE_UNIFI_ENABLED'] = '1'
+            os.environ['UNISENSE_UNIFI_URL'] = f'http://127.0.0.1:{port}'
+            os.environ['UNISENSE_UNIFI_AUTH'] = 'api_key'
+            os.environ['UNISENSE_UNIFI_KEY'] = 'test-key-123'
+            pulse = toolkit._fetch_unifi_pulse(toolkit.unifi.settings())
+            self.assertTrue(pulse['connected'])
+            self.assertEqual(pulse['health'][0]['wan_ip'], '198.51.100.1')
+            self.assertEqual(len(pulse['devices']), 1)
+            self.assertIn('24:62:ab:00:00:01', pulse['clients'])
+            with open(toolkit.TOOLKIT_CMD_STAGE, 'w', encoding='utf-8') as f:
+                json.dump({'op': 'house_arrest', 'mac': '24:62:ab:00:00:01', 'ip': '192.168.20.11', 'mode': 'quarantine'}, f)
+            toolkit.run_cmd()
+            self.assertTrue(any(p.endswith('/cmd/stamgr') and b.get('cmd') == 'block-sta' for p, b in cmds))
+            print('  ok   live UniFi Network Pulse fetch and House Arrest block-sta integration succeed')
+        finally:
+            srv.shutdown()
+            for k, v in env_backup.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == '__main__':
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestUiToolkit)

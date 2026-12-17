@@ -12,6 +12,8 @@
         <name>Lobby: Internet health</name>
         <patterns>
             <pattern>api/unisense/internet/*</pattern>
+            <pattern>api/unisense/networkmap/unifi*</pattern>
+            <pattern>api/unisense/networkmap/ports*</pattern>
         </patterns>
     </page-unisense-internet>
     <page-unisense-update>

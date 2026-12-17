@@ -324,7 +324,7 @@ html.us-login {
   font-size: 12px;
   white-space: nowrap;
 
-  // keep "Ox1d3x3" literal: some fonts' contextual alternates render x between digits as ×
+  // disable contextual alternates on alphanumeric tags beside &times;
   a { font-feature-settings: "calt" 0; font-variant-ligatures: no-contextual; color: var(--us-text-2); font-weight: 600; &:hover { color: var(--us-accent); } }
   .us-credit-x { margin: 0 2px; opacity: .6; }
 }
