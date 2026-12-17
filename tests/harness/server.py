@@ -895,6 +895,20 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True, 'rows': rows})
         if action == 'test':
             return self._json({'ok': True, 'version': 'v0.107.55', 'protection': True})
+        if action == 'lists':
+            Handler.PV_LISTS_CALLS = getattr(Handler, 'PV_LISTS_CALLS', []) + [self.path]
+            now = int(time.time())
+            return self._json({'ok': True, 'at': now - 120, 'took': 4.2, 'total': 1180000, 'distinct': 905000, 'multi': 141000,
+                               'reload': {'at': now - 3600, 'seconds': 38.4, 'bytes': 61000000}, 'lists': [
+                {'code': 'hgz003', 'name': '[hagezi] Multi PRO', 'url': 'https://hagezi-mirror.dnsbunker.org/wildcard/pro.txt', 'state': 'ok', 'from': 'level',
+                 'domains': 312000, 'unique': 180400, 'updated': now - 5 * 3600, 'shared': {'oisd1': 120000, 'hgz011': 11600}},
+                {'code': 'hgz011', 'name': '[hagezi] Threat Intelligence Feeds', 'url': 'https://hagezi-mirror.dnsbunker.org/wildcard/tif.txt',
+                 'state': 'ok', 'from': 'level', 'domains': 610000, 'unique': 598000, 'updated': now - 5 * 3600, 'shared': {'hgz003': 11600, 'oisd1': 400}},
+                {'code': 'hgz010', 'name': '[hagezi] Pop-Up Ads', 'url': 'https://hagezi-mirror.dnsbunker.org/wildcard/popupads.txt', 'state': 'ok',
+                 'from': 'extra:popups',
+                 'domains': 255000, 'unique': 3100, 'updated': now - 6 * 3600, 'shared': {'hgz003': 120000, 'hgz011': 400}},
+                {'code': 'custom1', 'name': 'https://lists.example/mine.txt', 'url': 'https://lists.example/mine.txt', 'state': 'stale', 'from': 'other',
+                 'domains': 3000, 'unique': 2950, 'updated': now - 4 * 86400, 'shared': {}}]})
         if action == 'clients':
             Handler.PV_CLIENT_CALLS = getattr(Handler, 'PV_CLIENT_CALLS', 0) + 1
             if pv['provider'] == 'adguard':

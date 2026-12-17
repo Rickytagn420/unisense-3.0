@@ -35,6 +35,12 @@ or email.
 Plugin Changelog
 ================
 
+1.25.0
+
+* Privacy: List health (size, own domains, overlap, last download,
+  rebuild time); a daily list refresh (04:17); a profile's hours clear
+  only those apps' names from Unbound's cache
+
 1.24.0
 
 * Profiles: blocked services per profile, always or between two times

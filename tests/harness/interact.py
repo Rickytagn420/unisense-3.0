@@ -1360,6 +1360,30 @@ def main():
         check(p3.get_attribute('[data-ush-tab="privacy"]', 'aria-selected') == 'true' and p3.input_value('[data-upv="dev"]') == '192.168.1.42' and
               devs3 and set(devs3) == {'192.168.1.42'}, f'from the Network Map (#privacy&dev=…): Privacy opens on that device {set(devs3)}')
         p3.close()
+        # list health
+        pg.wait_for_selector('[data-upv="health"] table', timeout=8000)
+        ht = pg.inner_text('[data-upv="health-card"]')
+        rows = pg.locator('[data-upv="health"] tbody tr').all_inner_texts()
+        check('905k domains blocked' in ht and '4 lists, 16% on more than one' in ht and 'Last rebuild of the lists: 38.4 s, 1 h ago' in ht,
+              f'list health: totals, overlap and the last reload time {ht[:200]!r}')
+        check(len(rows) == 4 and rows[0].startswith('[hagezi] Threat Intelligence Feeds') and '598k' in rows[0],
+              f'one row per list, biggest first, with its own domains {rows[:1]}')
+        check('[hagezi] Pop-Up Ads adds only 3,100 domains of its own: 98% of it is already in the other lists (most in [hagezi] Multi PRO). '
+              'Switching off Pop-up ads under Blocking' in ht, f'a list an extra adds, mostly inside the others: name the switch {ht[-600:]!r}')
+        check(ht.count('adds only') == 1, 'no such advice for the level\'s own lists (they come back with every save)')
+        check('could not be downloaded for a while' in ht and pg.locator('[data-upv="health"] td.upv-hwhen.is-warn').count() == 1,
+              'a list that stopped updating is flagged (amber age)')
+        fit = pg.evaluate('''() => [...document.querySelectorAll('[data-upv="health"] td.upv-hwhen')].every(x => x.scrollWidth <= x.clientWidth + 1 &&
+            getComputedStyle(x).whiteSpace === 'nowrap')''')
+        check(fit, 'the Updated column fits on one line')
+        check(pg.locator('[data-upv="health-card"] .upv-hdot.is-warn').count() == 1, 'its dot is amber')
+        nl = len(getattr(__import__('server').Handler, 'PV_LISTS_CALLS', []))
+        pg.click('[data-upv="health-check"]'); pg.wait_for_timeout(800)
+        calls = getattr(__import__('server').Handler, 'PV_LISTS_CALLS', [])
+        check(len(calls) == nl + 1 and calls[-1].endswith('?force=1'), f'Check again asks the firewall to read the lists again {calls[-1:]}')
+        hw = pg.evaluate('''() => { const t = document.querySelector('[data-upv="health"] table'); const c = t.closest('.ush-card');
+            return t.getBoundingClientRect().right <= c.getBoundingClientRect().right + 1; }''')
+        check(hw, 'the table fits its card')
         # blocked services and Safe Search
         svc = pg.locator('[data-upv="services"] .upv-svc')
         check(svc.count() == 15 and pg.locator('[data-upv="services"] .upv-svc-group').count() == 5 and

@@ -354,10 +354,12 @@ def strict_profiles(st, cfg, ts):
             for p in cfg['profiles'] if (p['strict'] or p['services']) and p['devices']}
 
 
-def sync_privacy():
-    """-> True when the DNS policies were brought in line (and applied)"""
+def sync_privacy(services=None):
+    """-> True when the DNS policies were brought in line (and applied). With `services` (only
+    blocked-services windows moved), Unbound's cache loses just those apps' names, not everything."""
     try:
-        r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'], capture_output=True, text=True, timeout=600)
+        r = subprocess.run([PRIVACY_PHP, 'sync', 'apply'] + (['svc:' + ','.join(services)] if services else []),
+                           capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.SubprocessError) as e:
         log('could not update the profile DNS policies: %s' % e)
         return False
@@ -548,11 +550,16 @@ def tick(cfg=None, ts=None):
         # new addresses alone (IPv6 privacy addresses come and go) wait a few minutes between updates
         resync = strict != old and ts - st.get('strict_failed', 0) >= RETRY and \
             (urgent or ts - st.get('strict_at', 0) >= SETTLE)
+        # only services windows moved (same profiles, names, addresses): clear just those apps' names
+        svc_only = set(strict) == set(old) and all(
+            (p['name'], p['strict'], p['ips']) == (old[u].get('name'), old[u].get('strict', True), old[u].get('ips'))
+            for u, p in strict.items())
+        moved = sorted({x for u, p in strict.items() for x in set(p['svc']) ^ set(old[u].get('svc', []))}) if svc_only else None
         collect_events(st, cfg, new_macs, seen, ts)
         save_state(st)
     flush_queue(cfg, ts)
     if resync:
-        ok = sync_privacy()
+        ok = sync_privacy(moved)
         with Locked():
             st = load_state()
             if ok:

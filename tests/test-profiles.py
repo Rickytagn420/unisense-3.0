@@ -306,10 +306,13 @@ def run(work):
     tick(eve + 120, svc_xml)
     t('21:00: the window opens: resync at once (no settle wait)', len(privacy_calls()) == n0 + 2 and
       state()['svc_active'] == {'p1': ['tiktok']}, state().get('svc_active'))
+    t('…clearing only TikTok\'s names from the cache', privacy_calls()[-1] == 'sync apply svc:tiktok', privacy_calls()[-1:])
+    t('the first policy (a new profile) cleared everything', privacy_calls()[n0] == 'sync apply', privacy_calls()[n0:n0 + 1])
     tick(eve + 180, svc_xml)
     t('21:01: nothing more', len(privacy_calls()) == n0 + 2)
     tick(local(2026, 12, 10, 7, 0), svc_xml)
-    t('07:00: the window closes: resync, nothing active', len(privacy_calls()) == n0 + 3 and state()['svc_active'] == {'p1': []})
+    t('07:00: the window closes: resync, nothing active, TikTok\'s names cleared', len(privacy_calls()) == n0 + 3 and
+      state()['svc_active'] == {'p1': []} and privacy_calls()[-1] == 'sync apply svc:tiktok')
     tick(local(2026, 12, 10, 7, 1), config_xml(profile(strict=0, bedtime=0)))
     t('services taken away: policy goes (resync)', len(privacy_calls()) == n0 + 4 and state()['strict'] == {})
     (pf / 'privacy-calls').write_text('sync apply\n')

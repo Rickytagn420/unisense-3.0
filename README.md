@@ -183,6 +183,7 @@ UniSense survives OPNsense firmware updates: it checks itself after every update
 - **Ad and tracker blocking for every device**, like Pi-hole or AdGuard, built into the firewall: one switch, three levels (Light, Balanced, Strict) on the hagezi lists that ship with OPNsense, plus scams, pop-ups, gambling, social networks, adult content and DNS-over-HTTPS / VPN services
 - **Gaming-safe** by default: logins, stores, matchmaking, anti-cheat and voice for PlayStation, Xbox, Steam, Battle.net, Ubisoft, Activision, EA, Epic, Riot and Discord are never blocked
 - **Blocked services**: one switch blocks a whole app (TikTok, Instagram, YouTube, Netflix, Roblox and more) and **Safe Search** for Google, Bing, DuckDuckGo and YouTube
+- **List health**: each list's size, the domains only it has, how much it overlaps the others, when it was last downloaded, and how long the last rebuild took. An extra that adds almost nothing, and a list whose download is failing, are pointed out. A daily job (04:17) keeps the lists fresh.
 - **DNS per device** in the Network Map's device panel: lookups in the last 24 hours and how many were blocked, with a link to that device's query log
 - A dashboard: queries and share blocked, the last 24 hours, top blocked domains, top domains, busiest devices, and a searchable query log with **Allow / Block** on every line
 - **Already run AdGuard Home?** Connect it instead: the same dashboard, allow / block and its filtering switch

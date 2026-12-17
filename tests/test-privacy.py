@@ -302,6 +302,59 @@ def run(work, url):
         os.environ['UNISENSE_PYTHON'] = sys.executable
         importlib.reload(P)
 
+    print('List health (lists.py, a real DuckDB)')
+    if duckdb is None:
+        t('list health (skipped: no duckdb here)', not os.environ.get('CI'))
+    else:
+        import hashlib
+        cache = work / 'bl_cache'
+        cache.mkdir()
+        base = ['d%d.example%d.com' % (i, i % 50) for i in range(40000)]
+        spec = {'hgz003': ('https://x/pro.txt', base[:30000], 'wild'), 'oisd1': ('https://x/big', base[5000:33000], 'plain'),
+                'sb': ('https://x/hosts', base[29000:40000], 'hosts'), 'el': ('https://x/el', base[:100], 'plain')}
+        conf = '[blocklist_a]\ndescription=UniSense Privacy\ncache_ttl=72000\n'
+        for code, (lurl, doms, fmt) in spec.items():
+            conf += 'blocklists.%s=%s\n' % (code, lurl)
+            with open(cache / hashlib.md5(lurl.encode()).hexdigest(), 'w') as f:
+                f.write('# a comment\n! adblock syntax\n')
+                for i, d in enumerate(doms):
+                    f.write(('*.' + d if fmt == 'wild' else '0.0.0.0\t%s  # note' % d if fmt == 'hosts' else
+                             d.upper() if i % 97 == 0 else d) + '\n')
+                f.write('0.0.0.0 0.0.0.0\nlocalhost\n||bad.example^\n')
+        conf += 'blocklists.custom1=https://x/missing\n[blocklist_b]\ndescription=My own policy\nblocklists.ag=https://x/ag\n'
+        (work / 'bl.conf').write_text(conf)
+        old = cache / hashlib.md5(b'https://x/el').hexdigest()
+        os.utime(old, (time.time() - 4 * 86400, time.time() - 4 * 86400))
+        os.environ.update(UNISENSE_BL_CONF=str(work / 'bl.conf'), UNISENSE_BL_CACHE=str(cache), UNISENSE_DNSBL=str(work / 'no-dnsbl.json'),
+                          UNISENSE_LISTS=str(work / 'lists.json'), UNISENSE_PYTHON=sys.executable)
+        importlib.reload(P)
+        r = call('lists')
+        L = {x['code']: x for x in r.get('lists', [])}
+        t('UniSense\'s lists only (not your own policy\'s)', sorted(L) == ['custom1', 'el', 'hgz003', 'oisd1', 'sb'], sorted(L))
+        t('domains per list (wildcards, hosts files, upper case, junk lines handled)', L['hgz003']['domains'] == 30000 and
+          L['oisd1']['domains'] == 28000 and L['sb']['domains'] == 11000 and L['el']['domains'] == 100, {k: v.get('domains') for k, v in L.items()})
+        t('own domains: what no other list has', L['hgz003']['unique'] == 4900 and L['oisd1']['unique'] == 0 and L['sb']['unique'] == 7000,
+          {k: v.get('unique') for k, v in L.items()})
+        t('overlap with each other list', L['oisd1']['shared'] == {'hgz003': 25000, 'sb': 4000} and L['el']['shared'] == {'hgz003': 100},
+          L['oisd1'].get('shared'))
+        t('totals: all lists vs distinct names, and names on more than one list', r['total'] == 69100 and r['distinct'] == 40000 and
+          r['multi'] == 28100, (r.get('total'), r.get('distinct'), r.get('multi')))
+        t('a copy past its refresh time, nothing rebuilt since: waiting (not an alarm); never downloaded: missing',
+          L['el']['state'] == 'old' and L['custom1']['state'] == 'missing' and L['hgz003']['state'] == 'ok', L['el'].get('state'))
+        (work / 'dnsbl.json').write_text('{}')
+        os.environ['UNISENSE_DNSBL'] = str(work / 'dnsbl.json')
+        t('a rebuild since left that copy as it was: the download is failing', {x['code']: x for x in call('lists')['lists']}['el']['state'] == 'stale')
+        t('which policies use it', L['hgz003']['policies'] == ['UniSense Privacy'])
+        took = r.get('took')
+        r2 = call('lists')
+        t('cached until a list changes (%.2f s the first time)' % took, r2.get('took') == took and r2.get('at') == r.get('at'))
+        (cache / hashlib.md5(b'https://x/hosts').hexdigest()).write_text('0.0.0.0 only.example.org\n')
+        r3 = call('lists')
+        t('a list changed: checked again', {x['code']: x for x in r3['lists']}['sb']['domains'] == 1 and r3['at'] >= r['at'])
+        t('force checks again anyway', call('lists', 'force').get('ok'))
+        os.environ['UNISENSE_PYTHON'] = sys.executable
+        importlib.reload(P)
+
     print('off')
     cfgp.write_text(config('off'))
     t('nothing to show', call('summary') == {'ok': False, 'provider': 'off'})

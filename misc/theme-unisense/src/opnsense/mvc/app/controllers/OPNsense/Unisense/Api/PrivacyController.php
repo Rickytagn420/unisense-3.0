@@ -87,6 +87,42 @@ class PrivacyController extends ApiControllerBase
         ];
     }
 
+    /**
+     * the health of the lists UniSense's policies use, with their names as Unbound shows them;
+     * ?force=1 checks again even when no list changed
+     */
+    public function listsAction()
+    {
+        return $this->listHealth($this->request->get('force') === '1');
+    }
+
+    protected function listHealth($force)
+    {
+        $res = $this->runJson('unisense privacy lists', [$force ? 'force' : 'cached'], 290);
+        $names = [];
+        foreach ((new \OPNsense\Unbound\Unbound())->dnsbl->blocklist->iterateItems() as $n) {
+            foreach ($n->type->getNodeData() as $code => $o) {
+                $names[$code] = is_array($o) ? (string)($o['value'] ?? $code) : (string)$o;
+            }
+            break;
+        }
+        /* where a list comes from: the level (UniSense's choice), an extra switch, or a profile's stricter set */
+        $pv = new Privacy();
+        $level = Privacy::LEVELS[(string)$pv->level] ?? [];
+        $extras = self::csv($pv->extras);
+        foreach ($res['lists'] ?? [] as $i => $l) {
+            $res['lists'][$i]['name'] = $names[$l['code']] ?? (strpos($l['code'], 'custom') === 0 ? $l['url'] : $l['code']);
+            $from = in_array($l['code'], $level) ? 'level' : 'other';
+            foreach (Privacy::EXTRAS as $x => $codes) {
+                if ($from === 'other' && in_array($l['code'], $codes)) {
+                    $from = in_array($x, $extras) ? 'extra:' . $x : 'profile';
+                }
+            }
+            $res['lists'][$i]['from'] = $from;
+        }
+        return $res;
+    }
+
     /** DNS lookups per device address over the last 24 hours (the Network Map's device panel) */
     public function clientsAction()
     {

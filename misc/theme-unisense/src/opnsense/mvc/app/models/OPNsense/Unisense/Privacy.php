@@ -502,7 +502,14 @@ class Privacy extends BaseModel
             if (isset($on['stats'])) {
                 $b->configdRun('unbound restart');
             }
+            /* timed: the List health card shows how long Unbound takes to load the lists */
+            $t0 = microtime(true);
             $b->configdRun('unbound dnsbl', false, 600);
+            $dir = getenv('UNISENSE_PRIVACY_DIR') ?: '/var/db/unisense/privacy';
+            @mkdir($dir, 0755, true);
+            @file_put_contents($dir . '/reload.json', json_encode(['at' => time(),
+                'seconds' => round(microtime(true) - $t0, 1),
+                'bytes' => (int)@filesize('/var/unbound/data/dnsbl.json')]));
         }
         if (isset($on['filter']) || isset($on['nat'])) {
             $b->configdRun('filter reload');
@@ -514,7 +521,7 @@ class Privacy extends BaseModel
             $b->configdRun('unisense blockpage restart');
         }
         /* answers Unbound already cached skip the blocklist until they expire: clear them */
-        $ctl = '/usr/local/sbin/unbound-control -c /var/unbound/unbound.conf';
+        $ctl = (getenv('UNISENSE_UNBOUND_CONTROL') ?: '/usr/local/sbin/unbound-control') . ' -c /var/unbound/unbound.conf';
         if (isset($on['flushall'])) {
             exec($ctl . ' flush_zone . 2>&1');
             exec($ctl . ' flush_bogus 2>&1');

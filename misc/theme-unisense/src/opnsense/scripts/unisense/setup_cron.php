@@ -54,6 +54,7 @@ const JOBS = [
     'unisense shield update' => ['UniSense: refresh the Shield threat lists (every 15 minutes)', '*/15', '*'],
     'unisense profiles tick' => ['UniSense: device profiles, new devices and notifications (every minute)', '*', '*'],
     'unisense internet sample' => ['UniSense: record Internet health (every minute)', '*', '*'],
+    'unisense privacy refresh' => ['UniSense: refresh the Privacy blocklists (daily)', '17', '4'],
 ];
 
 function find_jobs($mdl)

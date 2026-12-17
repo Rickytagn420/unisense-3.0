@@ -10,6 +10,7 @@
     privacy.py protection <on|off>  AdGuard Home: switch filtering
     privacy.py gaming               AdGuard Home: add the gaming-safe allow rules
     privacy.py clients              DNS lookups per device, last 24 hours (cached 5 minutes)
+    privacy.py lists [force]        the blocklists' health: size, own domains, overlap, last download
     privacy.py sync DROP SAFE       AdGuard Home: blocked services (DROP: ids switched off, or -)
                                     and Safe Search (on, off or keep)
 
@@ -39,6 +40,7 @@ UNBOUND_XML = os.environ.get('UNISENSE_UNBOUND_MODEL',
                              '/usr/local/opnsense/mvc/app/models/OPNsense/Unbound/Unbound.xml')
 PYTHON = os.environ.get('UNISENSE_PYTHON', '/usr/local/bin/python3')
 DNSCLIENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dnsclients.py')
+LISTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lists.py')
 CLIENTS_CACHE = os.environ.get('UNISENSE_DNS_CLIENTS', '/var/db/unisense/privacy/clients.json')
 PROFILES_STATE = os.environ.get('UNISENSE_PROFILES_STATE', '/var/db/unisense/profiles/state.json')
 CLIENTS_TTL = 300                  # per-device counts: at most one database query every 5 minutes
@@ -295,6 +297,16 @@ def agh_summary(cfg):
     }
 
 
+def list_health(force=False):
+    """the blocklists' health (lists.py, cached until a list changes)"""
+    try:
+        r = subprocess.run([PYTHON, LISTS] + (['--force'] if force else []), capture_output=True, text=True, timeout=280)
+        d = json.loads(r.stdout or 'null')
+    except (OSError, subprocess.SubprocessError, ValueError):
+        d = None
+    return d if isinstance(d, dict) else {'ok': False, 'error': 'could not check the lists'}
+
+
 def unbound_clients():
     try:
         r = subprocess.run([PYTHON, DNSCLIENTS], capture_output=True, text=True, timeout=120)
@@ -472,6 +484,8 @@ def main(argv):
             if prov == 'unbound':
                 return out(unbound_why(argv[2] if len(argv) > 2 else '', argv[3] if len(argv) > 3 else ''))
             return out({'ok': True, 'list': ''})
+        if cmd == 'lists':
+            return out(list_health(len(argv) > 2 and argv[2] == 'force'))
         if cmd == 'clients':
             return out(clients(cfg))
         if cmd == 'test':
