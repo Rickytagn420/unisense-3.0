@@ -311,7 +311,16 @@
                         '<button type="button" class="btn btn-default btn-xs" data-upr-unblock="' + esc(m) + '"><i class="fa fa-lock-open"></i> Allow</button></div>';
                 }).join('') + '</div>';
         }
+        /* a refresh must not close a Pause menu the user has open */
+        var open = root.querySelector('.upr-prof .usr-menu:not([hidden])');
+        var openId = open && open.closest('[data-upr-prof]') ? open.closest('[data-upr-prof]').getAttribute('data-upr-prof') : '';
         root.innerHTML = html;
+        if (openId) {
+            var again = root.querySelector('[data-upr-prof="' + openId + '"] .usr-menu');
+            if (again) {
+                again.hidden = false;
+            }
+        }
     }
 
     function msg(text, cls, which) {

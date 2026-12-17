@@ -1441,6 +1441,8 @@ def main():
         check('Quarantined devices' in txt and 'Let back on' in txt, 'quarantined device listed with a way back')
         pg.click('.upr-prof [data-upr-menu]'); pg.wait_for_timeout(200)
         check(pg.locator('.upr-prof [data-upr-pause]').count() == 3, 'Pause offers 1 hour, until tomorrow, until I resume')
+        pg.evaluate("window.UniSense && window.UniSense.profilesShow && window.UniSense.profilesShow()"); pg.wait_for_timeout(1200)
+        check(pg.locator('.upr-prof [data-upr-pause="1h"]').is_visible(), 'a refresh in the background keeps the open Pause menu open')
         pg.click('.upr-prof [data-upr-pause="1h"]'); pg.wait_for_timeout(900)
         check('Paused until' in pg.inner_text('.upr-prof') and pg.locator('.upr-prof [data-upr-pause="resume"]').count() == 1, 'paused for an hour; Resume offered')
         pg.click('.upr-prof [data-upr-pause="resume"]'); pg.wait_for_timeout(900)
