@@ -38,8 +38,9 @@ def t(name, cond, detail=''):
 
 
 DEVICES = [
-    {'mac': 'aa:bb:cc:11:22:01', 'ip': '192.168.1.20', 'name': 'Hallway AP', 'model': 'U6-Pro',
-     'version': '6.6.77', 'uptime': 86400, 'locating': False,
+    {'_id': '65a1b2c3d4e5f60123456001', 'mac': 'aa:bb:cc:11:22:01', 'ip': '192.168.1.20', 'name': 'Hallway AP', 'model': 'U6-Pro',
+     'version': '6.6.77', 'uptime': 86400, 'locating': False, 'led_override': 'default',
+     'radio_table': [{'radio': 'na', 'channel': 36, 'ht': 80, 'tx_power_mode': 'auto'}],
      'radio_table_stats': [{'radio': 'na', 'channel': 36, 'cu_total': 14}],
      'type': 'uap', 'state': 1, 'num_sta': 2, 'vap_table': [{'essid': 'HomeWiFi'}, {'essid': 'IoT'}]},
 ]
@@ -49,8 +50,17 @@ CLIENTS = [
      'channel': 36, 'signal': -55, 'tx_rate': 866000, 'rx_rate': 780000, 'satisfaction': 99, 'last_seen': 1765936800},
 ]
 KNOWN = [
-    {'mac': '99:88:77:66:55:44', 'last_ip': '192.168.1.99', 'name': 'Old Kindle', 'oui': 'Amazon',
+    {'_id': '65a1b2c3d4e5f60123456002', 'mac': '99:88:77:66:55:44', 'last_ip': '192.168.1.99', 'name': 'Old Kindle', 'oui': 'Amazon',
      'is_wired': False, 'last_uplink_mac': 'aa:bb:cc:11:22:01', 'last_seen': 1765000000},
+]
+WLANS = [
+    {'_id': '65a1b2c3d4e5f60123456003', 'name': 'IoT', 'enabled': True, 'security': 'wpapsk',
+     'wpa_mode': 'wpa2', 'wpa3_support': False, 'pmf_mode': 'optional', 'hide_ssid': False,
+     'vlan_enabled': True, 'vlan': '20'},
+]
+SETTINGS = [
+    {'_id': '65a1b2c3d4e5f60123456004', 'key': 'mgmt', 'led_enabled': True, 'auto_upgrade': False},
+    {'_id': '65a1b2c3d4e5f60123456005', 'key': 'connectivity', 'enabled': True},
 ]
 
 
@@ -107,6 +117,14 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                 return
             self.send_json(404, {'error': 'not found'})
 
+        def do_PUT(self):
+            ln = int(self.headers.get('Content-Length') or 0)
+            body = json.loads(self.rfile.read(ln) or b'{}')
+            if '/rest/' in self.path:
+                self.send_json(200, {'meta': {'rc': 'ok'}, 'data': [body]})
+                return
+            self.send_json(404, {'error': 'not found'})
+
         def do_GET(self):
             key_hdr = self.headers.get('X-API-KEY', '')
             cookie = self.headers.get('Cookie', '')
@@ -155,6 +173,12 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                     if self.path.endswith('/rest/user'):
                         self.send_json(200, {'meta': {'rc': 'ok'}, 'data': KNOWN})
                         return
+                    if self.path.endswith('/rest/wlanconf'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': WLANS})
+                        return
+                    if self.path.endswith('/rest/setting'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': SETTINGS})
+                        return
                 self.send_json(404, {'error': 'not found'})
             else:
                 if self.path == '/status':
@@ -174,6 +198,12 @@ def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
                         return
                     if self.path.endswith('/rest/user'):
                         self.send_json(200, {'meta': {'rc': 'ok'}, 'data': KNOWN})
+                        return
+                    if self.path.endswith('/rest/wlanconf'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': WLANS})
+                        return
+                    if self.path.endswith('/rest/setting'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': SETTINGS})
                         return
                 self.send_json(404, {'error': 'not found'})
 
@@ -229,6 +259,18 @@ if has_openssl:
       all(r.get('meta', {}).get('rc') == 'ok' for r in (act_loc, act_kick, act_blk, act_unblk)))
     evs = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg).fetch_events(uos_cfg)
     t('fetch_events returns UniFi roam/status events', evs and evs[0]['key'] == 'EVT_WU_Roam', evs)
+    uc = unifi.UniFiClient({'url': uos_url, 'flavor': 'unifi-os'}, uos_cfg)
+    mg = uc.fetch_manage(uos_cfg)
+    t('fetch_manage returns SSIDs, AP radios and site settings',
+      mg['wlans'][0]['name'] == 'IoT' and mg['devices'][0]['radios'][0]['channel'] == '36' and mg['site_settings']['mesh_enabled'] is True, mg)
+    r_wlan = uc.apply_command(uos_cfg, {'op': 'wlan_save', 'id': '65a1b2c3d4e5f60123456003', 'name': 'IoT-New', 'enabled': True, 'vlan_enabled': True, 'vlan': '20'})
+    r_ap = uc.apply_command(uos_cfg, {'op': 'device_save', 'mac': 'aa:bb:cc:11:22:01', 'name': 'Hallway AP 2', 'led_override': 'off', 'radios': [{'radio': 'na', 'channel': '44', 'ht': '80', 'tx_power_mode': 'medium'}]})
+    r_cli = uc.apply_command(uos_cfg, {'op': 'client_save', 'mac': '99:88:77:66:55:44', 'name': 'Kids Kindle'})
+    r_site = uc.apply_command(uos_cfg, {'op': 'site_save', 'led_enabled': False, 'auto_upgrade': True, 'mesh_enabled': False})
+    r_sync = uc.apply_command(uos_cfg, {'op': 'sync_names', 'names': {'aa:bb:cc:11:22:01': 'Main AP', '99:88:77:66:55:44': 'Reader'}})
+    t('apply_command edits WLANs, AP radios, clients, site settings and syncs names',
+      r_wlan['meta']['rc'] == 'ok' and r_ap['meta']['rc'] == 'ok' and r_cli['meta']['rc'] == 'ok' and
+      r_site['mgmt']['meta']['rc'] == 'ok' and r_sync['updated'] == 2)
 
     # Roaming history tracking across polls
     hdevs1 = {

@@ -1604,3 +1604,115 @@
   font-variant-numeric: tabular-nums;
 }
 .usn-event-msg { color: var(--usn-text); }
+.usn-umanage-btn[hidden],
+.usn-onboard[hidden],
+.usn-ssid-bar[hidden] { display: none; }
+.usn-onboard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--usn-accent);
+  border-radius: var(--usn-radius);
+  background: var(--usn-accent-soft);
+  color: var(--usn-text);
+  font-size: 13px;
+}
+.usn-onboard-acts { display: flex; align-items: center; gap: 8px; }
+.usn-ssid-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.usn-ssid-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border: 1px solid var(--usn-line);
+  border-radius: var(--usn-radius-sm);
+  background: var(--usn-surface);
+  color: var(--usn-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.usn-ssid-card:hover { border-color: var(--usn-accent); }
+.usn-ssid-card.is-active {
+  border-color: var(--usn-accent);
+  background: var(--usn-accent-soft);
+}
+.usn-ssid-card-meta { color: var(--usn-text-3); font-variant-numeric: tabular-nums; }
+.usn-p-urename {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  margin-top: 4px;
+}
+.usn-p-urename input { flex: 1 1 auto; min-width: 0; }
+.usn-modal-card.is-wide { width: min(760px, 95vw); }
+.usn-mtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 18px 0;
+  border-bottom: 1px solid var(--usn-line);
+  background: var(--usn-surface-2);
+}
+.usn-mtab {
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--usn-text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.usn-mtab.is-active {
+  color: var(--usn-accent-strong);
+  border-bottom-color: var(--usn-accent);
+}
+.usn-mcard-item {
+  border: 1px solid var(--usn-line);
+  border-radius: var(--usn-radius-sm);
+  padding: 12px;
+  margin-bottom: 10px;
+  background: var(--usn-surface);
+}
+.usn-mcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.usn-radio-row {
+  display: grid;
+  grid-template-columns: 90px 1fr 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--usn-line-2);
+  font-size: 12px;
+}
+.usn-rf-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--usn-radius-sm);
+  border: 1px solid var(--usn-line);
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+.usn-rf-item.is-warn { background: var(--usn-warn-soft); border-color: var(--usn-warn); }
+.usn-rf-item.is-crit { background: var(--usn-crit-soft); border-color: var(--usn-crit); }
+@media (max-width: 640px) {
+  .usn-radio-row { grid-template-columns: 1fr 1fr; }
+}

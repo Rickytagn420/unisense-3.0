@@ -34,11 +34,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 CONFIG_XML = os.environ.get('UNISENSE_CONFIG_XML', '/conf/config.xml')
-DB_DIR = os.environ.get('UNISENSE_DB', '/var/db/unisense')
+DB_DIR = os.environ.get('UNISENSE_DB') or os.environ.get('UNISENSE_DB_DIR') or '/var/db/unisense'
 DISCOVERY_CACHE = os.path.join(DB_DIR, 'unifi_discovery.json')
 SESSION_CACHE = os.path.join(DB_DIR, 'unifi_session.json')
 DATA_CACHE = os.path.join(DB_DIR, 'unifi_data.json')
 HISTORY_CACHE = os.path.join(DB_DIR, 'unifi_history.json')
+CMD_STAGE = os.path.join(DB_DIR, 'unifi_cmd.json')
 
 DISCOVERY_PORTS = (11443, 1443, 443, 8443)
 DISCOVERY_TTL = 3600
@@ -99,6 +100,7 @@ def settings():
         'api_key': text('api_key', ''),
         'verify_tls': text('verify_tls', '0') == '1',
         'block_wifi': text('block_wifi', '0') == '1',
+        'ap_alerts': text('ap_alerts', '1') != '0',
     }
     if os.environ.get('UNISENSE_UNIFI_ENABLED') in ('0', '1'):
         cfg['enabled'] = os.environ['UNISENSE_UNIFI_ENABLED'] == '1'
@@ -510,6 +512,48 @@ class UniFiClient:
             raise RuntimeError(f'HTTP {st}: {str(msg or raw)[:120]}')
         return parse_json(raw) or {}
 
+    def _put_json(self, path, payload, headers=None, use_opener=True):
+        hdrs = dict(headers or {})
+        if self.csrf:
+            hdrs.setdefault('X-CSRF-Token', self.csrf)
+        st, hdr_out, raw = http_raw(
+            f'{self.base}{path}', method='PUT', headers=hdrs, body=payload,
+            timeout=8, verify_tls=self.verify_tls, opener=self.opener if use_opener else None,
+        )
+        for k, v in hdr_out.items():
+            if k.lower() in ('x-csrf-token', 'x-updated-csrf-token') and v:
+                self.csrf = v
+        if st in (401, 403):
+            raise PermissionError(f'HTTP {st}')
+        if st == 404:
+            raise FileNotFoundError(f'HTTP 404: {path}')
+        if st >= 400:
+            parsed = parse_json(raw)
+            msg = (parsed.get('meta') or {}).get('msg') if isinstance(parsed, dict) else raw
+            raise RuntimeError(f'HTTP {st}: {str(msg or raw)[:120]}')
+        return parse_json(raw) or {}
+
+    def _api_call(self, cfg, method, path, payload=None):
+        mode = (cfg.get('auth_mode') or 'auto').lower()
+        has_key = bool(cfg.get('api_key'))
+        has_local = bool(cfg.get('username') and cfg.get('password'))
+        fn = self._get_json if method == 'GET' else (self._put_json if method == 'PUT' else self._post_json)
+        if mode in ('auto', 'api_key') and has_key:
+            hdrs = {'X-API-KEY': cfg['api_key']}
+            try:
+                return fn(path, hdrs, use_opener=False) if method == 'GET' else fn(path, payload, headers=hdrs, use_opener=False)
+            except (PermissionError, FileNotFoundError):
+                if mode == 'api_key' or not has_local:
+                    raise
+        if mode in ('auto', 'local') and has_local:
+            self._ensure_local_session(cfg['username'], cfg['password'])
+            try:
+                return fn(path) if method == 'GET' else fn(path, payload)
+            except PermissionError:
+                self._login(cfg['username'], cfg['password'])
+                return fn(path) if method == 'GET' else fn(path, payload)
+        raise ValueError('Configure an API key or a local UniFi username and password')
+
     def _ensure_local_session(self, username, password):
         if not self._load_cookies(username):
             self._login(username, password)
@@ -608,6 +652,209 @@ class UniFiClient:
                 'ssid': str(ev.get('ssid') or ''),
             })
         return events
+
+    def fetch_manage(self, cfg):
+        wlans_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/wlanconf').get('data') or []
+        devs_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+        try:
+            settings_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/setting').get('data') or []
+        except Exception:
+            settings_raw = []
+        wlans = []
+        for w in wlans_raw:
+            if not isinstance(w, dict) or not w.get('_id'):
+                continue
+            wlans.append({
+                'id': str(w['_id']),
+                'name': str(w.get('name') or ''),
+                'enabled': bool(w.get('enabled', True)),
+                'security': str(w.get('security') or 'wpapsk'),
+                'wpa_mode': str(w.get('wpa_mode') or 'wpa2'),
+                'wpa3_support': bool(w.get('wpa3_support')),
+                'pmf_mode': str(w.get('pmf_mode') or 'disabled'),
+                'hide_ssid': bool(w.get('hide_ssid')),
+                'vlan_enabled': bool(w.get('vlan_enabled')),
+                'vlan': int(w.get('vlan') or 0) if w.get('vlan') else None,
+                'is_guest': bool(w.get('is_guest')),
+                'has_passphrase': bool(w.get('x_passphrase')),
+            })
+        aps = []
+        for d in devs_raw:
+            if not isinstance(d, dict) or not d.get('_id'):
+                continue
+            kind = _infra_kind(d.get('type')) or 'ap'
+            if kind not in ('ap', 'switch'):
+                continue
+            rt_stats = {str((r or {}).get('radio') or ''): r for r in (d.get('radio_table_stats') or []) if isinstance(r, dict)}
+            radios = []
+            for r in d.get('radio_table') or []:
+                if not isinstance(r, dict):
+                    continue
+                rk = str(r.get('radio') or '')
+                st = rt_stats.get(rk, {})
+                radios.append({
+                    'radio': rk,
+                    'band': _radio_band(rk),
+                    'channel': str(r.get('channel') if r.get('channel') is not None else 'auto'),
+                    'ht': str(r.get('ht') or '20'),
+                    'tx_power_mode': str(r.get('tx_power_mode') or 'auto'),
+                    'cur_channel': st.get('channel'),
+                    'cu_total': st.get('cu_total'),
+                    'tx_power': st.get('tx_power'),
+                })
+            aps.append({
+                'id': str(d['_id']),
+                'mac': norm_mac(d.get('mac')),
+                'name': str(d.get('name') or d.get('model') or ''),
+                'model': str(d.get('model') or ''),
+                'kind': kind,
+                'online': int(d.get('state') or 0) == 1,
+                'led_override': str(d.get('led_override') or 'default'),
+                'radios': radios,
+            })
+        site_cfg = {'led_enabled': None, 'auto_upgrade': None, 'mesh_enabled': None}
+        for s in settings_raw:
+            if not isinstance(s, dict):
+                continue
+            key = s.get('key')
+            if key == 'mgmt':
+                site_cfg['led_enabled'] = bool(s.get('led_enabled', True))
+                site_cfg['auto_upgrade'] = bool(s.get('auto_upgrade', False))
+            elif key == 'connectivity':
+                site_cfg['mesh_enabled'] = bool(s.get('enabled', False))
+        return {'wlans': wlans, 'devices': aps, 'site_settings': site_cfg}
+
+    def apply_command(self, cfg, cmd):
+        op = cmd.get('op')
+        if op == 'wlan_save':
+            wid = str(cmd.get('id') or '').strip()
+            if not re.match(r'^[0-9a-f]{16,32}$', wid, re.I):
+                raise ValueError('Invalid WLAN ID')
+            wlans = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/wlanconf').get('data') or []
+            cur = next((w for w in wlans if str(w.get('_id')) == wid), None)
+            if not cur:
+                raise ValueError('WLAN not found')
+            body = {}
+            if 'name' in cmd:
+                nm = str(cmd['name']).strip()
+                if not nm or len(nm) > 32:
+                    raise ValueError('SSID name must be 1 to 32 characters')
+                body['name'] = nm
+            if 'enabled' in cmd:
+                body['enabled'] = bool(cmd['enabled'])
+            if 'hide_ssid' in cmd:
+                body['hide_ssid'] = bool(cmd['hide_ssid'])
+            if 'vlan_enabled' in cmd:
+                body['vlan_enabled'] = bool(cmd['vlan_enabled'])
+            if cmd.get('vlan_enabled') and cmd.get('vlan'):
+                v = int(cmd['vlan'])
+                if v < 2 or v > 4094:
+                    raise ValueError('VLAN ID must be between 2 and 4094')
+                body['vlan'] = str(v)
+            if cmd.get('passphrase'):
+                pw = str(cmd['passphrase'])
+                if len(pw) < 8 or len(pw) > 63:
+                    raise ValueError('Wi-Fi passphrase must be 8 to 63 characters')
+                body['x_passphrase'] = pw
+            if 'pmf_mode' in cmd and cmd['pmf_mode'] in ('disabled', 'optional', 'required'):
+                body['pmf_mode'] = cmd['pmf_mode']
+            if 'wpa3_support' in cmd:
+                body['wpa3_support'] = bool(cmd['wpa3_support'])
+            return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/wlanconf/{wid}', body)
+
+        if op == 'device_save':
+            mac = norm_mac(cmd.get('mac'))
+            if not mac:
+                raise ValueError('Invalid device MAC')
+            devs = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+            cur = next((d for d in devs if norm_mac(d.get('mac')) == mac), None)
+            if not cur or not cur.get('_id'):
+                raise ValueError('UniFi device not found')
+            did = str(cur['_id'])
+            body = {}
+            if 'name' in cmd:
+                nm = str(cmd['name']).strip()
+                if not nm or len(nm) > 64:
+                    raise ValueError('Device name must be 1 to 64 characters')
+                body['name'] = nm
+            if cmd.get('led_override') in ('default', 'on', 'off'):
+                body['led_override'] = cmd['led_override']
+            if isinstance(cmd.get('radios'), list) and isinstance(cur.get('radio_table'), list):
+                by_radio = {str(r.get('radio')): r for r in cmd['radios'] if isinstance(r, dict) and r.get('radio')}
+                new_rt = []
+                for rt in cur['radio_table']:
+                    rk = str((rt or {}).get('radio') or '')
+                    upd = dict(rt)
+                    if rk in by_radio:
+                        patch = by_radio[rk]
+                        if 'channel' in patch:
+                            ch = str(patch['channel']).strip().lower()
+                            upd['channel'] = 'auto' if ch in ('', 'auto') else int(ch)
+                        if str(patch.get('ht') or '') in ('20', '40', '80', '160'):
+                            upd['ht'] = int(patch['ht'])
+                        if patch.get('tx_power_mode') in ('auto', 'low', 'medium', 'high'):
+                            upd['tx_power_mode'] = patch['tx_power_mode']
+                    new_rt.append(upd)
+                body['radio_table'] = new_rt
+            return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/device/{did}', body)
+
+        if op == 'client_save':
+            mac = norm_mac(cmd.get('mac'))
+            if not mac:
+                raise ValueError('Invalid client MAC')
+            users = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/user').get('data') or []
+            cur = next((u for u in users if norm_mac(u.get('mac')) == mac), None)
+            if not cur or not cur.get('_id'):
+                raise ValueError('Client not found in UniFi known users')
+            uid = str(cur['_id'])
+            body = {}
+            if 'name' in cmd:
+                body['name'] = str(cmd['name']).strip()[:64]
+            if 'note' in cmd:
+                body['note'] = str(cmd['note']).strip()[:256]
+            return self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/user/{uid}', body)
+
+        if op == 'site_save':
+            res = {}
+            settings_raw = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/setting').get('data') or []
+            by_key = {s.get('key'): s for s in settings_raw if isinstance(s, dict)}
+            if 'led_enabled' in cmd or 'auto_upgrade' in cmd:
+                mgmt = by_key.get('mgmt')
+                if mgmt and mgmt.get('_id'):
+                    p = {}
+                    if 'led_enabled' in cmd:
+                        p['led_enabled'] = bool(cmd['led_enabled'])
+                    if 'auto_upgrade' in cmd:
+                        p['auto_upgrade'] = bool(cmd['auto_upgrade'])
+                    res['mgmt'] = self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/setting/mgmt/{mgmt["_id"]}', p)
+            if 'mesh_enabled' in cmd:
+                conn = by_key.get('connectivity')
+                if conn and conn.get('_id'):
+                    res['connectivity'] = self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/setting/connectivity/{conn["_id"]}',
+                                                         {'enabled': bool(cmd['mesh_enabled'])})
+            return res
+
+        if op == 'sync_names':
+            names = cmd.get('names') if isinstance(cmd.get('names'), dict) else {}
+            users = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/rest/user').get('data') or []
+            devs = self._api_call(cfg, 'GET', f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+            by_user = {norm_mac(u.get('mac')): u for u in users if norm_mac(u.get('mac')) and u.get('_id')}
+            by_dev = {norm_mac(d.get('mac')): d for d in devs if norm_mac(d.get('mac')) and d.get('_id')}
+            updated = 0
+            for raw_m, nm in names.items():
+                m = norm_mac(raw_m)
+                nm = str(nm or '').strip()[:64]
+                if not m or not nm:
+                    continue
+                if m in by_dev and by_dev[m].get('name') != nm:
+                    self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/device/{by_dev[m]["_id"]}', {'name': nm})
+                    updated += 1
+                elif m in by_user and by_user[m].get('name') != nm:
+                    self._api_call(cfg, 'PUT', f'{self.prefix}/api/s/{self.site}/rest/user/{by_user[m]["_id"]}', {'name': nm})
+                    updated += 1
+            return {'updated': updated}
+
+        raise ValueError(f'Unsupported UniFi command: {op}')
 
     def fetch_classic_with_local(self, username, password):
         if not self._load_cookies(username):
@@ -718,7 +965,14 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             band = _radio_band(r.get('radio'))
             ch = r.get('channel')
             if band or ch:
-                radios.append({'band': band, 'channel': ch, 'cu': r.get('cu_total')})
+                radios.append({
+                    'radio': str(r.get('radio') or ''),
+                    'band': band,
+                    'channel': ch,
+                    'ht': r.get('ht'),
+                    'tx_power': r.get('tx_power'),
+                    'cu': r.get('cu_total'),
+                })
         name = str(d.get('name') or '').strip()
         model = str(d.get('model') or '').strip()
         out_devs[mac] = {
@@ -769,6 +1023,7 @@ def normalize_classic(raw_devices, raw_clients, raw_known):
             'signal': c.get('signal'),
             'tx_rate': int(c.get('tx_rate') or 0),
             'rx_rate': int(c.get('rx_rate') or 0),
+            'tx_retries': int(c.get('tx_retries') or 0),
             'satisfaction': c.get('satisfaction'),
             'sw_port': c.get('sw_port'),
             'last_seen': int(c.get('last_seen') or 0),
@@ -1052,6 +1307,42 @@ def cmd_events():
         return out({'ok': False, 'events': [], 'error': str(e)[:200]})
 
 
+def cmd_manage():
+    cfg = settings()
+    if not cfg['enabled']:
+        return out({'ok': False, 'error': 'UniFi integration is not enabled'})
+    try:
+        ctrl = resolve_controller(cfg)
+        data = UniFiClient(ctrl, cfg).fetch_manage(cfg)
+        return out({'ok': True, **data})
+    except Exception as e:
+        return out({'ok': False, 'error': str(e)[:220]})
+
+
+def cmd_cmd():
+    cfg = settings()
+    if not cfg['enabled']:
+        return out({'ok': False, 'error': 'UniFi integration is not enabled'})
+    payload = read_json(CMD_STAGE)
+    try:
+        os.remove(CMD_STAGE)
+    except OSError:
+        pass
+    if not payload or not payload.get('op'):
+        return out({'ok': False, 'error': 'No staged UniFi command found'})
+    try:
+        ctrl = resolve_controller(cfg)
+        res = UniFiClient(ctrl, cfg).apply_command(cfg, payload)
+        # invalidate data cache so next refresh sees updated names/settings
+        try:
+            os.remove(DATA_CACHE)
+        except OSError:
+            pass
+        return out({'ok': True, 'op': payload['op'], 'result': res})
+    except Exception as e:
+        return out({'ok': False, 'error': str(e)[:220]})
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'sync'
     if cmd == 'sync':
@@ -1064,6 +1355,10 @@ def main():
         return cmd_sites()
     if cmd == 'events':
         return cmd_events()
+    if cmd == 'manage':
+        return cmd_manage()
+    if cmd == 'cmd':
+        return cmd_cmd()
     if cmd == 'action' and len(sys.argv) >= 4:
         return cmd_action(sys.argv[2], sys.argv[3])
     return out({'ok': False, 'error': f'unknown command: {cmd}'})

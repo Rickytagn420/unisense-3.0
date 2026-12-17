@@ -1511,9 +1511,23 @@ def main():
             }
         }
         uacts = []
+        ucmds = []
         pg.route('**/api/unisense/networkmap/unifi', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(unifi_mock)))
         pg.route('**/api/unisense/networkmap/unifi_events', lambda r: r.fulfill(status=200, content_type='application/json',
                  body=json.dumps({'ok': True, 'events': [{'time': now_s * 1000, 'key': 'EVT_WU_Roam', 'msg': 'Shelly Plug roamed to Hallway U6-Pro'}]})))
+        pg.route('**/api/unisense/networkmap/unifi_manage', lambda r: r.fulfill(status=200, content_type='application/json',
+                 body=json.dumps({
+                     'ok': True,
+                     'wlans': [{'id': 'w1', 'name': 'IoT', 'enabled': True, 'hide_ssid': False, 'vlan_enabled': True, 'vlan': 20, 'wpa3_support': False, 'pmf_mode': 'optional'}],
+                     'devices': [{'id': 'd1', 'mac': 'b4:fb:e4:12:34:56', 'name': 'Hallway U6-Pro', 'model': 'U6-Pro', 'led_override': 'default',
+                                  'radio_table': [{'radio': 'na', 'band': '5G', 'channel': '36', 'ht': '80', 'tx_power_mode': 'auto'}],
+                                  'radio_table_stats': [{'radio': 'na', 'channel': 36, 'cu_total': 76}]}],
+                     'site_settings': {'led_enabled': True, 'auto_upgrade': False, 'mesh_enabled': True}
+                 })))
+        def on_ucmd(r):
+            ucmds.append(json.loads(r.post_data or '{}'))
+            r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'result': {'updated': 1}}))
+        pg.route('**/api/unisense/networkmap/unifi_cmd', on_ucmd)
         def on_uact(r):
             uacts.append(json.loads(r.post_data or '{}'))
             r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True}))
@@ -1521,6 +1535,17 @@ def main():
         pg.goto(f'{base}/networkmap.html'); pg.wait_for_selector('.usn-ap-art', timeout=15000); pg.wait_for_timeout(400)
         check(pg.locator('.usn-ap-art.is-on').count() == 1 and pg.locator('button[data-ssid="IoT"]').count() == 1,
               'UniFi: AP saucer SVG and SSID filter pill render')
+        check(not pg.locator('[data-usn="ssid-bar"]').is_hidden() and 'IoT' in pg.inner_text('[data-usn="ssid-bar"]'),
+              'UniFi: per-SSID speed and 24h usage strip renders')
+        pg.click('[data-usn="umanage"]'); pg.wait_for_timeout(300)
+        check('Save SSID' in pg.inner_text('[data-usn="unifi-modal"]'), 'UniFi: Manage UniFi SSID editor renders')
+        pg.click('[data-usn-wlan-save="w1"]'); pg.wait_for_timeout(200)
+        check(any(c.get('op') == 'wlan_save' for c in ucmds), f'UniFi: Save SSID dispatches wlan_save {ucmds}')
+        pg.click('[data-usn-umtab="aps"]'); pg.wait_for_timeout(150)
+        check('Hallway U6-Pro' in pg.inner_text('[data-usn="unifi-modal"]'), 'UniFi: AP radio settings tab renders')
+        pg.click('[data-usn-umtab="rf"]'); pg.wait_for_timeout(150)
+        check('high airtime utilization' in pg.inner_text('[data-usn="unifi-modal"]'), 'UniFi: RF Advisor flags high airtime utilization')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
         pg.click('button[data-ssid="IoT"]'); pg.wait_for_timeout(200)
         check(pg.locator('.usn-tile[data-mac="24:62:ab:00:00:01"]').count() == 1 and pg.locator('.usn-tile[data-mac="7c:2e:0d:de:ad:01"]').count() == 0,
               'UniFi: SSID pill filters map to matching SSID')

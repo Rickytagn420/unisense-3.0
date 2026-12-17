@@ -89,6 +89,7 @@ class NetworkmapController extends ApiMutableModelControllerBase
             'api_key' => (string)$u->api_key !== '',
             'verify_tls' => (string)$u->verify_tls === '1',
             'block_wifi' => (string)$u->block_wifi === '1',
+            'ap_alerts' => (string)$u->ap_alerts !== '0',
         ];
     }
 
@@ -108,6 +109,9 @@ class NetworkmapController extends ApiMutableModelControllerBase
             }
             if (array_key_exists('block_wifi', $input)) {
                 $set['block_wifi'] = !empty($input['block_wifi']) && $input['block_wifi'] !== '0' && $input['block_wifi'] !== 'false' ? '1' : '0';
+            }
+            if (array_key_exists('ap_alerts', $input)) {
+                $set['ap_alerts'] = !empty($input['ap_alerts']) && $input['ap_alerts'] !== '0' && $input['ap_alerts'] !== 'false' ? '1' : '0';
             }
             foreach (['url', 'site', 'auth_mode', 'username'] as $f) {
                 if (array_key_exists($f, $input)) {
@@ -238,6 +242,57 @@ class NetworkmapController extends ApiMutableModelControllerBase
     {
         $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unifievents', false, 20)), true);
         return is_array($out) ? $out : ['ok' => false, 'events' => []];
+    }
+
+    /**
+     * Editable UniFi SSIDs, AP radios/LEDs and site settings
+     */
+    public function unifiManageAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unifimanage', false, 20)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
+    }
+
+    /**
+     * Apply UniFi configuration change (SSID, AP, client alias, site settings, name sync)
+     */
+    public function unifiCmdAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['ok' => false, 'error' => 'POST required'];
+        }
+        $body = json_decode($this->request->getRawBody(), true);
+        if (!is_array($body)) {
+            return ['ok' => false, 'error' => 'Invalid JSON body'];
+        }
+        $op = strtolower(trim((string)($body['op'] ?? '')));
+        $allowed = ['wlan_save', 'device_save', 'client_save', 'site_save', 'sync_names'];
+        if (!in_array($op, $allowed, true)) {
+            return ['ok' => false, 'error' => 'Unsupported operation'];
+        }
+        if ($op === 'sync_names' && !empty($body['from_opnsense'])) {
+            $names = [];
+            foreach ($this->getModel()->devices->device->iterateItems() as $d) {
+                $mac = strtolower(trim((string)$d->mac));
+                $name = trim((string)$d->name);
+                if ($mac !== '' && $name !== '') {
+                    $names[$mac] = $name;
+                }
+            }
+            $body['names'] = $names;
+        }
+        $dir = getenv('UNISENSE_DB') ?: '/var/db/unisense';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0750, true);
+        }
+        $stage = $dir . '/unifi_cmd.json';
+        if (@file_put_contents($stage, json_encode($body)) === false) {
+            return ['ok' => false, 'error' => 'Cannot stage command'];
+        }
+        @chmod($stage, 0600);
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unificmd', false, 25)), true);
+        @unlink($stage);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
     }
 
     public function getDeviceAction($uuid = null)

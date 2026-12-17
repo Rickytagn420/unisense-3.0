@@ -353,8 +353,47 @@ TITLES = {
     'alerts': 'A device tried to reach a known-bad address',
     'requests': 'New unblock request',
     'devices': 'New device on your network',
+    'ap_offline': 'UniFi access point offline',
+    'ap_online': 'UniFi access point back online',
     'test': 'UniSense test message',
 }
+
+
+def collect_unifi_alerts(st, ts):
+    try:
+        import unifi
+        ucfg = unifi.settings()
+    except Exception:
+        return
+    if not ucfg.get('enabled') or not ucfg.get('ap_alerts', True):
+        return
+    cache = unifi.read_json(unifi.DATA_CACHE)
+    if not isinstance(cache, dict) or (ts - int(cache.get('ts') or 0)) >= 55:
+        try:
+            cache = unifi.fetch_topology(ucfg)
+            if cache.get('ok'):
+                unifi.write_json(unifi.DATA_CACHE, cache)
+        except Exception:
+            return
+    if not isinstance(cache, dict) or not cache.get('ok'):
+        return
+    prev = st.setdefault('unifi_aps', {})
+    down_lines, up_lines = [], []
+    for mac, dev in (cache.get('devices') or {}).items():
+        if not isinstance(dev, dict) or dev.get('kind') != 'ap':
+            continue
+        online = bool(dev.get('online'))
+        name = dev.get('name') or dev.get('model') or mac
+        was = prev.get(mac)
+        if was is True and not online:
+            down_lines.append('{} ({}) went offline'.format(name, mac))
+        elif was is False and online:
+            up_lines.append('{} ({}) is back online'.format(name, mac))
+        prev[mac] = online
+    if down_lines:
+        queue(st, 'ap_offline', down_lines)
+    if up_lines:
+        queue(st, 'ap_online', up_lines)
 
 
 def send_ntfy(cfg, title, body):
@@ -520,6 +559,7 @@ def tick(cfg=None, ts=None):
         resync = strict != old and ts - st.get('strict_failed', 0) >= RETRY and \
             (renamed or ts - st.get('strict_at', 0) >= SETTLE)
         collect_events(st, cfg, new_macs, seen, ts)
+        collect_unifi_alerts(st, ts)
         save_state(st)
     flush_queue(cfg, ts)
     if resync:

@@ -474,6 +474,33 @@ def run(work):
     s = json.loads(buf.getvalue())
     t('status: profiles, devices with names, channels', s['ok'] and s['profiles'][0]['state'] == 'on' and
       s['devices'][KID]['name'] == 'Kid tablet' and s['channels'] == ['email', 'ntfy'], s)
+
+    print('unifi ap offline/online alerts')
+    import unifi
+    importlib.reload(unifi)
+    Ntfy.got.clear()
+    unifi_cfg_xml = config_xml(profile(bedtime=0), extra=notify).replace(
+        '<networkmap>', '<networkmap><unifi><enabled>1</enabled><ap_alerts>1</ap_alerts></unifi>')
+    unifi.write_json(unifi.DATA_CACHE, {
+        'ok': True, 'ts': int(T2 + 12000),
+        'devices': {'aa:bb:cc:11:22:01': {'kind': 'ap', 'name': 'Hallway AP', 'online': True}},
+    })
+    tick(T2 + 12010, unifi_cfg_xml)
+    t('first AP observation sets baseline without false offline alert', Ntfy.got == [] and state().get('unifi_aps', {}).get('aa:bb:cc:11:22:01') is True)
+    unifi.write_json(unifi.DATA_CACHE, {
+        'ok': True, 'ts': int(T2 + 12070),
+        'devices': {'aa:bb:cc:11:22:01': {'kind': 'ap', 'name': 'Hallway AP', 'online': False}},
+    })
+    tick(T2 + 12080, unifi_cfg_xml)
+    t('AP transitioning online->offline sends ap_offline alert', len(Ntfy.got) == 1 and Ntfy.got[0]['title'] == P.TITLES['ap_offline'] and 'Hallway AP' in Ntfy.got[0]['body'], Ntfy.got)
+    Ntfy.got.clear()
+    unifi.write_json(unifi.DATA_CACHE, {
+        'ok': True, 'ts': int(T2 + 12130),
+        'devices': {'aa:bb:cc:11:22:01': {'kind': 'ap', 'name': 'Hallway AP', 'online': True}},
+    })
+    tick(T2 + 12140, unifi_cfg_xml)
+    t('AP transitioning offline->online sends ap_online alert', len(Ntfy.got) == 1 and Ntfy.got[0]['title'] == P.TITLES['ap_online'] and 'Hallway AP' in Ntfy.got[0]['body'], Ntfy.got)
+
     srv.shutdown()
     smtp.shutdown()
 

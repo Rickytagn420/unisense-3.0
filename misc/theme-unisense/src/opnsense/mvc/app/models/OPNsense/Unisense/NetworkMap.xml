@@ -46,6 +46,10 @@
                 <Required>Y</Required>
                 <Default>0</Default>
             </block_wifi>
+            <ap_alerts type="BooleanField">
+                <Required>Y</Required>
+                <Default>1</Default>
+            </ap_alerts>
         </unifi>
         <devices>
             <device type="ArrayField">
