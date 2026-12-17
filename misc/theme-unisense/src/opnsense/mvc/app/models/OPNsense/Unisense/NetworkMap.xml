@@ -1,8 +1,48 @@
 <model>
     <mount>//OPNsense/unisense/networkmap</mount>
-    <version>1.3.0</version>
-    <description>UniSense network map device labels (name, icon, connected through, link, port, cable colour)</description>
+    <version>1.4.0</version>
+    <description>UniSense network map device labels and UniFi OS integration</description>
     <items>
+        <unifi>
+            <enabled type="BooleanField">
+                <Required>Y</Required>
+                <Default>0</Default>
+            </enabled>
+            <url type="TextField">
+                <Mask>/^(|(https?:\/\/)?[a-z0-9.\-\[\]:]+(:[0-9]{1,5})?\/?)$/i</Mask>
+                <ValidationMessage>Use a UniFi controller URL or IP (or leave empty to auto-discover).</ValidationMessage>
+            </url>
+            <site type="TextField">
+                <Default>default</Default>
+                <Mask>/^[a-z0-9_-]{1,64}$/i</Mask>
+                <ValidationMessage>Use a valid UniFi site name (letters, numbers, - or _).</ValidationMessage>
+            </site>
+            <auth_mode type="OptionField">
+                <Required>Y</Required>
+                <Default>auto</Default>
+                <OptionValues>
+                    <auto>Auto (API key, then local account)</auto>
+                    <api_key>API key</api_key>
+                    <local>Local account</local>
+                </OptionValues>
+            </auth_mode>
+            <username type="TextField">
+                <Mask>/^[^\x00-\x1f\x7f&lt;&gt;]{0,64}$/u</Mask>
+                <ValidationMessage>Use up to 64 characters for the username.</ValidationMessage>
+            </username>
+            <password type="TextField">
+                <Mask>/^[^\x00-\x1f\x7f]{0,256}$/u</Mask>
+                <ValidationMessage>Password contains invalid control characters.</ValidationMessage>
+            </password>
+            <api_key type="TextField">
+                <Mask>/^[A-Za-z0-9_.\-=+\/]{0,256}$/</Mask>
+                <ValidationMessage>API key contains invalid characters.</ValidationMessage>
+            </api_key>
+            <verify_tls type="BooleanField">
+                <Required>Y</Required>
+                <Default>0</Default>
+            </verify_tls>
+        </unifi>
         <devices>
             <device type="ArrayField">
                 <mac type="MacAddressField">

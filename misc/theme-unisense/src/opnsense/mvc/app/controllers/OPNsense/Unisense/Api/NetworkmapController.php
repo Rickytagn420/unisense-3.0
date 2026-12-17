@@ -30,6 +30,7 @@ namespace OPNsense\Unisense\Api;
 
 use OPNsense\Base\ApiMutableModelControllerBase;
 use OPNsense\Core\Backend;
+use OPNsense\Core\Config;
 
 /**
  * Network map device labels: list, add, update and remove custom names, icons and
@@ -64,6 +65,123 @@ class NetworkmapController extends ApiMutableModelControllerBase
     {
         $out = json_decode(trim((new Backend())->configdRun('unisense networkmap usage')), true);
         return is_array($out) ? $out : ['ok' => false, 'devices' => []];
+    }
+
+    /**
+     * UniFi OS / UniFi Network topology and clients (cached briefly by configd)
+     */
+    public function unifiAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unifi', false, 30)), true);
+        return is_array($out) ? $out : ['ok' => false, 'enabled' => false, 'devices' => []];
+    }
+
+    private function readUnifiSettings($mdl)
+    {
+        $u = $mdl->unifi;
+        return [
+            'enabled' => (string)$u->enabled === '1',
+            'url' => (string)$u->url,
+            'site' => (string)$u->site ?: 'default',
+            'auth_mode' => (string)$u->auth_mode ?: 'auto',
+            'username' => (string)$u->username,
+            'password' => (string)$u->password !== '',
+            'api_key' => (string)$u->api_key !== '',
+            'verify_tls' => (string)$u->verify_tls === '1',
+        ];
+    }
+
+    private function saveUnifiInput($input)
+    {
+        $cnf = Config::getInstance();
+        $cnf->lock();
+        try {
+            $mdl = $this->getModel();
+            $u = $mdl->unifi;
+            $set = [];
+            if (array_key_exists('enabled', $input)) {
+                $set['enabled'] = !empty($input['enabled']) && $input['enabled'] !== '0' && $input['enabled'] !== 'false' ? '1' : '0';
+            }
+            if (array_key_exists('verify_tls', $input)) {
+                $set['verify_tls'] = !empty($input['verify_tls']) && $input['verify_tls'] !== '0' && $input['verify_tls'] !== 'false' ? '1' : '0';
+            }
+            foreach (['url', 'site', 'auth_mode', 'username'] as $f) {
+                if (array_key_exists($f, $input)) {
+                    $set[$f] = trim((string)$input[$f]);
+                }
+            }
+            if (isset($set['site']) && $set['site'] === '') {
+                $set['site'] = 'default';
+            }
+            foreach (['password', 'api_key'] as $sec) {
+                if (!empty($input['clear_' . $sec])) {
+                    $set[$sec] = '';
+                } elseif (array_key_exists($sec, $input) && is_string($input[$sec]) && $input[$sec] !== '') {
+                    $set[$sec] = $input[$sec];
+                }
+            }
+            $u->setNodes($set);
+            $validations = [];
+            foreach ($mdl->performValidation() as $msg) {
+                $validations['networkmap.' . $msg->getField()] = $msg->getMessage();
+            }
+            if (count($validations)) {
+                $cnf->unlock();
+                return ['result' => 'failed', 'validations' => $validations];
+            }
+            $mdl->serializeToConfig(false, true);
+            $cnf->save(['description' => 'UniSense Network Map: UniFi OS settings']);
+            $saved = $this->readUnifiSettings($mdl);
+            $cnf->unlock();
+            return ['result' => 'saved', 'unifi' => $saved];
+        } catch (\Throwable $e) {
+            $cnf->unlock();
+            return ['result' => 'failed', 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Get or update UniFi OS integration settings (secrets never returned)
+     */
+    public function unifiSettingsAction()
+    {
+        if ($this->request->isPost()) {
+            $body = json_decode($this->request->getRawBody(), true);
+            $input = is_array($body) && isset($body['unifi']) && is_array($body['unifi']) ? $body['unifi'] : (is_array($body) ? $body : $this->request->getPost());
+            if (!is_array($input)) {
+                return ['result' => 'failed', 'error' => 'Invalid payload'];
+            }
+            return $this->saveUnifiInput($input);
+        }
+        return ['unifi' => $this->readUnifiSettings($this->getModel())];
+    }
+
+    /**
+     * Save (if posted) and test UniFi discovery / authentication / fetch
+     */
+    public function unifiTestAction()
+    {
+        if ($this->request->isPost()) {
+            $body = json_decode($this->request->getRawBody(), true);
+            $input = is_array($body) && isset($body['unifi']) && is_array($body['unifi']) ? $body['unifi'] : (is_array($body) ? $body : null);
+            if (is_array($input)) {
+                $res = $this->saveUnifiInput($input);
+                if (($res['result'] ?? '') !== 'saved') {
+                    return array_merge(['ok' => false], $res);
+                }
+            }
+        }
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unifitest', false, 30)), true);
+        return is_array($out) ? $out : ['ok' => false, 'error' => 'No response from configd'];
+    }
+
+    /**
+     * Scan LAN hosts for UniFi OS or legacy UniFi Network instances
+     */
+    public function unifiDiscoverAction()
+    {
+        $out = json_decode(trim((new Backend())->configdRun('unisense networkmap unifidiscover', false, 30)), true);
+        return is_array($out) ? $out : ['ok' => false, 'controllers' => []];
     }
 
     public function getDeviceAction($uuid = null)

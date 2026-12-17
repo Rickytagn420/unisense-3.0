@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""UniFi OS & legacy UniFi Network integration tests.
+
+    python3 tests/test-unifi.py
+"""
+import http.server
+import importlib.util
+import json
+import os
+import socketserver
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+TMP = tempfile.TemporaryDirectory()
+os.environ['UNISENSE_DB'] = TMP.name
+
+spec = importlib.util.spec_from_file_location('unifi', ROOT / 'misc/theme-unisense/src/opnsense/scripts/unisense/unifi.py')
+unifi = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(unifi)
+
+PASS = FAIL = 0
+
+
+def t(name, cond, detail=''):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print('  ok  ', name)
+    else:
+        FAIL += 1
+        print('  FAIL', name, detail)
+
+
+DEVICES = [
+    {'mac': 'aa:bb:cc:11:22:01', 'ip': '192.168.1.20', 'name': 'Hallway AP', 'model': 'U6-Pro',
+     'type': 'uap', 'state': 1, 'num_sta': 2, 'vap_table': [{'essid': 'HomeWiFi'}, {'essid': 'IoT'}]},
+]
+CLIENTS = [
+    {'mac': '11:22:33:44:55:01', 'ip': '192.168.20.45', 'name': 'Living Room TV', 'hostname': 'lgtv',
+     'oui': 'LG', 'is_wired': False, 'ap_mac': 'AA-BB-CC-11-22-01', 'essid': 'IoT', 'radio': 'na',
+     'channel': 36, 'signal': -55, 'last_seen': 1765936800},
+]
+KNOWN = [
+    {'mac': '99:88:77:66:55:44', 'last_ip': '192.168.1.99', 'name': 'Old Kindle', 'oui': 'Amazon',
+     'is_wired': False, 'last_uplink_mac': 'aa:bb:cc:11:22:01', 'last_seen': 1765000000},
+]
+
+
+def make_cert(cert_dir):
+    cert = Path(cert_dir) / 'cert.pem'
+    key = Path(cert_dir) / 'key.pem'
+    subprocess.run(
+        ['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+         '-keyout', str(key), '-out', str(cert), '-days', '1', '-subj', '/CN=127.0.0.1'],
+        check=True, capture_output=True,
+    )
+    return cert, key
+
+
+class ThreadingHTTPS(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+
+def start_mock(flavor, cert, key, api_key='secret-key', allow_classic_key=True):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def send_json(self, code, obj, extra_headers=None):
+            body = json.dumps(obj).encode('utf-8')
+            self.send_response(code)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            ln = int(self.headers.get('Content-Length') or 0)
+            body = json.loads(self.rfile.read(ln) or b'{}')
+            if flavor == 'unifi-os' and self.path == '/api/auth/login':
+                if body.get('username') == 'ai' and body.get('password') == 'pw':
+                    self.send_json(200, {'unique_id': '1'}, {'Set-Cookie': 'TOKEN=tok123; Path=/', 'X-CSRF-Token': 'csrf123'})
+                else:
+                    self.send_json(401, {'message': 'Invalid credentials'})
+                return
+            if flavor == 'unifi-legacy' and self.path == '/api/login':
+                if body.get('username') == 'ai' and body.get('password') == 'pw':
+                    self.send_json(200, {'meta': {'rc': 'ok'}, 'data': []}, {'Set-Cookie': 'unifises=leg123; Path=/'})
+                else:
+                    self.send_json(401, {'meta': {'rc': 'error', 'msg': 'api.err.Invalid'}})
+                return
+            self.send_json(404, {'error': 'not found'})
+
+        def do_GET(self):
+            key_hdr = self.headers.get('X-API-KEY', '')
+            cookie = self.headers.get('Cookie', '')
+            if flavor == 'unifi-os':
+                if self.path == '/api/system':
+                    self.send_json(200, {'name': 'UOS Server', 'hardware': {'shortname': 'UOSSERVER'}})
+                    return
+                if self.path == '/proxy/network/status':
+                    self.send_json(401, {'error': {'code': 401, 'message': 'Unauthorized'}})
+                    return
+                authed_local = 'TOKEN=tok123' in cookie
+                authed_key = (key_hdr == api_key)
+                if self.path.startswith('/proxy/network/integration/v1/'):
+                    if not authed_key:
+                        self.send_json(401, {'error': {'code': 401, 'message': 'Unauthorized'}})
+                        return
+                    if self.path == '/proxy/network/integration/v1/sites':
+                        self.send_json(200, {'data': [{'id': 'site-1', 'internalReference': 'default', 'name': 'Default'}]})
+                        return
+                    if self.path.startswith('/proxy/network/integration/v1/sites/site-1/devices'):
+                        self.send_json(200, {'data': [{'id': 'dev-1', 'macAddress': 'aa:bb:cc:11:22:01', 'ipAddress': '192.168.1.20',
+                                                       'name': 'Hallway AP', 'model': 'U6-Pro', 'state': 'ONLINE', 'features': ['accessPoint']}], 'totalCount': 1})
+                        return
+                    if self.path.startswith('/proxy/network/integration/v1/sites/site-1/clients'):
+                        self.send_json(200, {'data': [{'macAddress': '11:22:33:44:55:01', 'ipAddress': '192.168.20.45',
+                                                       'name': 'Living Room TV', 'type': 'WIRELESS', 'uplinkDeviceId': 'dev-1'}], 'totalCount': 1})
+                        return
+                if self.path.startswith('/proxy/network/api/s/default/'):
+                    if not (authed_local or (authed_key and allow_classic_key)):
+                        self.send_json(401, {'meta': {'rc': 'error', 'msg': 'api.err.LoginRequired'}})
+                        return
+                    if self.path.endswith('/stat/device'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': DEVICES})
+                        return
+                    if self.path.endswith('/stat/sta'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': CLIENTS})
+                        return
+                    if self.path.endswith('/rest/user'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': KNOWN})
+                        return
+                self.send_json(404, {'error': 'not found'})
+            else:
+                if self.path == '/status':
+                    self.send_json(200, {'meta': {'rc': 'ok', 'server_version': '7.5.187'}, 'data': []})
+                    return
+                authed_local = 'unifises=leg123' in cookie
+                authed_key = (key_hdr == api_key) and allow_classic_key
+                if self.path.startswith('/api/s/default/'):
+                    if not (authed_local or authed_key):
+                        self.send_json(401, {'meta': {'rc': 'error', 'msg': 'api.err.LoginRequired'}})
+                        return
+                    if self.path.endswith('/stat/device'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': DEVICES})
+                        return
+                    if self.path.endswith('/stat/sta'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': CLIENTS})
+                        return
+                    if self.path.endswith('/rest/user'):
+                        self.send_json(200, {'meta': {'rc': 'ok'}, 'data': KNOWN})
+                        return
+                self.send_json(404, {'error': 'not found'})
+
+    srv = ThreadingHTTPS(('127.0.0.1', 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+# Pure unit tests first (do not require openssl)
+norm = unifi.normalize_classic(DEVICES, CLIENTS, KNOWN)
+t('normalizes AP mac and kind', norm['aa:bb:cc:11:22:01']['kind'] == 'ap' and norm['aa:bb:cc:11:22:01']['ssids'] == ['HomeWiFi', 'IoT'])
+t('normalizes wireless client parent and link', norm['11:22:33:44:55:01']['parent'] == 'aa:bb:cc:11:22:01' and norm['11:22:33:44:55:01']['link'] == 'wifi')
+t('marks historical rest/user as known_only', norm['99:88:77:66:55:44']['known_only'] is True and norm['99:88:77:66:55:44']['online'] is False)
+
+# Live HTTPS mock tests (skip if openssl is not available, e.g. minimal Windows)
+try:
+    cert, key = make_cert(TMP.name)
+    has_openssl = True
+except Exception:
+    has_openssl = False
+
+if has_openssl:
+    uos = start_mock('unifi-os', cert, key, allow_classic_key=False)
+    leg = start_mock('unifi-legacy', cert, key)
+    uos_url = f'https://127.0.0.1:{uos.server_address[1]}'
+    leg_url = f'https://127.0.0.1:{leg.server_address[1]}'
+
+    d_uos = unifi.detect_controller(uos_url)
+    d_leg = unifi.detect_controller(leg_url)
+    t('detects UniFi OS flavor + hardware', d_uos and d_uos['flavor'] == 'unifi-os' and d_uos['name'] == 'UOS Server', d_uos)
+    t('detects legacy UniFi Network + version', d_leg and d_leg['flavor'] == 'unifi-legacy' and d_leg['version'] == '7.5.187', d_leg)
+
+    res_local = unifi.fetch_topology({'enabled': True, 'url': uos_url, 'site': 'default', 'auth_mode': 'local', 'username': 'ai', 'password': 'pw', 'api_key': '', 'verify_tls': False})
+    t('UniFi OS local login fetches AP + Wi-Fi client', res_local['controller']['auth'] == 'local' and res_local['devices']['11:22:33:44:55:01']['parent'] == 'aa:bb:cc:11:22:01', res_local)
+
+    res_key = unifi.fetch_topology({'enabled': True, 'url': uos_url, 'site': 'default', 'auth_mode': 'api_key', 'username': '', 'password': '', 'api_key': 'secret-key', 'verify_tls': False})
+    t('UniFi OS API key falls back to Integration API v1', res_key['controller']['auth'] == 'api_key' and res_key['devices']['11:22:33:44:55:01']['parent'] == 'aa:bb:cc:11:22:01', res_key)
+
+    res_leg = unifi.fetch_topology({'enabled': True, 'url': leg_url, 'site': 'default', 'auth_mode': 'auto', 'username': 'ai', 'password': 'pw', 'api_key': '', 'verify_tls': False})
+    t('Legacy controller auto-auth falls back to local login', res_leg['controller']['flavor'] == 'unifi-legacy' and res_leg['controller']['auth'] == 'local', res_leg)
+
+    uos.shutdown()
+    leg.shutdown()
+else:
+    print('  skip  openssl not found; skipping live HTTPS mock checks')
+
+TMP.cleanup()
+print(f'\n{PASS} passed, {FAIL} failed')
+sys.exit(1 if FAIL else 0)

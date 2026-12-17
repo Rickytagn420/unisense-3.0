@@ -1317,3 +1317,106 @@
 .usn-use-dl { color: var(--usn-accent); font-weight: 650; }
 .usn-use-ul { color: var(--usn-ok-text, var(--usn-ok)); font-weight: 650; }
 .usn-tile.is-offline .usn-use { background: transparent; }
+
+/* ----------------------------------------------------------- UniFi OS modal */
+.usn-unifi-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.usn-unifi-dot {
+  display: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--usn-text-3);
+}
+.usn-unifi-btn.is-ok .usn-unifi-dot {
+  display: inline-block;
+  background: var(--usn-ok);
+}
+.usn-unifi-btn.is-warn .usn-unifi-dot {
+  display: inline-block;
+  background: var(--usn-warn-text);
+}
+.usn-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(12, 16, 23, .55);
+}
+.usn-modal-backdrop[hidden] { display: none; }
+.usn-modal-card {
+  width: 100%;
+  max-width: 540px;
+  max-height: 90vh;
+  overflow: auto;
+  border: 1px solid var(--usn-line);
+  border-radius: var(--usn-radius);
+  background: var(--usn-surface);
+  color: var(--usn-text);
+  box-shadow: var(--usn-shadow);
+}
+.usn-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--usn-line-2);
+  color: var(--usn-heading);
+}
+.usn-modal-head .fa-wifi { color: var(--usn-accent); margin-right: 4px; }
+.usn-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+.usn-modal-body .form-group { margin: 0; }
+.usn-modal-body label { display: block; margin-bottom: 4px; font-size: 12.5px; font-weight: 600; color: var(--usn-text-2); }
+.usn-umodal-enable { display: flex !important; margin-bottom: 2px !important; color: var(--usn-heading) !important; }
+.usn-hint-inline { font-weight: 400; color: var(--usn-text-3); }
+.usn-url-row { display: flex; gap: 8px; align-items: center; }
+.usn-url-row .form-control { flex: 1 1 auto; }
+.usn-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.usn-found-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.usn-found-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--usn-line);
+  border-radius: var(--usn-radius-sm);
+  background: var(--usn-surface-2);
+  color: var(--usn-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.usn-found-item:hover { border-color: var(--usn-accent); background: var(--usn-accent-soft); }
+.usn-found-item span { color: var(--usn-text-2); }
+.usn-unifi-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--usn-radius-sm);
+  font-size: 12.5px;
+}
+.usn-unifi-banner.is-ok { background: var(--usn-ok-soft); color: var(--usn-ok-text); }
+.usn-unifi-banner.is-err { background: var(--usn-crit-soft); color: var(--usn-crit-text); }
+.usn-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--usn-line-2);
+}
+@media (max-width: 560px) {
+  .usn-grid-2 { grid-template-columns: 1fr; }
+}

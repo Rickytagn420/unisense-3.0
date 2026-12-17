@@ -1,0 +1,829 @@
+#!/usr/local/bin/python3
+"""
+    UniSense Network Map: UniFi OS & UniFi Network Controller integration
+    (configd: "unisense networkmap unifi|unifitest|unifidiscover")
+
+    Supports:
+      - Auto-discovery of UniFi controllers on the LAN (ARP + Ubiquiti UDP 10001)
+      - Automatic detection of controller flavor:
+          * "unifi-os": new UniFi OS Server (:11443, :1443) and UniFi OS consoles (:443)
+                        using /api/auth/login + /proxy/network/...
+          * "unifi-legacy": standalone / older UniFi Network Server (:8443)
+                        using /api/login + /api/s/{site}/...
+      - Both authentication modes:
+          * API Key (X-API-KEY: Classic API and Integration API v1)
+          * Local Account (username + password session cookies + CSRF token)
+
+    Copyright (c) 2026 Ox1d3x3 — BSD 2-Clause (see LICENSE)
+"""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import http.cookiejar
+import ipaddress
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+CONFIG_XML = os.environ.get('UNISENSE_CONFIG_XML', '/conf/config.xml')
+DB_DIR = os.environ.get('UNISENSE_DB', '/var/db/unisense')
+DISCOVERY_CACHE = os.path.join(DB_DIR, 'unifi_discovery.json')
+SESSION_CACHE = os.path.join(DB_DIR, 'unifi_session.json')
+DATA_CACHE = os.path.join(DB_DIR, 'unifi_data.json')
+
+DISCOVERY_PORTS = (11443, 1443, 443, 8443)
+DISCOVERY_TTL = 3600
+MAC_RE = re.compile(r'^[0-9a-f]{2}(:[0-9a-f]{2}){5}$')
+
+
+def norm_mac(val):
+    s = str(val or '').strip().lower().replace('-', ':')
+    if re.match(r'^[0-9a-f]{12}$', s):
+        s = ':'.join(s[i:i + 2] for i in range(0, 12, 2))
+    return s if MAC_RE.match(s) else ''
+
+
+def out(obj):
+    print(json.dumps(obj, separators=(',', ':')))
+    return 0
+
+
+def read_json(path):
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path, data, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.unifi.')
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        pass
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def settings():
+    try:
+        root = ET.parse(CONFIG_XML).getroot()
+    except (OSError, ET.ParseError):
+        root = None
+    node = root.find('OPNsense/unisense/networkmap/unifi') if root is not None else None
+
+    def text(name, default=''):
+        el = node.find(name) if node is not None else None
+        return (el.text or '').strip() if el is not None and el.text else default
+
+    cfg = {
+        'enabled': text('enabled', '0') == '1',
+        'url': text('url', ''),
+        'site': text('site', 'default') or 'default',
+        'auth_mode': text('auth_mode', 'auto') or 'auto',
+        'username': text('username', ''),
+        'password': text('password', ''),
+        'api_key': text('api_key', ''),
+        'verify_tls': text('verify_tls', '0') == '1',
+    }
+    if os.environ.get('UNISENSE_UNIFI_ENABLED') in ('0', '1'):
+        cfg['enabled'] = os.environ['UNISENSE_UNIFI_ENABLED'] == '1'
+    if 'UNISENSE_UNIFI_URL' in os.environ:
+        cfg['url'] = os.environ['UNISENSE_UNIFI_URL'].strip()
+    if 'UNISENSE_UNIFI_SITE' in os.environ:
+        cfg['site'] = os.environ['UNISENSE_UNIFI_SITE'].strip() or 'default'
+    if 'UNISENSE_UNIFI_AUTH' in os.environ:
+        cfg['auth_mode'] = os.environ['UNISENSE_UNIFI_AUTH'].strip() or 'auto'
+    if 'UNISENSE_UNIFI_USER' in os.environ:
+        cfg['username'] = os.environ['UNISENSE_UNIFI_USER'].strip()
+    if 'UNISENSE_UNIFI_PASS' in os.environ:
+        cfg['password'] = os.environ['UNISENSE_UNIFI_PASS']
+    if 'UNISENSE_UNIFI_KEY' in os.environ:
+        cfg['api_key'] = os.environ['UNISENSE_UNIFI_KEY'].strip()
+    if os.environ.get('UNISENSE_UNIFI_VERIFY_TLS') in ('0', '1'):
+        cfg['verify_tls'] = os.environ['UNISENSE_UNIFI_VERIFY_TLS'] == '1'
+    return cfg
+
+
+def ssl_context(verify_tls):
+    if verify_tls:
+        return ssl.create_default_context()
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def http_raw(url, method='GET', headers=None, body=None, timeout=5, verify_tls=False, opener=None):
+    hdrs = {'Accept': 'application/json', 'User-Agent': 'UniSense/1.0'}
+    if headers:
+        hdrs.update(headers)
+    data = None
+    if body is not None:
+        if isinstance(body, (dict, list)):
+            data = json.dumps(body).encode('utf-8')
+            hdrs.setdefault('Content-Type', 'application/json')
+        elif isinstance(body, str):
+            data = body.encode('utf-8')
+        else:
+            data = body
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    if opener is None:
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl_context(verify_tls)))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(8 * 1024 * 1024).decode('utf-8', errors='replace')
+            return resp.status, dict(resp.headers), raw
+    except urllib.error.HTTPError as e:
+        raw = e.read(1024 * 1024).decode('utf-8', errors='replace') if e.fp else ''
+        return e.code, dict(e.headers or {}), raw
+    except (urllib.error.URLError, OSError, ssl.SSLError, TimeoutError) as e:
+        raise ConnectionError(str(getattr(e, 'reason', '') or e)) from e
+
+
+def parse_json(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def parse_url_target(raw_url):
+    """Return (base_url_or_none, host_or_none, explicit_port_or_none)."""
+    s = (raw_url or '').strip().rstrip('/')
+    if not s:
+        return None, None, None
+    if '://' not in s:
+        s = 'https://' + s
+    p = urllib.parse.urlparse(s)
+    if not p.hostname:
+        return None, None, None
+    scheme = p.scheme or 'https'
+    port = p.port
+    host_fmt = f'[{p.hostname}]' if ':' in p.hostname else p.hostname
+    if port:
+        return f'{scheme}://{host_fmt}:{port}', p.hostname, port
+    return f'{scheme}://{host_fmt}', p.hostname, None
+
+
+def tcp_open(host, port, timeout=0.35):
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def detect_controller(base_url, verify_tls=False, timeout=2.0):
+    """
+    Fingerprint a controller URL to determine whether it is:
+      - unifi-os: new UniFi OS Server (:11443 / :1443) or UniFi OS hardware console (:443)
+      - unifi-legacy: standalone / older UniFi Network Application (:8443)
+    Returns controller metadata dict or None if not a UniFi controller.
+    """
+    base = base_url.rstrip('/')
+    info = {
+        'url': base,
+        'flavor': '',
+        'name': '',
+        'hardware': '',
+        'version': '',
+    }
+
+    # 1. Check /api/system (present on UniFi OS consoles and self-hosted UniFi OS Server)
+    try:
+        st, _hdrs, raw = http_raw(f'{base}/api/system', timeout=timeout, verify_tls=verify_tls)
+        data = parse_json(raw)
+        if st == 200 and isinstance(data, dict) and any(k in data for k in ('hardware', 'ucore', 'deviceState', 'name')):
+            hw = data.get('hardware')
+            info['flavor'] = 'unifi-os'
+            info['name'] = str(data.get('name') or '')
+            info['hardware'] = str(hw.get('shortname') or '') if isinstance(hw, dict) else ''
+            return info
+    except ConnectionError:
+        return None
+
+    # 2. Check /proxy/network/status or /proxy/network/integration/v1/info (UniFi OS Network proxy)
+    for path in ('/proxy/network/status', '/proxy/network/integration/v1/info', '/proxy/network/api/s/default/stat/health'):
+        try:
+            st, _hdrs, raw = http_raw(f'{base}{path}', timeout=timeout, verify_tls=verify_tls)
+            data = parse_json(raw)
+            if st in (200, 401, 403) and isinstance(data, dict):
+                info['flavor'] = 'unifi-os'
+                return info
+        except ConnectionError:
+            return None
+
+    # 3. Check /status (classic / legacy standalone UniFi Network Application)
+    try:
+        st, _hdrs, raw = http_raw(f'{base}/status', timeout=timeout, verify_tls=verify_tls)
+        data = parse_json(raw)
+        if st == 200 and isinstance(data, dict) and isinstance(data.get('meta'), dict) and data['meta'].get('rc') == 'ok':
+            info['flavor'] = 'unifi-legacy'
+            info['version'] = str(data['meta'].get('server_version') or '')
+            return info
+    except ConnectionError:
+        return None
+
+    # 4. Fallback check for legacy API or standalone integration endpoint
+    for path in ('/api/s/default/stat/health', '/integration/v1/info'):
+        try:
+            st, _hdrs, raw = http_raw(f'{base}{path}', timeout=timeout, verify_tls=verify_tls)
+            data = parse_json(raw)
+            if st in (200, 401, 403) and isinstance(data, dict):
+                info['flavor'] = 'unifi-legacy'
+                return info
+        except ConnectionError:
+            return None
+
+    return None
+
+
+def _is_lan_ipv4(ip_str):
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return ip.version == 4 and not ip.is_loopback and not ip.is_multicast and not ip.is_unspecified
+
+
+def _udp_ubnt_discover(timeout=0.6):
+    """Send Ubiquiti L2 discovery probe (UDP 10001) to catch UniFi OS appliances quickly."""
+    found = set()
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(timeout)
+        sock.sendto(b'\x01\x00\x00\x00', ('255.255.255.255', 10001))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            sock.settimeout(max(0.05, deadline - time.monotonic()))
+            try:
+                _data, addr = sock.recvfrom(2048)
+                if addr and _is_lan_ipv4(addr[0]):
+                    found.add(addr[0])
+            except socket.timeout:
+                break
+    except OSError:
+        pass
+    finally:
+        if sock is not None:
+            sock.close()
+    return found
+
+
+def candidate_hosts():
+    """Collect candidate IPv4 hosts from env override, ARP table, DHCP leases, and UDP 10001."""
+    env_hosts = os.environ.get('UNISENSE_UNIFI_DISCOVER_HOSTS', '').strip()
+    if env_hosts:
+        return [h.strip() for h in env_hosts.split(',') if h.strip()]
+
+    hosts = []
+    seen = set()
+
+    def add(ip_str):
+        if ip_str not in seen and _is_lan_ipv4(ip_str):
+            seen.add(ip_str)
+            hosts.append(ip_str)
+
+    for ip_str in _udp_ubnt_discover():
+        add(ip_str)
+
+    # FreeBSD/OPNsense ARP table: "? (192.168.1.50) at aa:bb:..."
+    try:
+        arp_out = subprocess.run(['/usr/sbin/arp', '-an'], capture_output=True, text=True, timeout=4).stdout
+        for m in re.finditer(r'\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+([0-9a-f:]+)', arp_out, re.I):
+            add(m.group(1))
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    # Kea CSV / Dnsmasq leases if present
+    for path in ('/var/db/kea/kea-leases4.csv', '/var/db/dnsmasq.leases'):
+        try:
+            with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    for m in re.finditer(r'\b(\d+\.\d+\.\d+\.\d+)\b', line):
+                        add(m.group(1))
+        except OSError:
+            pass
+
+    return hosts
+
+
+def discover_controllers(host=None, verify_tls=False):
+    """
+    Scan candidate hosts across DISCOVERY_PORTS and return detected UniFi controllers.
+    If host is specified, scans only that host across DISCOVERY_PORTS.
+    """
+    hosts = [host] if host else candidate_hosts()
+    if not hosts:
+        return []
+
+    open_targets = []
+    pairs = [(h, p) for h in hosts for p in DISCOVERY_PORTS]
+    with ThreadPoolExecutor(max_workers=min(32, max(1, len(pairs)))) as pool:
+        futs = {pool.submit(tcp_open, h, p, 0.35): (h, p) for h, p in pairs}
+        for fut in as_completed(futs):
+            h, p = futs[fut]
+            if fut.result():
+                fmt = f'[{h}]' if ':' in h else h
+                open_targets.append((h, p, f'https://{fmt}:{p}'))
+
+    if not open_targets:
+        return []
+
+    found = []
+    with ThreadPoolExecutor(max_workers=min(16, len(open_targets))) as pool:
+        futs = {pool.submit(detect_controller, u, verify_tls, 2.0): (h, p, u) for h, p, u in open_targets}
+        for fut in as_completed(futs):
+            h, p, _u = futs[fut]
+            res = fut.result()
+            if res:
+                res['host'] = h
+                res['port'] = p
+                found.append(res)
+
+    port_rank = {p: i for i, p in enumerate(DISCOVERY_PORTS)}
+    found.sort(key=lambda c: (0 if c['flavor'] == 'unifi-os' else 1, port_rank.get(c['port'], 99), c['host']))
+    return found
+
+
+def resolve_controller(cfg, force_discover=False):
+    """
+    Resolve the target controller metadata dict:
+      - Explicit URL with port -> detect flavor on that URL
+      - Host/URL without port -> detect across DISCOVERY_PORTS on that host
+      - Empty URL -> use cached discovery if alive, otherwise scan the LAN
+    """
+    base_url, host, explicit_port = parse_url_target(cfg.get('url', ''))
+    verify_tls = bool(cfg.get('verify_tls'))
+
+    if base_url and explicit_port:
+        info = detect_controller(base_url, verify_tls=verify_tls)
+        if not info:
+            raise ConnectionError(f'No UniFi controller responded at {base_url}')
+        info['discovered'] = False
+        return info
+
+    if host and not explicit_port:
+        hits = discover_controllers(host=host, verify_tls=verify_tls)
+        if not hits:
+            raise ConnectionError(f'No UniFi controller found on {host} (checked ports 11443, 1443, 443, 8443)')
+        hits[0]['discovered'] = True
+        return hits[0]
+
+    # Auto-discover across the LAN
+    if not force_discover:
+        cached = read_json(DISCOVERY_CACHE)
+        if cached.get('url') and time.time() - float(cached.get('ts') or 0) < DISCOVERY_TTL:
+            info = detect_controller(cached['url'], verify_tls=verify_tls, timeout=1.5)
+            if info:
+                info['discovered'] = True
+                return info
+
+    hits = discover_controllers(verify_tls=verify_tls)
+    if not hits:
+        raise ConnectionError('No UniFi OS or UniFi Network instance found on the network')
+    best = hits[0]
+    best['discovered'] = True
+    write_json(DISCOVERY_CACHE, {'url': best['url'], 'flavor': best['flavor'], 'ts': int(time.time())}, mode=0o644)
+    return best
+
+
+class UniFiClient:
+    """Talks to both UniFi OS and Legacy UniFi Network using API Key or Local Account."""
+
+    def __init__(self, ctrl, cfg):
+        self.base = ctrl['url'].rstrip('/')
+        self.flavor = ctrl['flavor']
+        self.site = cfg.get('site') or 'default'
+        self.verify_tls = bool(cfg.get('verify_tls'))
+        self.prefix = '/proxy/network' if self.flavor == 'unifi-os' else ''
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ssl_context(self.verify_tls)),
+            urllib.request.HTTPCookieProcessor(self.jar),
+        )
+        self.csrf = ''
+
+    def _load_cookies(self, username):
+        cache = read_json(SESSION_CACHE)
+        entry = cache.get(f'{self.base}|{username}')
+        if not isinstance(entry, dict):
+            return False
+        if time.time() - float(entry.get('ts') or 0) > 1800:
+            return False
+        self.csrf = str(entry.get('csrf') or '')
+        for c in entry.get('cookies') or []:
+            cookie = http.cookiejar.Cookie(
+                version=0, name=c['name'], value=c['value'], port=None, port_specified=False,
+                domain=c['domain'], domain_specified=bool(c['domain']), domain_initial_dot=c['domain'].startswith('.'),
+                path=c.get('path') or '/', path_specified=True, secure=bool(c.get('secure')),
+                expires=None, discard=True, comment=None, comment_url=None, rest={}, rfc2109=False,
+            )
+            self.jar.set_cookie(cookie)
+        return len(self.jar) > 0
+
+    def _save_cookies(self, username):
+        cache = read_json(SESSION_CACHE)
+        cookies = [
+            {'name': c.name, 'value': c.value, 'domain': c.domain, 'path': c.path, 'secure': c.secure}
+            for c in self.jar
+        ]
+        cache[f'{self.base}|{username}'] = {'ts': int(time.time()), 'csrf': self.csrf, 'cookies': cookies}
+        write_json(SESSION_CACHE, cache, mode=0o600)
+
+    def _login(self, username, password):
+        self.jar.clear()
+        self.csrf = ''
+        login_path = '/api/auth/login' if self.flavor == 'unifi-os' else '/api/login'
+        payload = {'username': username, 'password': password}
+        if self.flavor == 'unifi-os':
+            payload['rememberMe'] = False
+        st, hdrs, raw = http_raw(
+            f'{self.base}{login_path}', method='POST', body=payload,
+            timeout=6, verify_tls=self.verify_tls, opener=self.opener,
+        )
+        if st not in (200, 204):
+            msg = raw
+            parsed = parse_json(raw)
+            if isinstance(parsed, dict):
+                msg = parsed.get('message') or (parsed.get('meta') or {}).get('msg') or parsed.get('error') or raw
+            raise PermissionError(f'UniFi login failed ({st}): {str(msg)[:120]}')
+        for k, v in hdrs.items():
+            if k.lower() in ('x-csrf-token', 'x-updated-csrf-token') and v:
+                self.csrf = v
+        self._save_cookies(username)
+
+    def _get_json(self, path, headers=None, use_opener=True):
+        hdrs = dict(headers or {})
+        if self.csrf:
+            hdrs.setdefault('X-CSRF-Token', self.csrf)
+        st, _h, raw = http_raw(
+            f'{self.base}{path}', headers=hdrs, timeout=8, verify_tls=self.verify_tls,
+            opener=self.opener if use_opener else None,
+        )
+        if st in (401, 403):
+            raise PermissionError(f'HTTP {st}')
+        if st == 404:
+            raise FileNotFoundError(f'HTTP 404: {path}')
+        if st >= 400:
+            raise RuntimeError(f'HTTP {st}: {raw[:120]}')
+        data = parse_json(raw)
+        if data is None:
+            raise RuntimeError(f'Invalid JSON from {path}')
+        return data
+
+    def fetch_classic_with_local(self, username, password):
+        if not self._load_cookies(username):
+            self._login(username, password)
+        try:
+            devices = self._get_json(f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+        except PermissionError:
+            self._login(username, password)
+            devices = self._get_json(f'{self.prefix}/api/s/{self.site}/stat/device').get('data') or []
+        clients = self._get_json(f'{self.prefix}/api/s/{self.site}/stat/sta').get('data') or []
+        try:
+            known = self._get_json(f'{self.prefix}/api/s/{self.site}/rest/user').get('data') or []
+        except Exception:
+            known = []
+        return normalize_classic(devices, clients, known)
+
+    def fetch_with_api_key(self, api_key):
+        hdrs = {'X-API-KEY': api_key}
+        # First try Classic API (richer fields like signal, channel, essid, sw_port)
+        try:
+            devices = self._get_json(f'{self.prefix}/api/s/{self.site}/stat/device', headers=hdrs, use_opener=False).get('data') or []
+            clients = self._get_json(f'{self.prefix}/api/s/{self.site}/stat/sta', headers=hdrs, use_opener=False).get('data') or []
+            try:
+                known = self._get_json(f'{self.prefix}/api/s/{self.site}/rest/user', headers=hdrs, use_opener=False).get('data') or []
+            except Exception:
+                known = []
+            return normalize_classic(devices, clients, known)
+        except (PermissionError, FileNotFoundError):
+            pass
+
+        # Fallback: Official Integration API v1
+        sites_doc = self._get_json(f'{self.prefix}/integration/v1/sites', headers=hdrs, use_opener=False)
+        sites = sites_doc.get('data') or []
+        site_id = ''
+        for s in sites:
+            ref = str(s.get('internalReference') or '').lower()
+            sname = str(s.get('name') or '').lower()
+            if self.site.lower() in (ref, sname, str(s.get('id') or '').lower()):
+                site_id = str(s.get('id') or '')
+                break
+        if not site_id and sites:
+            site_id = str(sites[0].get('id') or '')
+        if not site_id:
+            raise RuntimeError(f'UniFi site "{self.site}" not found in Integration API')
+
+        devices = self._paginate_v1(f'{self.prefix}/integration/v1/sites/{site_id}/devices', hdrs)
+        clients = self._paginate_v1(f'{self.prefix}/integration/v1/sites/{site_id}/clients', hdrs)
+        return normalize_integration(devices, clients)
+
+    def _paginate_v1(self, path, hdrs):
+        items = []
+        offset = 0
+        limit = 200
+        for _ in range(25):
+            doc = self._get_json(f'{path}?offset={offset}&limit={limit}', headers=hdrs, use_opener=False)
+            batch = doc.get('data') or []
+            items.extend(batch)
+            total = doc.get('totalCount')
+            if len(batch) < limit or (isinstance(total, int) and len(items) >= total):
+                break
+            offset += limit
+        return items
+
+
+def _infra_kind(dtype):
+    t = str(dtype or '').lower()
+    if t in ('uap', 'ap') or 'uap' in t or 'accesspoint' in t:
+        return 'ap'
+    if t in ('usw', 'switch') or 'usw' in t or 'switch' in t:
+        return 'switch'
+    if t in ('ugw', 'udm', 'uxg', 'ucg', 'router', 'gateway'):
+        return 'router'
+    return ''
+
+
+def normalize_classic(raw_devices, raw_clients, raw_known):
+    """Normalize UniFi Classic API stat/device + stat/sta + rest/user into {mac: device}."""
+    out_devs = {}
+
+    for d in raw_devices or []:
+        mac = norm_mac(d.get('mac'))
+        if not mac:
+            continue
+        kind = _infra_kind(d.get('type')) or 'ap'
+        uplink = d.get('uplink') if isinstance(d.get('uplink'), dict) else {}
+        up_mac = norm_mac(uplink.get('uplink_mac'))
+        up_type = str(uplink.get('type') or '').lower()
+        ssids = []
+        for vap in d.get('vap_table') or []:
+            essid = str((vap or {}).get('essid') or '').strip()
+            if essid and essid not in ssids:
+                ssids.append(essid)
+        name = str(d.get('name') or '').strip()
+        model = str(d.get('model') or '').strip()
+        out_devs[mac] = {
+            'mac': mac,
+            'ip': str(d.get('ip') or ''),
+            'name': name or model,
+            'hostname': model,
+            'vendor': 'Ubiquiti',
+            'model': model,
+            'kind': kind,
+            'online': int(d.get('state') or 0) == 1,
+            'parent': up_mac if up_mac and up_mac != mac else '',
+            'link': 'wifi' if up_type == 'wireless' else 'cable',
+            'ssids': ssids,
+            'clients': int(d.get('num_sta') or 0),
+            'known_only': False,
+        }
+
+    for c in raw_clients or []:
+        mac = norm_mac(c.get('mac'))
+        if not mac or mac in out_devs:
+            continue
+        wired = bool(c.get('is_wired'))
+        ap_mac = norm_mac(c.get('ap_mac'))
+        sw_mac = norm_mac(c.get('sw_mac'))
+        parent = sw_mac if wired and sw_mac else (ap_mac if not wired and ap_mac else (sw_mac or ap_mac))
+        name = str(c.get('name') or '').strip()
+        hostname = str(c.get('hostname') or '').strip()
+        out_devs[mac] = {
+            'mac': mac,
+            'ip': str(c.get('ip') or ''),
+            'name': name,
+            'hostname': hostname,
+            'vendor': str(c.get('oui') or ''),
+            'kind': 'client',
+            'online': True,
+            'parent': parent if parent != mac else '',
+            'link': 'cable' if wired else 'wifi',
+            'essid': str(c.get('essid') or ''),
+            'radio': str(c.get('radio') or ''),
+            'channel': c.get('channel'),
+            'signal': c.get('signal'),
+            'sw_port': c.get('sw_port'),
+            'last_seen': int(c.get('last_seen') or 0),
+            'known_only': False,
+        }
+
+    for u in raw_known or []:
+        mac = norm_mac(u.get('mac'))
+        if not mac or mac in out_devs:
+            continue
+        wired = bool(u.get('is_wired'))
+        ap_mac = norm_mac(u.get('last_uplink_mac') or u.get('ap_mac'))
+        sw_mac = norm_mac(u.get('sw_mac'))
+        parent = sw_mac if wired and sw_mac else (ap_mac or sw_mac)
+        name = str(u.get('name') or '').strip()
+        hostname = str(u.get('hostname') or '').strip()
+        out_devs[mac] = {
+            'mac': mac,
+            'ip': str(u.get('last_ip') or u.get('ip') or ''),
+            'name': name,
+            'hostname': hostname,
+            'vendor': str(u.get('oui') or ''),
+            'kind': 'client',
+            'online': False,
+            'parent': parent if parent != mac else '',
+            'link': 'cable' if wired else ('wifi' if parent else ''),
+            'essid': str(u.get('essid') or ''),
+            'last_seen': int(u.get('last_seen') or 0),
+            'known_only': True,
+        }
+
+    return out_devs
+
+
+def normalize_integration(raw_devices, raw_clients):
+    """Normalize UniFi Integration API v1 devices + clients into {mac: device}."""
+    out_devs = {}
+    id_to_mac = {}
+
+    for d in raw_devices or []:
+        mac = norm_mac(d.get('macAddress'))
+        did = str(d.get('id') or '')
+        if mac and did:
+            id_to_mac[did] = mac
+
+    for d in raw_devices or []:
+        mac = norm_mac(d.get('macAddress'))
+        if not mac:
+            continue
+        feats = [str(f).lower() for f in (d.get('features') or [])]
+        kind = 'ap' if 'accesspoint' in feats else ('switch' if 'switching' in feats else (_infra_kind(d.get('model')) or 'ap'))
+        up_id = str(d.get('uplinkDeviceId') or '')
+        up_mac = id_to_mac.get(up_id, '')
+        model = str(d.get('model') or '').strip()
+        name = str(d.get('name') or '').strip()
+        out_devs[mac] = {
+            'mac': mac,
+            'ip': str(d.get('ipAddress') or ''),
+            'name': name or model,
+            'hostname': model,
+            'vendor': 'Ubiquiti',
+            'model': model,
+            'kind': kind,
+            'online': str(d.get('state') or '').upper() == 'ONLINE',
+            'parent': up_mac if up_mac != mac else '',
+            'link': 'cable',
+            'ssids': [],
+            'clients': 0,
+            'known_only': False,
+        }
+
+    for c in raw_clients or []:
+        mac = norm_mac(c.get('macAddress'))
+        if not mac or mac in out_devs:
+            continue
+        ctype = str(c.get('type') or '').upper()
+        wired = ctype == 'WIRED'
+        up_mac = id_to_mac.get(str(c.get('uplinkDeviceId') or ''), '')
+        if up_mac and up_mac in out_devs:
+            out_devs[up_mac]['clients'] += 1
+        out_devs[mac] = {
+            'mac': mac,
+            'ip': str(c.get('ipAddress') or ''),
+            'name': str(c.get('name') or '').strip(),
+            'hostname': '',
+            'vendor': '',
+            'kind': 'client',
+            'online': True,
+            'parent': up_mac if up_mac != mac else '',
+            'link': 'cable' if wired else ('wifi' if ctype == 'WIRELESS' else ''),
+            'essid': '',
+            'known_only': False,
+        }
+
+    return out_devs
+
+
+def fetch_topology(cfg, force_discover=False):
+    ctrl = resolve_controller(cfg, force_discover=force_discover)
+    client = UniFiClient(ctrl, cfg)
+    mode = (cfg.get('auth_mode') or 'auto').lower()
+    has_key = bool(cfg.get('api_key'))
+    has_local = bool(cfg.get('username') and cfg.get('password'))
+
+    if mode == 'api_key' and not has_key:
+        raise ValueError('API key authentication selected, but no API key is configured')
+    if mode == 'local' and not has_local:
+        raise ValueError('Local account authentication selected, but username/password are not configured')
+    if not has_key and not has_local:
+        raise ValueError('Configure an API key or a local UniFi username and password')
+
+    devs = None
+    auth_used = ''
+    errors = []
+
+    if mode in ('auto', 'api_key') and has_key:
+        try:
+            devs = client.fetch_with_api_key(cfg['api_key'])
+            auth_used = 'api_key'
+        except Exception as e:
+            errors.append(f'API key: {e}')
+            if mode == 'api_key':
+                raise
+
+    if devs is None and mode in ('auto', 'local') and has_local:
+        try:
+            devs = client.fetch_classic_with_local(cfg['username'], cfg['password'])
+            auth_used = 'local'
+        except Exception as e:
+            errors.append(f'Local login: {e}')
+            raise RuntimeError('; '.join(errors)) from e
+
+    if devs is None:
+        raise RuntimeError('; '.join(errors) or 'Authentication failed')
+
+    return {
+        'ok': True,
+        'enabled': True,
+        'controller': {
+            'url': ctrl['url'],
+            'flavor': ctrl['flavor'],
+            'name': ctrl.get('name') or '',
+            'hardware': ctrl.get('hardware') or '',
+            'version': ctrl.get('version') or '',
+            'site': client.site,
+            'auth': auth_used,
+            'discovered': bool(ctrl.get('discovered')),
+        },
+        'devices': devs,
+        'ts': int(time.time()),
+    }
+
+
+def cmd_sync():
+    cfg = settings()
+    if not cfg['enabled']:
+        return out({'ok': True, 'enabled': False, 'controller': None, 'devices': {}})
+    try:
+        res = fetch_topology(cfg)
+        write_json(DATA_CACHE, res, mode=0o644)
+        return out(res)
+    except Exception as e:
+        cached = read_json(DATA_CACHE)
+        if cached.get('ok') and isinstance(cached.get('devices'), dict):
+            cached['stale'] = True
+            cached['error'] = str(e)[:200]
+            return out(cached)
+        return out({'ok': False, 'enabled': True, 'error': str(e)[:200], 'devices': {}})
+
+
+def cmd_test():
+    cfg = settings()
+    try:
+        res = fetch_topology(cfg, force_discover=not bool(cfg.get('url')))
+        devs = res['devices']
+        aps = sum(1 for d in devs.values() if d.get('kind') == 'ap')
+        switches = sum(1 for d in devs.values() if d.get('kind') == 'switch')
+        clients = sum(1 for d in devs.values() if d.get('kind') == 'client' and not d.get('known_only'))
+        write_json(DATA_CACHE, res, mode=0o644)
+        return out({
+            'ok': True,
+            'controller': res['controller'],
+            'counts': {'aps': aps, 'switches': switches, 'clients': clients},
+        })
+    except Exception as e:
+        return out({'ok': False, 'error': str(e)[:240]})
+
+
+def cmd_discover():
+    cfg = settings()
+    _, host, _ = parse_url_target(cfg.get('url', ''))
+    controllers = discover_controllers(host=host, verify_tls=cfg.get('verify_tls', False))
+    return out({'ok': True, 'controllers': controllers})
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else 'sync'
+    if cmd == 'sync':
+        return cmd_sync()
+    if cmd == 'test':
+        return cmd_test()
+    if cmd == 'discover':
+        return cmd_discover()
+    return out({'ok': False, 'error': f'unknown command: {cmd}'})
+
+
+if __name__ == '__main__':
+    sys.exit(main())

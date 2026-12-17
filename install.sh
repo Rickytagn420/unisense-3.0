@@ -5,7 +5,7 @@
 #
 # Easiest: run this on the firewall as root (Shell, option 8):
 #
-#   fetch -o - https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh | sh
+#   fetch -o - https://raw.githubusercontent.com/Rickytagn420/unisense-3.0/main/install.sh | sh
 #
 # It installs (or updates) the theme and the Network Map page and switches the
 # GUI to UniSense. Run the script in a terminal without options for a menu.
@@ -25,7 +25,7 @@
 
 set -eu
 
-REPO="ox1d3x3/unisense"
+REPO="Rickytagn420/unisense-3.0"
 # UNISENSE_PREFIX is only used to test the installer outside OPNsense
 PREFIX="${UNISENSE_PREFIX:-}"
 BASE="${PREFIX}/usr/local/opnsense"
@@ -87,7 +87,7 @@ usage() {
 	cat <<'USAGE'
 UniSense for OPNsense — installer, updater and uninstaller
 
-  fetch -o - https://raw.githubusercontent.com/ox1d3x3/unisense/main/install.sh | sh
+  fetch -o - https://raw.githubusercontent.com/Rickytagn420/unisense-3.0/main/install.sh | sh
 
 Usage: sh install.sh [install|--uninstall|--status] [options]
 
@@ -331,7 +331,7 @@ validate_tree() {
 	    scripts/unisense/settheme.php scripts/unisense/setup_cron.php scripts/unisense/trafficmap.py \
 	    service/conf/actions.d/actions_unisense.conf www/js/unisense/trafficmap.js www/js/unisense/worldmap.json \
 	    www/css/unisense/trafficmap.css www/css/unisense/flags/US.svg mvc/app/views/OPNsense/Unisense/trafficmap.volt \
-	    scripts/unisense/heal.sh scripts/unisense/internet.py scripts/unisense/ports.py scripts/unisense/update.py; do
+	    scripts/unisense/heal.sh scripts/unisense/internet.py scripts/unisense/ports.py scripts/unisense/unifi.py scripts/unisense/update.py; do
 		[ -s "$1/$f" ] || die "the download is incomplete ($f is missing)"
 	done
 }

@@ -29,7 +29,7 @@ import tempfile
 import time
 import urllib.request
 
-REPO = 'ox1d3x3/unisense'
+REPO = 'Rickytagn420/unisense-3.0'
 API = os.environ.get('UNISENSE_GH_API', 'https://api.github.com/repos/' + REPO)
 RELEASES = os.environ.get('UNISENSE_RELEASES', 'https://github.com/' + REPO + '/releases')
 DB_DIR = os.environ.get('UNISENSE_DB', '/var/db/unisense')
