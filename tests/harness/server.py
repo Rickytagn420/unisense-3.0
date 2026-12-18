@@ -413,7 +413,15 @@ class Handler(SimpleHTTPRequestHandler):
         if path in NOT_FOUND:
             return self._json({'errorMessage': 'Endpoint not found', 'errorTitle': 'Error'}, 404)
         if path in ('/api/core/dashboard/get_dashboard', '/api/core/dashboard/get_defaults'):
-            return self._json({'modules': dashboard_modules(self.core_www), 'dashboard': DASHBOARD})
+            dash = DASHBOARD
+            if getattr(Handler, 'DASH_PARTS', False):      # a card saved by 1.19–1.31: the seven old parts
+                dash = json.loads(json.dumps(DASHBOARD))
+                for w in dash['widgets']:
+                    if w['id'] == 'unisenseinternet':
+                        w['widget'] = {'parts': ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'firewall'], 'graph': 'spikes'}
+            if path.endswith('get_dashboard') and getattr(Handler, 'DASH_SAVED', None):
+                dash = Handler.DASH_SAVED
+            return self._json({'modules': dashboard_modules(self.core_www), 'dashboard': dash})
         if path == '/api/diagnostics/cpu_usage/stream':
             return self._sse(lambda i: {'total': 8 + random.randint(0, 9), 'user': 4 + random.randint(0, 4),
                                         'sys': 2 + random.randint(0, 3), 'intr': random.randint(0, 2)})
@@ -1157,7 +1165,7 @@ class Handler(SimpleHTTPRequestHandler):
         'self': 'a4:83:e7:11:22:33',
         'notify': {'newdevices': True, 'ntfy_url': 'https://ntfy.sh/x1wall-demo', 'ntfy_token': False, 'smtp_host': '',
                    'smtp_port': '587', 'smtp_security': 'starttls', 'smtp_user': '', 'smtp_pass': False, 'smtp_from': '',
-                   'smtp_to': '', 'ev_alerts': True, 'ev_requests': True, 'ev_devices': True},
+                   'smtp_to': '', 'ev_alerts': True, 'ev_requests': True, 'ev_devices': True, 'ev_weekly': True, 'weekly_day': 'mon'},
         'new': [{'mac': 'de:ad:be:ef:00:42', 'ips': ['192.168.1.88'], 't': int(time.time()) - 420},
                 {'mac': '7c:2e:0d:de:ad:01', 'ips': ['192.168.1.42'], 't': int(time.time()) - 3600}],
     }
@@ -1240,6 +1248,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'result': 'saved', 'settings': self.pr_settings()})
         if parts[0] == 'test':
             return self._json({'ok': True, 'results': {'ntfy': 'ok'}})
+        if parts[0] == 'report':
+            if b.get('send'):
+                Handler.PR_REPORTS = getattr(Handler, 'PR_REPORTS', 0) + 1
+                return self._json({'ok': True, 'results': {'ntfy': 'ok'}})
+            return self._json({'ok': True, 'title': 'UniSense weekly report', 'body': '\n'.join([
+                'Protection score: 65/100 (Fair)',
+                'To raise it: No device trying known-bad addresses (+20), DNS blocklist for malware domains (+10).', '',
+                'The week (Fri 11 Dec to Thu 17 Dec):', '- 6,455 blocked from the Internet (busiest day: Tue, 1,402)',
+                '- 25 stopped from your devices, 14 to known-bad addresses', '', 'Devices to look at:',
+                '- ps5 (192.168.1.42): 14 tries to known-bad addresses', '- Most stopped otherwise: pixel-9 (192.168.1.31), 22 stopped', '',
+                'What happened:', '- CINS Army could not be refreshed for 1 h', '- 1 unusual wave from the Internet (the largest: 640 blocks in one hour, Thu 16:00)',
+                '- 2 new device alerts', '', 'Lists: 5 on, all up to date.', '', 'UniSense on opnsense.home.arpa'])})
         return self._json({'result': 'failed'})
 
     def tm_db(self):
@@ -1264,6 +1284,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True})
         if self.path == '/__update':         # tests: back to "an update is available"
             UPDATE.update(phase='idle', t=0, auto=True)
+            return self._json({'ok': True})
+        if self.path == '/api/core/dashboard/save_widgets':   # the dashboard's own Save (tests read what was sent)
+            Handler.DASH_SAVED = json.loads(self.body or b'{}')
+            return self._json({'result': 'saved'})
+        if self.path == '/__dashsaved':
+            return self._json(getattr(Handler, 'DASH_SAVED', None) or {})
+        if self.path == '/__dashreset':      # tests: back to the stock mock dashboard
+            Handler.DASH_SAVED = None
+            Handler.DASH_PARTS = self.body == b'parts'
             return self._json({'ok': True})
         if self.path == '/__shnew':          # tests: Shield only just started counting (the timeline is filling)
             Handler.SH['tl_new'] = self.body == b'1'

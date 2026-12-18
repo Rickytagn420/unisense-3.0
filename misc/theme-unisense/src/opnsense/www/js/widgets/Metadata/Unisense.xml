@@ -175,6 +175,40 @@
             <noSvcs>No services</noSvcs>
             <mbufs>mbufs used</mbufs>
             <clusters>clusters</clusters>
+                    <secShield>Shield: score, blocks, alerts</secShield>
+            <secNetmap>Network Map: devices online, top data users</secNetmap>
+            <density>Layout</density>
+            <expanded>Expanded</expanded>
+            <compact>Compact</compact>
+            <secInternetShort>Internet</secInternetShort>
+            <shield>Shield</shield>
+            <netmap>Network Map</netmap>
+            <done>Done</done>
+            <arrange>Arrange</arrange>
+            <moveUp>Move up</moveUp>
+            <moveDown>Move down</moveDown>
+            <tidy>Tidy my dashboard</tidy>
+            <tidyAsk>Remove these stock widgets? This card already shows the same.</tidyAsk>
+            <tidyBack>You can add any of them back with the dashboard's + button.</tidyBack>
+            <tidyGo>Remove and save</tidyGo>
+            <cancel>Cancel</cancel>
+            <tidyDone>removed, and the dashboard saved.</tidyDone>
+            <excellent>Excellent</excellent>
+            <good>Good</good>
+            <fair>Fair</fair>
+            <risk>At risk</risk>
+            <score>Protection score</score>
+            <protected>Protected</protected>
+            <shieldOff>Shield is off</shieldOff>
+            <blockedToday>blocked today</blockedToday>
+            <knownBad>known-bad, 7 d</knownBad>
+            <newAlerts>new alerts</newAlerts>
+            <blocks24>Blocks per hour, last 24 hours</blocks24>
+            <online>devices online</online>
+            <newDevices>new devices</newDevices>
+            <top24>Most data, 24 h</top24>
+            <open>Open</open>
+            <tidyUnsaved>Removed from this page, but the dashboard did not save. Press the dashboard's Save button to keep it.</tidyUnsaved>
         </translations>
     </unisenseinternet>
 </metadata>

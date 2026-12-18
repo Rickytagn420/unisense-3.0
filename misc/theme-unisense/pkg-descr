@@ -37,6 +37,13 @@ or email.
 Plugin Changelog
 ================
 
+1.32.0
+
+* Dashboard card: Shield and Network Map sections, Compact layout,
+  Arrange (section order) and Tidy my dashboard; gear choices saved on 25.7/26.1
+* Notifications: a weekly report (score, the week, devices to look at,
+  what happened) by ntfy and email; alerts name the device
+
 1.31.0
 
 * UniFi & Floorplan: RF-signal auto-populating Floorplan View (with pan

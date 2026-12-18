@@ -760,6 +760,23 @@ def run(work):
       '10.10.0.50' in st['devs'] and '10.20.0.1' not in st['devs'], len(st['devs']))
     t('state stays small: per device a week of [out, threat, in] and its places',
       all(set(v) <= {'d', 'to', 'last'} and len(v['d']) <= 8 for v in st['devs'].values()), list(st['devs'].values())[0])
+    day = time.strftime('%Y-%m-%d', time.localtime(S.NOW))
+    t('each day counts its known-bad tries, whichever list (for the weekly report)', st['days'][day].get('_bad', 0) >= 2, st['days'][day])
+    dd = st['devs']['10.10.0.50']['d']
+    old = time.strftime('%Y-%m-%d', time.localtime(S.NOW - 7 * 86400))
+    older = time.strftime('%Y-%m-%d', time.localtime(S.NOW - 8 * 86400))
+    dd[old] = [1, 1, 0]
+    dd[older] = [1, 1, 0]
+    stf.write_text(json.dumps(st))
+    with lf.open('a') as f:
+        f.write(filterlog(stamp(19), U['country-out'], 'igc1', 'in', '10.10.0.50', '5.5.5.5'))
+    call('status')
+    dd = json.loads(stf.read_text())['devs']['10.10.0.50']['d']
+    t('device days: 8 kept (7 shown), older ones go', old in dd and older not in dd and
+      len(call('device', '10.10.0.50')['days']) == 7, sorted(dd))
+    d50b = {d['device']: d for d in call('status')['devices']}['10.10.0.50']
+    t('…"this week" counts the 7 days shown, not the eighth kept for the report',
+      d50b['threat'] == sum(v[1] for k, v in dd.items() if k != old), [d50b['threat'], dd])
 
     print('reputation on alerts')
     calls = []
@@ -916,7 +933,8 @@ def run(work):
     S.NOW += 8 * 86400
     call('status')
     st = json.loads((work / 'db/shield/state.json').read_text())
-    t('hourly buckets older than 7 days are dropped', all(int(k) >= S.NOW // 3600 - 7 * 24 for k in st['hours']), sorted(st['hours'])[:3])
+    t('hourly buckets older than 8 days are dropped (7 shown; the weekly report needs its first day)',
+      all(int(k) >= S.NOW // 3600 - 8 * 24 for k in st['hours']), sorted(st['hours'])[:3])
     S.NOW = base_now
 
     print('switching the lists off')

@@ -22,7 +22,33 @@ const LIB = 2;              /* the speedgraph.js interface this card needs */
 
 export default class UnisenseInternet extends BaseWidget {
     static get ALL() {
-        return ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'wifi', 'firewall'];
+        return ['internet', 'shield', 'system', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'wifi', 'firewall'];
+    }
+
+    /* the stock widgets each section already shows ("Tidy my dashboard" offers to remove them) */
+    static get COVERS() {
+        return {
+            traffic: ['internet', 'Traffic Graph'], cpu: ['system', 'CPU'], memory: ['system', 'Memory'], disk: ['system', 'Disk'],
+            swap: ['system', 'Swap'], thermalsensors: ['system', 'Thermal Sensors'], systeminformation: ['info', 'System Information'],
+            interfaces: ['interfaces', 'Interfaces'], interfacestatistics: ['interfaces', 'Interface Statistics'],
+            gateways: ['gateways', 'Gateways'], services: ['services', 'Services'], firewallstates: ['firewall', 'Firewall States'],
+            mbuf: ['firewall', 'Mbuf Usage']
+        };
+    }
+
+    /* the order of the sections, kept in this browser (Arrange) */
+    static savedOrder() {
+        try {
+            const o = JSON.parse(localStorage.getItem('unisense-card-order') || '[]');
+            return Array.isArray(o) ? o.filter((x) => UnisenseInternet.ALL.indexOf(x) !== -1) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    static order() {
+        const saved = UnisenseInternet.savedOrder();
+        return saved.concat(UnisenseInternet.ALL.filter((x) => saved.indexOf(x) === -1));
     }
 
     constructor(config) {
@@ -41,6 +67,10 @@ export default class UnisenseInternet extends BaseWidget {
         this.cpuGraph = null;
         this.cpuType = '';
         this.unifiOk = false;
+        this.density = 'expanded';
+        this.shieldAt = 0;
+        this.nmAt = 0;
+        this.arranging = false;
     }
 
     async getWidgetOptions() {
@@ -49,16 +79,26 @@ export default class UnisenseInternet extends BaseWidget {
             /* "parts", not 1.18's "sections": the dashboard saved 1.18's default
                (internet, system, firewall), which would hide every new section */
             parts: {
+                id: `usi-parts-${this.id}`,     /* 25.7/26.1 read each option back by its id */
                 title: T('sections', 'Show'),
                 type: 'select_multiple',
-                options: [['internet', T('secInternet', 'Internet')], ['system', T('secSystem', 'System: CPU, memory, disk, temperatures')],
+                options: [['internet', T('secInternet', 'Internet')], ['shield', T('secShield', 'Shield: score, blocks, alerts')],
+                    ['system', T('secSystem', 'System: CPU, memory, disk, temperatures')], ['netmap', T('secNetmap', 'Network Map: devices online, top data users')],
                     ['info', T('secInfo', 'About this firewall: versions, updates, clock')], ['interfaces', T('secInterfaces', 'Interfaces')],
                     ['gateways', T('secGateways', 'Gateways')], ['services', T('secServices', 'Services')],
                     ['wifi', T('secWifi', 'Wi-Fi / Access Points (UniFi)')],
                     ['firewall', T('secFirewall', 'Firewall')]].map(([value, label]) => ({ value, label })),
                 default: UnisenseInternet.ALL.slice()
             },
+            density: {
+                id: `usi-density-${this.id}`,     /* 25.7/26.1 read each option back by its id */
+                title: T('density', 'Layout'),
+                type: 'select',
+                options: [['expanded', T('expanded', 'Expanded')], ['compact', T('compact', 'Compact')]].map(([value, label]) => ({ value, label })),
+                default: 'expanded'
+            },
             graph: {
+                id: `usi-graph-${this.id}`,     /* 25.7/26.1 read each option back by its id */
                 title: T('graphStyle', 'Speed graph'),
                 type: 'select',
                 options: [['spikes', T('styleSpikes', 'Spikes')], ['bars', T('styleBars', 'Bars')], ['smooth', T('styleSmooth', 'Smooth')]]
@@ -74,12 +114,22 @@ export default class UnisenseInternet extends BaseWidget {
 
     applyConfig(cfg) {
         const root = $(`#usi-${this.id}`);
-        this.sections = UnisenseInternet.pick(cfg, (this.config && this.config.widget) || {});
-        this.style = cfg.graph || 'spikes';
+        const saved = (this.config && this.config.widget) || {};
+        this.sections = UnisenseInternet.pick(cfg, saved);
+        /* 25.7/26.1 stored the gear's choices wrongly before 1.32: anything unknown is the default */
+        this.style = ['spikes', 'bars', 'smooth'].indexOf(cfg.graph) !== -1 ? cfg.graph : 'spikes';
+        this.density = cfg.density === 'compact' ? 'compact' : 'expanded';
+        if (this.config && !('density' in saved)) {
+            /* a card saved before 1.32: write what it now shows into its own settings, so the gear,
+               the dashboard's Save and the next load all agree */
+            this.setWidgetConfig(Object.assign({}, saved, { parts: this.sections.slice(), density: this.density, graph: this.style }));
+        }
+        root.toggleClass('is-compact', this.density === 'compact');
         root.find('[data-usd-sec]').each((i, el) => {
             const sec = el.getAttribute('data-usd-sec');
             el.hidden = this.sections.indexOf(sec) === -1 || (sec === 'wifi' && !this.unifiOk);
         });
+        this.applyOrder(root);
         if (this.graph && typeof this.graph.setStyle === 'function') {
             this.graph.setStyle(this.style);
         }
@@ -92,18 +142,247 @@ export default class UnisenseInternet extends BaseWidget {
         this.extrasTick();
     }
 
-    /* the sections to show; a card saved by 1.18 keeps what it hid, and shows what is new */
+    /* the sections to show; a card saved by 1.18 keeps what it hid, and shows what is new.
+       A card saved before 1.32 (no "density" yet) shows the new Shield and Network Map sections too. */
     static pick(cfg, saved) {
         const all = UnisenseInternet.ALL;
         if (!(Array.isArray(saved.parts) && saved.parts.length) && Array.isArray(saved.sections) && saved.sections.length) {
             const hidden = ['internet', 'system', 'firewall'].filter((x) => saved.sections.indexOf(x) === -1);
             return all.filter((x) => hidden.indexOf(x) === -1);
         }
-        return Array.isArray(cfg.parts) && cfg.parts.length ? cfg.parts : all.slice();
+        if (!(Array.isArray(cfg.parts) && cfg.parts.length)) {
+            return all.slice();
+        }
+        if (Array.isArray(saved.parts) && saved.parts.length && !('density' in saved)) {
+            const shieldCard = $('[id^="close-handle-unisenseshield"]').length > 0;
+            return all.filter((x) => cfg.parts.indexOf(x) !== -1 || (x === 'shield' && !shieldCard) || x === 'netmap' || x === 'wifi');
+        }
+        return cfg.parts.slice();
+    }
+
+    /* ---------------------------------------------------------------- arrange
+     * The order of the sections, kept in this browser: Arrange puts ↑ ↓ on each one. */
+    applyOrder(root) {
+        const box = root.find('[data-usd="secs"]');
+        UnisenseInternet.order().forEach((sec) => {
+            box.append(root.find(`[data-usd-sec="${sec}"]`));
+        });
+    }
+
+    arrange(root, on) {
+        const T = (k, f) => this.t(k, f);
+        this.arranging = on;
+        root.toggleClass('is-arranging', on);
+        root.find('[data-usd="arrange"]').html(`<i class="fa fa-${on ? 'check' : 'arrow-down-up-across-line'}" aria-hidden="true"></i> ` +
+            this.esc(on ? T('done', 'Done') : T('arrange', 'Arrange'))).attr('aria-pressed', on ? 'true' : 'false');
+        root.find('.usd-move').remove();
+        if (!on) {
+            return;
+        }
+        const names = { internet: T('secInternetShort', 'Internet'), shield: T('shield', 'Shield'), system: T('system', 'System'),
+            netmap: T('netmap', 'Network Map'), info: T('about', 'About this firewall'), interfaces: T('interfaces', 'Interfaces'),
+            gateways: T('gateways', 'Gateways'), services: T('services', 'Services'), wifi: T('wifi', 'Wi-Fi & Access Points'),
+            firewall: T('firewall', 'Firewall') };
+        root.find('[data-usd-sec]').each((i, el) => {
+            const sec = el.getAttribute('data-usd-sec');
+            $(el).prepend(`<div class="usd-move"><b>${this.esc(names[sec] || sec)}</b>` +
+                `<button type="button" data-usd-move="-1" aria-label="${this.esc(T('moveUp', 'Move up'))}: ${this.esc(names[sec] || sec)}"><i class="fa fa-arrow-up"></i></button>` +
+                `<button type="button" data-usd-move="1" aria-label="${this.esc(T('moveDown', 'Move down'))}: ${this.esc(names[sec] || sec)}"><i class="fa fa-arrow-down"></i></button></div>`);
+        });
+    }
+
+    move(root, sec, step) {
+        const order = UnisenseInternet.order();
+        const shown = order.filter((x) => this.sections.indexOf(x) !== -1);
+        const i = shown.indexOf(sec);
+        const j = i + step;
+        if (i < 0 || j < 0 || j >= shown.length) {
+            return;
+        }
+        const a = order.indexOf(shown[i]);
+        const b = order.indexOf(shown[j]);
+        [order[a], order[b]] = [order[b], order[a]];
+        try {
+            localStorage.setItem('unisense-card-order', JSON.stringify(order));
+        } catch (e) { /* private window: this page only */ }
+        this.applyOrder(root);
+        const btn = root.find(`[data-usd-sec="${sec}"] [data-usd-move="${step}"]`)[0];
+        if (btn) {
+            btn.focus();
+        }
+    }
+
+    /* ---------------------------------------------------------------- tidy
+     * The stock widgets on this dashboard that show what this card shows; removed with
+     * the dashboard's own close buttons, then saved with its own Save button. */
+    covered() {
+        const cov = UnisenseInternet.COVERS;
+        const res = [];
+        $('[id^="close-handle-"]').each((i, el) => {
+            const id = el.id.slice('close-handle-'.length);
+            const type = id.split('-')[0];
+            if (cov[type] && this.sections.indexOf(cov[type][0]) !== -1) {
+                res.push({ id, name: cov[type][1] });
+            }
+        });
+        return res;
+    }
+
+    paintTidy(root) {
+        const T = (k, f) => this.t(k, f);
+        const list = this.covered();
+        root.find('[data-usd="tidy"]').prop('hidden', !list.length)
+            .html(`<i class="fa fa-broom" aria-hidden="true"></i> ${this.esc(T('tidy', 'Tidy my dashboard'))} (${list.length})`)
+            .attr('title', list.map((x) => x.name).join(', '));
+    }
+
+    tidyAsk(root) {
+        const T = (k, f) => this.t(k, f);
+        const list = this.covered();
+        if (!list.length) {
+            return;
+        }
+        root.find('[data-usd="tidy-ask"]').prop('hidden', false).html(
+            `<p>${this.esc(T('tidyAsk', 'Remove these stock widgets? This card already shows the same.'))}</p>` +
+            `<ul>${list.map((x) => `<li>${this.esc(x.name)}</li>`).join('')}</ul>` +
+            `<small>${this.esc(T('tidyBack', 'You can add any of them back with the dashboard\'s + button.'))}</small>` +
+            `<div><button type="button" class="btn btn-primary btn-xs" data-usd="tidy-go">${this.esc(T('tidyGo', 'Remove and save'))}</button>` +
+            `<button type="button" class="btn btn-default btn-xs" data-usd="tidy-no">${this.esc(T('cancel', 'Cancel'))}</button></div>`);
+        root.find('[data-usd="tidy-go"]').focus();
+    }
+
+    async tidyGo(root) {
+        const T = (k, f) => this.t(k, f);
+        const list = this.covered();
+        root.find('[data-usd="tidy-go"], [data-usd="tidy-no"]').prop('disabled', true);
+        list.forEach((x) => {
+            $(document.getElementById('close-handle-' + x.id)).trigger('click');
+        });
+        /* 26.7 removes a widget asynchronously: save once they are really gone */
+        for (let i = 0; i < 40 && list.some((x) => document.getElementById('close-handle-' + x.id)); i++) {
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        await new Promise((r) => setTimeout(r, 150));
+        const save = $('#save-grid');
+        if (save.length) {
+            save.trigger('click');
+        }
+        /* saved only when the stored dashboard no longer has them */
+        let ok = false;
+        for (let i = 0; i < 12 && !ok; i++) {
+            await new Promise((r) => setTimeout(r, 500));
+            const d = await this.get('/api/core/dashboard/get_dashboard');
+            const ws = d && d.dashboard && Array.isArray(d.dashboard.widgets) ? d.dashboard.widgets : null;
+            ok = !!ws && !ws.some((w) => list.some((x) => (w.id || '') === x.id));
+        }
+        root.find('[data-usd="tidy-ask"]').prop('hidden', false).html(ok ?
+            `<p class="is-ok"><i class="fa fa-check"></i> ${this.esc(list.length + ' ' + T('tidyDone', 'removed, and the dashboard saved.'))}</p>` :
+            `<p>${this.esc(T('tidyUnsaved', 'Removed from this page, but the dashboard did not save. Press the dashboard\'s Save button to keep it.'))}</p>`);
+        setTimeout(() => {
+            root.find('[data-usd="tidy-ask"]').prop('hidden', true).empty();
+            this.paintTidy(root);
+        }, ok ? 4000 : 9000);
+        this.paintTidy(root);
+    }
+
+    /* ---------------------------------------------------------------- Shield, Network Map */
+    async shieldTick(root) {
+        const T = (k, f) => this.t(k, f);
+        if (Date.now() - this.shieldAt < 55000) {
+            return;
+        }
+        this.shieldAt = Date.now();
+        const d = await this.get('/api/unisense/shield/status');
+        const box = root.find('[data-usd="shield"]');
+        if (!d || !d.ok) {
+            box.html(`<span class="usd-none">${T('noAccess', 'not available')}</span>`);
+            return;
+        }
+        const pr = d.protection;
+        const today = d.stats && d.stats.today ? Object.values(d.stats.today).reduce((a, b) => a + (+b || 0), 0) : 0;
+        const bad = (d.devices || []).reduce((a, x) => a + (x.threat || 0), 0);
+        const alerts = d.alerts || 0;
+        const hrs = (d.timeline && d.timeline.hours) || [];
+        const max = Math.max(1, ...hrs.map((h) => h.in + h.out));
+        const grade = { excellent: T('excellent', 'Excellent'), good: T('good', 'Good'), fair: T('fair', 'Fair'), risk: T('risk', 'At risk') };
+        const r = 15;
+        const len = 2 * Math.PI * r;
+        const part = pr ? Math.max(0, Math.min(1, pr.score / (pr.max || 100))) : 0;
+        box.html(
+            `<a class="usd-sh-main is-${this.esc(pr ? pr.grade : 'off')}" href="/ui/unisense/shield">` +
+            (pr ? `<span class="usd-ring" title="${this.esc(T('score', 'Protection score') + ' ' + pr.score + '/' + (pr.max || 100))}">` +
+                `<svg viewBox="0 0 36 36" aria-hidden="true"><circle class="usd-ring-bg" cx="18" cy="18" r="${r}"></circle>` +
+                `<circle class="usd-ring-fg" cx="18" cy="18" r="${r}" stroke-dasharray="${(len * part).toFixed(1)} ${len.toFixed(1)}"></circle></svg>` +
+                `<b>${this.esc(pr.score)}</b></span>` : '') +
+            `<span class="usd-sh-state"><b>${this.esc(d.enabled ? T('protected', 'Protected') : T('shieldOff', 'Shield is off'))}</b>` +
+            `<small>${pr ? this.esc(T('score', 'Protection score') + ': ' + (grade[pr.grade] || pr.grade)) : ''}</small></span></a>` +
+            `<div class="usd-sh-nums">` +
+            `<a href="/ui/unisense/shield"><b>${this.esc(today.toLocaleString())}</b><small>${this.esc(T('blockedToday', 'blocked today'))}</small></a>` +
+            `<a href="/ui/unisense/shield" class="${bad ? 'is-bad' : ''}"><b>${this.esc(bad.toLocaleString())}</b><small>${this.esc(T('knownBad', 'known-bad, 7 d'))}</small></a>` +
+            `<a href="/ui/unisense/shield" class="${alerts ? 'is-bad' : ''}"><b>${this.esc(alerts.toLocaleString())}</b><small>${this.esc(T('newAlerts', 'new alerts'))}</small></a></div>` +
+            (hrs.length ? `<div class="usd-sh-hours" role="img" aria-label="${this.esc(T('blocks24', 'Blocks per hour, last 24 hours'))}">` +
+                hrs.map((h) => `<i title="${this.esc(new Date(h.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ': ' + (h.in + h.out).toLocaleString())}" ` +
+                    `style="height:${Math.max(h.in + h.out ? 8 : 2, Math.round(100 * (h.in + h.out) / max))}%"${h.threat ? ' class="is-bad"' : ''}></i>`).join('') + '</div>' : ''));
+    }
+
+    async netmapTick(root) {
+        const T = (k, f) => this.t(k, f);
+        if (Date.now() - this.nmAt < 55000) {
+            return;
+        }
+        this.nmAt = Date.now();
+        const [arp, use, names, prof] = await Promise.all([
+            this.get('/api/diagnostics/interface/get_arp'), this.get('/api/unisense/networkmap/usage'),
+            this.get('/api/unisense/networkmap/search_device'), this.get('/api/unisense/profiles/get')]);
+        const box = root.find('[data-usd="netmap"]');
+        const rows = Array.isArray(arp) ? arp : ((arp && arp.rows) || null);
+        if (!rows && !(use && use.devices)) {
+            box.html(`<span class="usd-none">${T('noAccess', 'not available')}</span>`);
+            return;
+        }
+        const label = {};
+        ((names && names.rows) || []).forEach((n) => {
+            if (n && n.mac && n.name) {
+                label[String(n.mac).toLowerCase()] = n.name;
+            }
+        });
+        const host = {};
+        (rows || []).forEach((a) => {
+            if (a && a.mac) {
+                host[String(a.mac).toLowerCase()] = a.hostname && a.hostname !== '?' ? a.hostname : (a.manufacturer || '');
+            }
+        });
+        /* as the Network Map counts them: not the firewall's own (permanent), not expired */
+        const online = rows ? new Set(rows.filter((a) => a && a.mac && a.permanent !== true && a.expired !== true)
+            .map((a) => String(a.mac).toLowerCase())).size : null;
+        const fresh = prof && Array.isArray(prof.new) ? prof.new.length : null;
+        const fmt = (b) => {
+            const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+            let i = 0;
+            let v = b;
+            while (v >= 1000 && i < u.length - 1) {
+                v /= 1000;
+                i++;
+            }
+            return (v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + u[i];
+        };
+        const top = Object.entries((use && use.devices) || {}).map(([mac, e]) => ({ mac: mac.toLowerCase(), ip: e.ip || '', d: (e.day || [0, 0])[0], u: (e.day || [0, 0])[1] }))
+            .filter((x) => x.d + x.u > 0).sort((a, b) => (b.d + b.u) - (a.d + a.u)).slice(0, 3);
+        const most = top.length ? top[0].d + top[0].u : 1;
+        box.html(
+            `<div class="usd-sh-nums">` +
+            `<a href="/ui/unisense/networkmap"><b>${online === null ? '–' : this.esc(online)}</b><small>${this.esc(T('online', 'devices online'))}</small></a>` +
+            (fresh === null ? '' : `<a href="/ui/unisense/shield" class="${fresh ? 'is-warn' : ''}"><b>${this.esc(fresh)}</b><small>${this.esc(T('newDevices', 'new devices'))}</small></a>`) +
+            `</div>` +
+            (top.length ? `<small class="usd-nm-h">${this.esc(T('top24', 'Most data, 24 h'))}</small><div class="usd-list usd-nm-top" role="list">` +
+                top.map((x) => `<a class="usd-row" role="listitem" href="/ui/unisense/networkmap" title="${this.esc(x.mac)}">` +
+                    `<span class="usd-name"><b>${this.esc(label[x.mac] || host[x.mac] || x.ip || x.mac)}</b><small>${this.esc(x.ip || x.mac)}</small></span>` +
+                    `<span class="usd-nm-bar"><i style="width:${Math.max(3, Math.round(100 * (x.d + x.u) / most))}%"></i></span>` +
+                    `<span class="usd-num"><b>↓ ${this.esc(fmt(x.d))}</b><small>↑ ${this.esc(fmt(x.u))}</small></span></a>`).join('') + '</div>' : ''));
     }
 
     getGridOptions() {
-        return { minW: 2, sizeToContent: 2400 };
+        return { minW: 2, sizeToContent: 6000 };
     }
 
     t(key, fallback) {
@@ -114,6 +393,12 @@ export default class UnisenseInternet extends BaseWidget {
         const T = (k, f) => this.t(k, f);
         return $(`
         <div class="widget-content usi" id="usi-${this.id}">
+          <div class="usd-foot">
+              <button type="button" class="usd-link" data-usd="tidy" hidden></button>
+              <button type="button" class="usd-link" data-usd="arrange" aria-pressed="false"><i class="fa fa-arrow-down-up-across-line" aria-hidden="true"></i> ${T('arrange', 'Arrange')}</button>
+          </div>
+          <div class="usd-tidy" data-usd="tidy-ask" hidden></div>
+          <div class="usd-secs" data-usd="secs">
           <section class="usd-sec" data-usd-sec="internet">
             <a class="usi-hero" href="/ui/routing/configuration" data-usi="hero">
                 <span class="usi-orb"><i class="fa fa-globe" aria-hidden="true"></i></span>
@@ -138,6 +423,16 @@ export default class UnisenseInternet extends BaseWidget {
                 <div class="usi-day-head"><small>${T('day', 'Last 24 hours')}</small><span class="usi-day-key"><i class="is-ok"></i>${T('ok', 'OK')}<i class="is-warn"></i>${T('unstable', 'Unstable')}<i class="is-down"></i>${T('downKey', 'Down')}</span></div>
                 <div class="usi-hours" role="list"></div>
             </div>
+          </section>
+          <section class="usd-sec" data-usd-sec="shield">
+            <div class="usd-head"><span><i class="fa fa-shield-halved" aria-hidden="true"></i>${T('shield', 'Shield')}</span>
+                <a class="usd-chip" href="/ui/unisense/shield">${T('open', 'Open')}</a></div>
+            <div class="usd-shield" data-usd="shield"><span class="usd-none">…</span></div>
+          </section>
+          <section class="usd-sec" data-usd-sec="netmap">
+            <div class="usd-head"><span><i class="fa fa-diagram-project" aria-hidden="true"></i>${T('netmap', 'Network Map')}</span>
+                <a class="usd-chip" href="/ui/unisense/networkmap">${T('open', 'Open')}</a></div>
+            <div class="usd-netmap" data-usd="netmap"><span class="usd-none">…</span></div>
           </section>
           <section class="usd-sec usd-system" data-usd-sec="system">
             <div class="usd-head"><span><i class="fa fa-microchip" aria-hidden="true"></i>${T('system', 'System')}</span>
@@ -212,6 +507,7 @@ export default class UnisenseInternet extends BaseWidget {
                 </div>
             </div>
           </section>
+          </div>
             <div class="usi-note" hidden></div>
         </div>`);
     }
@@ -235,7 +531,20 @@ export default class UnisenseInternet extends BaseWidget {
         return UnisenseInternet.lib;
     }
 
+    bindFoot() {
+        const root = $(`#usi-${this.id}`);
+        root.on('click', '[data-usd="arrange"]', () => this.arrange(root, !this.arranging));
+        root.on('click', '[data-usd-move]', (e) => {
+            const b = e.currentTarget;
+            this.move(root, $(b).closest('[data-usd-sec]').attr('data-usd-sec'), parseInt(b.getAttribute('data-usd-move'), 10));
+        });
+        root.on('click', '[data-usd="tidy"]', () => this.tidyAsk(root));
+        root.on('click', '[data-usd="tidy-no"]', () => root.find('[data-usd="tidy-ask"]').prop('hidden', true).empty());
+        root.on('click', '[data-usd="tidy-go"]', () => this.tidyGo(root));
+    }
+
     async onMarkupRendered() {
+        this.bindFoot();
         let S;
         try {
             S = await this.loadLib();
@@ -424,6 +733,13 @@ export default class UnisenseInternet extends BaseWidget {
         if (this.has('firewall')) {
             jobs.push(this.mbufTick(root));
         }
+        if (this.has('shield')) {
+            jobs.push(this.shieldTick(root));
+        }
+        if (this.has('netmap')) {
+            jobs.push(this.netmapTick(root));
+        }
+        this.paintTidy(root);
         await Promise.all(jobs);
     }
 

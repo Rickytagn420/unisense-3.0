@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -107,24 +108,107 @@ def main():
         check(sysd['sensors'] == 5 and sysd['hot'] == 1 and sysd['temp'] == '81°C' and sysd['uptime'] == 'up 12 days' and '0.16' in sysd['load'] and sysd['swap'].startswith('Swap 0%'),
               'temperatures (the hottest CPU core in the corner), uptime, load and swap')
         mig = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => !x.hidden).map(x => x.dataset.usdSec)")
-        check(mig == ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'firewall'],
-              f'a card saved by 1.18 shows the new sections after the update {mig}')
+        check(mig == ['internet', 'shield', 'system', 'netmap', 'info', 'interfaces', 'gateways', 'services', 'firewall'],
+              f'a card saved by 1.18 shows the new sections after the update (Shield and Network Map too) {mig}')
         # the gear: choose the sections and the graph style
         pg.click('#edit-grid'); pg.wait_for_timeout(300)
         pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
         pg.evaluate("""(() => { const sel = [...document.querySelectorAll('.widget-options select')];
-            [...sel[0].options].forEach(o => o.selected = o.value === 'internet'); sel[1].value = 'bars'; })()""")
+            [...sel[0].options].forEach(o => o.selected = o.value === 'internet'); sel[1].value = 'compact'; sel[2].value = 'bars'; })()""")
         pg.locator('.modal-footer button').first.click(); pg.wait_for_timeout(600)
         opt = pg.evaluate("""(() => ({ sys: document.querySelector('[data-usd-sec=system]').hidden, fw: document.querySelector('[data-usd-sec=firewall]').hidden,
-            inet: document.querySelector('[data-usd-sec=internet]').hidden }))()""")
+            inet: document.querySelector('[data-usd-sec=internet]').hidden, compact: document.querySelector('.usi').classList.contains('is-compact'),
+            day: getComputedStyle(document.querySelector('.usi .usi-day')).display }))()""")
         check(opt['sys'] and opt['fw'] and not opt['inet'], f'the gear chooses what the card shows {opt}')
+        check(opt['compact'] and opt['day'] == 'none', f'the gear: Compact shows the same facts in less room {opt}')
         pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
+        kept = pg.evaluate("[...document.querySelectorAll('.widget-options select')].slice(1).map(s => s.value)")
+        check(kept == ['compact', 'bars'], f'the gear keeps each choice (Layout and Speed graph, read back by their own id) {kept}')
         pg.evaluate("""(() => { const sel = [...document.querySelectorAll('.widget-options select')];
-            [...sel[0].options].forEach(o => o.selected = true); sel[1].value = 'spikes'; })()""")
+            [...sel[0].options].forEach(o => o.selected = true); sel[1].value = 'expanded'; sel[2].value = 'spikes'; })()""")
         pg.locator('.modal-footer button').first.click(); pg.wait_for_timeout(600)
-        check(not pg.evaluate("document.querySelector('[data-usd-sec=system]').hidden"), 'and puts them back')
+        check(not pg.evaluate("document.querySelector('[data-usd-sec=system]').hidden") and
+              not pg.evaluate("document.querySelector('.usi').classList.contains('is-compact')"), 'and puts them back, expanded')
         if pg.locator('#edit-grid.active').count():
             pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        # 1.32: Shield and Network Map on the card
+        pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=15000)
+        pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=15000)
+        shd = pg.evaluate("""(() => { const w = document.querySelector('.usi [data-usd=shield]');
+            return { ring: (w.querySelector('.usd-ring b') || {}).textContent, state: w.querySelector('.usd-sh-state').innerText,
+                     nums: [...w.querySelectorAll('.usd-sh-nums b')].map(b => b.textContent), bars: w.querySelectorAll('.usd-sh-hours > i').length,
+                     href: w.querySelector('.usd-sh-main').getAttribute('href') }; })()""")
+        check(shd['ring'] == '65' and 'Protected' in shd['state'] and 'Fair' in shd['state'] and len(shd['nums']) == 3 and shd['bars'] == 24 and
+              shd['href'] == '/ui/unisense/shield', f'card: Shield with its score, today, known-bad, alerts and 24 hours {shd}')
+        nmd = pg.evaluate("""(() => { const w = document.querySelector('.usi [data-usd=netmap]');
+            return { online: w.querySelector('.usd-sh-nums b').textContent, top: [...w.querySelectorAll('.usd-nm-top .usd-name b')].map(b => b.textContent),
+                     bars: [...w.querySelectorAll('.usd-nm-bar > i')].map(i => i.style.width) }; })()""")
+        check(nmd['online'].isdigit() and int(nmd['online']) > 0 and len(nmd['top']) == 3 and nmd['bars'][0] == '100%' and
+              all(not t.count(':') for t in nmd['top']), f'card: Network Map, devices online and the top 3 by name {nmd}')
+        # Arrange: the order of the sections, kept in this browser
+        pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.usi .usd-move').count() == 9 and pg.get_attribute('.usi [data-usd="arrange"]', 'aria-pressed') == 'true',
+              'Arrange: each section gets up and down')
+        pg.click('.usi [data-usd-sec="shield"] [data-usd-move="1"]'); pg.wait_for_timeout(150)
+        pg.click('.usi [data-usd-sec="shield"] [data-usd-move="1"]'); pg.wait_for_timeout(150)
+        order = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].map(x => x.dataset.usdSec)")
+        check(order[:4] == ['internet', 'system', 'netmap', 'shield'] and pg.evaluate("document.activeElement.getAttribute('data-usd-move')") == '1',
+              f'Arrange: Shield moved down twice, the keyboard stays on its button {order[:4]}')
+        pg.click('.usi [data-usd="arrange"]'); pg.wait_for_timeout(200)
+        check(pg.locator('.usi .usd-move').count() == 0, 'Arrange: Done')
+        pg.reload(); pg.wait_for_selector('.usi [data-usd="shield"] .usd-sh-main', timeout=20000)
+        order = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].map(x => x.dataset.usdSec)")
+        check(order[:4] == ['internet', 'system', 'netmap', 'shield'], f'Arrange: the order is kept after a reload {order[:4]}')
+        pg.evaluate("localStorage.removeItem('unisense-card-order')")
+        # Tidy my dashboard: the stock widgets this card already covers, removed with the dashboard's own buttons
+        pg.wait_for_selector('.usi [data-usd="tidy"]:not([hidden])', timeout=8000)
+        tidy = pg.inner_text('.usi [data-usd="tidy"]')
+        check('Tidy my dashboard (11)' in tidy, f'Tidy: offered for the 11 stock widgets the card covers {tidy}')
+        pg.click('.usi [data-usd="tidy"]'); pg.wait_for_timeout(200)
+        ask = pg.inner_text('.usi [data-usd="tidy-ask"]')
+        check('CPU' in ask and 'Traffic Graph' in ask and 'Announcements' not in ask and pg.locator('[id^="close-handle-cpu"]').count() == 1,
+              'Tidy: asks first, naming each one (nothing removed yet)', ask[:160])
+        pg.click('.usi [data-usd="tidy-no"]'); pg.wait_for_timeout(150)
+        check(pg.is_hidden('.usi [data-usd="tidy-ask"]') and pg.locator('[id^="close-handle-cpu"]').count() == 1, 'Tidy: Cancel leaves everything')
+        pg.click('.usi [data-usd="tidy"]'); pg.wait_for_timeout(200)
+        pg.click('.usi [data-usd="tidy-go"]'); pg.wait_for_timeout(2500)
+        saved = json.loads(urllib.request.urlopen(base.replace('/pages', '') + '/__dashsaved', data=b'1').read())
+        ids = sorted((w.get('id') or w.get('type') or '') for w in saved.get('widgets', []))
+        check(pg.locator('[id^="close-handle-cpu"]').count() == 0 and pg.locator('[id^="close-handle-traffic"]').count() == 0 and
+              any(i.startswith('unisenseinternet') for i in ids) and any(i.startswith('announcements') for i in ids) and
+              not any(i.split('-')[0] in ('cpu', 'memory', 'traffic', 'gateways') for i in ids),
+              f'Tidy: removed, and saved with the dashboard\'s own Save {ids}')
+        pg.wait_for_selector('.usi [data-usd="tidy-ask"] p.is-ok', timeout=10000)
+        check('removed, and the dashboard saved' in pg.inner_text('.usi [data-usd="tidy-ask"]'),
+              'Tidy: says saved once the stored dashboard shows it')
+        pg.wait_for_timeout(4500)
+        check(pg.is_hidden('.usi [data-usd="tidy"]'), 'Tidy: nothing left to tidy')
+        dashpost = lambda body: urllib.request.urlopen(base.replace('/pages', '') + '/__dashreset', data=body).read()
+        # a card saved by 1.19–1.31 (seven parts): the upgrade is written into its own settings
+        dashpost(b'parts')
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=20000)
+        vis = pg.evaluate("[...document.querySelectorAll('.usi [data-usd-sec]')].filter(x => !x.hidden).map(x => x.dataset.usdSec)")
+        check('netmap' in vis and 'shield' not in vis, f'older card: Network Map added; Shield left off, its own card is here {vis}')
+        pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        pg.click('#edit-handle-unisenseinternet'); pg.wait_for_selector('.widget-options select', timeout=5000)
+        ticked = pg.evaluate("[...document.querySelectorAll('.widget-options select')][0] && [...[...document.querySelectorAll('.widget-options select')][0].options].filter(o => o.selected).map(o => o.value)")
+        check('netmap' in ticked and 'shield' not in ticked, f'older card: the gear shows what it shows {ticked}')
+        pg.locator('.modal-footer button').nth(1).click(); pg.wait_for_timeout(300)
+        if pg.locator('#edit-grid.active').count():
+            pg.click('#edit-grid'); pg.wait_for_timeout(300)
+        pg.click('.usi [data-usd="tidy"]'); pg.wait_for_timeout(200)
+        pg.click('.usi [data-usd="tidy-go"]'); pg.wait_for_selector('.usi [data-usd="tidy-ask"] p', timeout=10000); pg.wait_for_timeout(300)
+        saved = json.loads(urllib.request.urlopen(base.replace('/pages', '') + '/__dashsaved', data=b'1').read())
+        card = next((w for w in saved.get('widgets', []) if (w.get('id') or '').startswith('unisenseinternet')), {})
+        cw = card.get('widget') or {}
+        check('netmap' in (cw.get('parts') or []) and cw.get('density') == 'expanded',
+              f'older card: saved with Network Map and a layout, so the next load agrees {cw}')
+        dashpost(b'')
+        pg.goto(f'{base}/dashboard.html'); pg.wait_for_selector('.usi .usi-hour', timeout=15000)
+        pg.wait_for_selector('.usi [data-usd="netmap"] .usd-sh-nums', timeout=15000); pg.wait_for_timeout(800)
+        fit = pg.evaluate("""(() => { const u = document.querySelector('.usi'); const c = u.closest('.grid-stack-item-content') || u.parentElement;
+            return [u.scrollHeight, c.clientHeight, getComputedStyle(c).overflowY]; })()""")
+        check(fit[0] <= fit[1] + 2, f'the whole card fits its box (nothing cut off) {fit}')
         check(pg.evaluate("document.documentElement.getAttribute('data-us-theme')") is None, 'default mode is auto (no attribute)')
         bg_light = pg.evaluate("getComputedStyle(document.body).backgroundColor")
         pg.click('.us-appearance-btn')
@@ -1642,6 +1726,23 @@ def main():
               'the password is not kept in the page')
         pg.click('[data-upr="ntest"]'); pg.wait_for_timeout(600)
         check('ntfy: sent' in pg.inner_text('[data-upr="nmsg"]'), 'Send test reports each channel')
+        check(pg.is_checked('[data-upr-n="ev_weekly"]') and pg.input_value('[data-upr-n="weekly_day"]') == 'mon',
+              'weekly report: on, Mondays, by default')
+        pg.select_option('[data-upr-n="weekly_day"]', 'fri')
+        pg.click('[data-upr="nsave"]'); pg.wait_for_timeout(700)
+        sent = [json.loads(d or '{}') for u, _, d in posts if u.endswith('/profiles/notify')]
+        n = sent[-1]['notify'] if sent else {}
+        check(n.get('weekly_day') == 'fri' and n.get('ev_weekly') is True, 'weekly report: the day is saved', n)
+        pg.click('[data-upr="npreview"]'); pg.wait_for_selector('[data-upr="nreport-text"]:not([hidden])', timeout=8000)
+        rt = pg.inner_text('[data-upr="nreport-text"]')
+        check(rt.startswith('Protection score: 65/100') and 'Devices to look at:' in rt and 'ps5 (192.168.1.42)' in rt,
+              'weekly report: Preview shows it in the page, nothing sent', rt[:120])
+        n_rep = getattr(_H2, 'PR_REPORTS', 0)
+        pg.click('[data-upr="nreport"]'); pg.wait_for_timeout(700)
+        check('ntfy: sent' in pg.inner_text('[data-upr="nmsg"]') and getattr(_H2, 'PR_REPORTS', 0) == n_rep + 1,
+              'weekly report: Send it now', pg.inner_text('[data-upr="nmsg"]'))
+        pg.click('[data-upr="npreview"]'); pg.wait_for_timeout(200)
+        check(pg.is_hidden('[data-upr="nreport-text"]'), 'weekly report: Preview again folds it away')
         sw = pg.evaluate("document.documentElement.scrollWidth")
         check(sw <= 1440, f'profiles: no horizontal overflow ({sw})')
         check(not errs, 'no console errors: ' + '; '.join(errs))

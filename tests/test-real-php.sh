@@ -685,6 +685,16 @@ $r = $change->invoke($c, function ($m) {
 }, 't');
 echo $r['result'], ' ', json_encode($r['settings']['notify']['smtp_pass']), ' ', $r['settings']['notify']['ntfy_url'], "\n";
 $r = $change->invoke($c, function ($m) {
+    $m->setNodes(['ev_weekly' => '0', 'weekly_day' => 'fri']);
+    return null;
+}, 't');
+echo 'weekly ', $r['result'], ' ', json_encode($r['settings']['notify']['ev_weekly']), ' ', $r['settings']['notify']['weekly_day'], "\n";
+$r = $change->invoke($c, function ($m) {
+    $m->setNodes(['weekly_day' => 'someday']);
+    return null;
+}, 't');
+echo 'weekly ', $r['result'], ' ', implode(',', array_keys($r['validations'] ?? [])), "\n";
+$r = $change->invoke($c, function ($m) {
     $m->setNodes(['ntfy_url' => 'javascript:alert(1)']);
     return null;
 }, 't');
@@ -716,9 +726,11 @@ t "the paused and blocked device rules are put back when missing, and the firewa
 t "the tick runs in the background after a save" 'grep -q "unisense profiles tick" "$S/configd.log"' show
 t "a profile's blocked services and hours saved; the catalogue offered" 'printf "%s\n" "$out" | grep -q "^svc saved tiktok,youtube true 21:00-07:00 15$"' show
 t "email password saved, never sent back" '[ "$(printf "%s\n" "$out" | sed -n 2p)" = "saved true https://ntfy.sh/unisense-test" ] && grep -q "<smtp_pass>secret1</smtp_pass>" /conf/config.xml' show
-t "a bad ntfy address refused" '[ "$(printf "%s\n" "$out" | sed -n 3p)" = "failed profiles.ntfy_url" ]' show
-t "block: saved, and the tables filled before answering" '[ "$(printf "%s\n" "$out" | sed -n 4p)" = "saved aa:aa:aa:aa:aa:09" ] && grep -q "^unisense profiles tables" "$S/configd.log"' show
-t "block: only MAC addresses" '[ "$(printf "%s\n" "$out" | sed -n 5p)" = "failed" ]' show
+t "weekly report: switch and day saved" 'printf "%s\n" "$out" | grep -qx "weekly saved false fri" && grep -q "<weekly_day>fri</weekly_day>" /conf/config.xml' show
+t "weekly report: an unknown day refused" 'printf "%s\n" "$out" | grep -qx "weekly failed profiles.weekly_day"' show
+t "a bad ntfy address refused" '[ "$(printf "%s\n" "$out" | grep -v "^weekly" | sed -n 3p)" = "failed profiles.ntfy_url" ]' show
+t "block: saved, and the tables filled before answering" '[ "$(printf "%s\n" "$out" | grep -v "^weekly" | sed -n 4p)" = "saved aa:aa:aa:aa:aa:09" ] && grep -q "^unisense profiles tables" "$S/configd.log"' show
+t "block: only MAC addresses" '[ "$(printf "%s\n" "$out" | grep -v "^weekly" | sed -n 5p)" = "failed" ]' show
 
 echo "Block page (real Vip / Filter / Unbound / NAT models)"
 # a real firewall has the loopback interface and, here, a CA with its key

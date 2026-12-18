@@ -146,14 +146,16 @@ DAYS_KEEP = 30
 READ_MAX = 32 * 1024 * 1024        # log bytes read per run
 FIRST_READ = 4 * 1024 * 1024       # on the very first run: the tail of today's log
 LOOKUP_TTL = 24 * H
-HOURS_KEEP = 7 * 24                # hourly block counts for the timeline: a week
+HOURS_KEEP = 7 * 24                # hourly block counts for the timeline: a week …
+HOURS_RETAIN = 8 * 24              # … kept a day longer, so the weekly report still has its first day
 EVENTS_MAX = 60                    # what happened (new alerts, lists failing or back …), newest first
 SPIKE_MIN = 200                    # an hour with this many blocks from the Internet …
 SPIKE_X = 5                        # … and this many times the usual hour is an unusual wave
 SPIKE_BASE = 24                    # hours counted before anything is called unusual
 DEV_MAX = 64                       # devices with their own week of counts …
 DEV_TO = 12                        # … and the places each tried most
-DEV_DAYS = 7
+DEV_DAYS = 7                       # shown …
+DEV_KEEP = 8                       # … and kept (the weekly report covers the 7 days before today)
 AUTO_LOOKUPS = 3                   # alert addresses looked up per 15-minute refresh (VT free: 4/min, 500/day)
 LOOKUP_TIMEOUT = 8                 # seconds per automatic lookup; a service that fails is skipped for the run
 LOOKUP_RETRY = 6 * H               # a lookup that failed is tried again after this
@@ -945,6 +947,8 @@ def record(st, hits, cfg):
         day = time.strftime('%Y-%m-%d', time.localtime(h['ts']))
         d = days.setdefault(day, {})
         d[h['kind']] = d.get(h['kind'], 0) + 1
+        if h['kind'] == 'threat-out' or (h['kind'] == 'ext-out' and h.get('threat')):
+            d['_bad'] = d.get('_bad', 0) + 1           # known-bad, whichever list (Q-Feeds, CrowdSec … too)
         # the hour the block happened in (a log read late still lands in its own hour)
         b = hours.setdefault(str(int(h['ts'] // H)), [0, 0, 0])
         if h['kind'].endswith('-out'):
@@ -1037,7 +1041,7 @@ def count_devices(st, hits):
         else:
             row[2] += 1
         d['last'] = max(d['last'], int(h['ts']))
-    first = time.strftime('%Y-%m-%d', time.localtime(now() - (DEV_DAYS - 1) * 86400))
+    first = time.strftime('%Y-%m-%d', time.localtime(now() - (DEV_KEEP - 1) * 86400))
     for dev in list(devs):
         dd = devs[dev]['d']
         for k in [k for k in dd if k < first]:
@@ -1058,14 +1062,109 @@ def device_summary(st):
     rows = []
     for dev, d in st.get('devs', {}).items():
         tot = [0, 0, 0]
-        for v in d['d'].values():
-            tot = [a + b for a, b in zip(tot, v)]
+        for k in days:                       # the 7 days shown (8 are kept for the weekly report)
+            tot = [a + b for a, b in zip(tot, d['d'].get(k, [0, 0, 0]))]
         today = d['d'].get(days[-1], [0, 0, 0])
         rows.append({'device': dev, 'out': tot[0], 'threat': tot[1], 'in': tot[2], 'today': today[0] + today[2],
                      'last': d['last'], 'days': [d['d'].get(k, [0, 0, 0])[0] for k in days],
                      'days_in': [d['d'].get(k, [0, 0, 0])[2] for k in days]})
     rows.sort(key=lambda r: (-r['threat'], -r['out'], -r['in'], -r['last']))
     return rows[:20]
+
+
+def weekly_report(ts, labels=None, host='OPNsense'):
+    """the weekly report as plain text (ntfy and email): the score, the 7 full days before today,
+    the devices to look at and what happened. Read-only."""
+    global NOW
+    saved, NOW = NOW, ts
+    try:
+        labels = labels or {}
+        root = config_root()
+        cfg = settings(root)
+        st = load_json(STATE_FILE, {})
+        st = st if isinstance(st, dict) else {}
+        days = [time.strftime('%Y-%m-%d', time.localtime(ts - i * 86400)) for i in range(7, 0, -1)]
+        start, end = time.mktime(time.strptime(days[0], '%Y-%m-%d')), time.mktime(time.strptime(days[-1], '%Y-%m-%d')) + 86400
+
+        def day_name(d):
+            return time.strftime('%a', time.strptime(d, '%Y-%m-%d'))
+
+        def n(x):
+            return '{:,}'.format(x)
+
+        lines = []
+        pr = protection(st, cfg, checkup_checks(root, cfg))
+        lines.append('Protection score: %d/100 (%s)' % (pr['score'], {'excellent': 'Excellent', 'good': 'Good', 'fair': 'Fair',
+                                                                       'risk': 'At risk'}[pr['grade']]))
+        todo = sorted([i for i in pr['items'] if not i['ok'] and i['max']], key=lambda i: i['got'] - i['max'])[:2]
+        lines.append('To raise it: ' + ', '.join('%s (+%d)' % (i['title'], i['max'] - i['got']) for i in todo) + '.'
+                     if todo else 'Everything that counts is in place.')
+        # the week in numbers
+        per_in = {d: sum(v for k, v in st.get('days', {}).get(d, {}).items() if k.endswith('-in')) for d in days}
+        total_in = sum(per_in.values())
+        total_out = sum(v for d in days for k, v in st.get('days', {}).get(d, {}).items() if k.endswith('-out'))
+        devs = []
+        for ip, d in st.get('devs', {}).items():
+            row = [sum(d['d'].get(x, [0, 0, 0])[i] for x in days) for i in range(3)]
+            if any(row):
+                devs.append((ip, row))
+        # known-bad per day (1.31+), or Shield's own lists from before that
+        bad = sum(max(st.get('days', {}).get(d, {}).get('_bad', 0), st.get('days', {}).get(d, {}).get('threat-out', 0)) for d in days)
+        lines += ['', 'The week (%s to %s):' % (time.strftime('%a %d %b', time.localtime(start)),
+                                                time.strftime('%a %d %b', time.localtime(end - 1)))]
+        busiest = max(days, key=lambda d: per_in[d])
+        lines.append('- %s blocked from the Internet%s' % (n(total_in), ' (busiest day: %s, %s)' % (day_name(busiest), n(per_in[busiest]))
+                                                          if total_in else ''))
+        lines.append('- %s stopped from your devices, %s to known-bad addresses' % (n(total_out), n(bad)))
+        # devices to look at
+        lines += ['', 'Devices to look at:']
+        worst = sorted([x for x in devs if x[1][1]], key=lambda x: -x[1][1])[:3]
+        for ip, r in worst:
+            lines.append('- %s: %s to known-bad addresses' % (labels.get(ip, ip), n(r[1]) + (' try' if r[1] == 1 else ' tries')))
+        if not worst:
+            lines.append('- No device tried a known-bad address.')
+        most = sorted([x for x in devs if not x[1][1] and x[1][0]], key=lambda x: -x[1][0])[:1]
+        for ip, r in most:
+            lines.append('- Most stopped otherwise: %s, %s stopped' % (labels.get(ip, ip), n(r[0])))
+        # what happened
+        # events up to now: a list that failed late Sunday and came back early Monday is not "still down"
+        evs = sorted([e for e in st.get('events', []) if start <= e['ts'] <= ts], key=lambda e: e['ts'])
+        happened = []
+        down = {}
+        for e in evs:
+            if e['ts'] >= end and e['kind'] != 'list-back':
+                continue
+            if e['kind'] == 'list-error':
+                down.setdefault(e['name'], e['ts'])
+            elif e['kind'] == 'list-back' and e['name'] in down:
+                hrs = max(1, int(round((e['ts'] - down.pop(e['name'])) / 3600.0)))
+                happened.append('%s could not be refreshed for %d h' % (e['name'], hrs))
+            elif e['kind'] == 'tables-error':
+                happened.append('Block tables could not load on %s' % time.strftime('%a', time.localtime(e['ts'])))
+            elif e['kind'] == 'tables-back':
+                happened.append('Block tables loaded again on %s' % time.strftime('%a', time.localtime(e['ts'])))
+        for name, t0 in down.items():
+            happened.append('%s has not refreshed since %s' % (name, time.strftime('%a %H:%M', time.localtime(t0))))
+        wv, _ = waves(st, int(start // H), int(end // H) - 1)
+        if wv:
+            big = max(wv, key=lambda e: e['count'])
+            happened.append('%d unusual wave%s from the Internet (the largest: %s blocks in one hour, %s)' % (
+                len(wv), '' if len(wv) == 1 else 's', n(big['count']), time.strftime('%a %H:%M', time.localtime(big['ts']))))
+        alerts = len([e for e in evs if e['kind'] == 'alert' and e['ts'] < end])
+        if alerts:
+            happened.append('%d new device alert%s' % (alerts, '' if alerts == 1 else 's'))
+        lines += ['', 'What happened:'] + ['- ' + h for h in happened] if happened else ['', 'What happened: nothing unusual.']
+        fresh = next((i for i in pr['items'] if i['id'] == 'fresh'), None)
+        on = [f for f in cfg['feeds'] if cfg['enabled']]
+        if on:
+            lines += ['', 'Lists: %d on, all up to date.' % len(on) if not fresh or fresh['ok'] else
+                      'Lists: %d on. %s' % (len(on), fresh['detail'])]
+        else:
+            lines += ['', 'Lists: off. Turn them on in Lobby: Shield.']
+        lines += ['', 'UniSense on ' + host]
+        return '\n'.join(lines)
+    finally:
+        NOW = saved
 
 
 def cached_reputation(cache, ip):
@@ -1094,9 +1193,24 @@ def add_event(st, ev):
 def prune_hours(st):
     hours = st.get('hours')
     if hours:
-        first = int(now() // H) - HOURS_KEEP
+        first = int(now() // H) - HOURS_RETAIN
         for k in [k for k in hours if int(k) < first]:
             del hours[k]
+
+
+def waves(st, first, last):
+    """unusual waves from the Internet in the hours first..last: far above the usual hour of the week
+    ending at last. Only once a day of hours has been counted: without that, a busy but normal WAN
+    would look like a wave. -> ([spike events], the usual hour)"""
+    hours = st.get('hours', {})
+    since = st.get('since', now())
+    counted = [hr for hr in range(last - HOURS_KEEP, last + 1) if hr * H >= since - H]
+    week = sorted(hours.get(str(hr), [0])[0] for hr in counted)
+    usual = week[len(week) // 2] if week else 0
+    if len(counted) <= SPIKE_BASE:
+        return [], usual
+    return [{'ts': hr * H, 'kind': 'spike', 'count': hours[str(hr)][0]} for hr in range(first, last + 1)
+            if str(hr) in hours and hr * H >= since - H and hours[str(hr)][0] >= max(SPIKE_MIN, SPIKE_X * usual)], usual
 
 
 def timeline(st):
@@ -1107,16 +1221,8 @@ def timeline(st):
     for hr in range(cur - 23, cur + 1):
         b = hours.get(str(hr), [0, 0, 0])
         rows.append({'t': hr * H, 'in': b[0], 'out': b[1], 'threat': b[2]})
-    # an unusual wave from the Internet: far above the usual hour of the past week. Only once a day
-    # of hours has been counted: without that, a busy but normal WAN would look like a wave.
+    spikes, usual = waves(st, cur - HOURS_KEEP, cur)
     since = st.get('since', now())
-    counted = [hr for hr in range(cur - HOURS_KEEP, cur + 1) if hr * H >= since - H]
-    week = sorted(hours.get(str(hr), [0])[0] for hr in counted)
-    usual = week[len(week) // 2] if week else 0
-    spikes = []
-    if len(counted) > SPIKE_BASE:
-        spikes = [{'ts': hr * H, 'kind': 'spike', 'count': hours[str(hr)][0]} for hr in counted
-                  if str(hr) in hours and hours[str(hr)][0] >= max(SPIKE_MIN, SPIKE_X * usual)]
     week_ago = now() - 7 * 86400
     evs = [e for e in st.get('events', []) if e['ts'] >= week_ago] + spikes
     evs.sort(key=lambda e: e['ts'], reverse=True)

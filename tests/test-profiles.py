@@ -83,7 +83,7 @@ fe80::21e:58ff:fe00:3%igc0           00:1e:58:00:00:03   igc0 23h59m58s S
 """
 
 
-def config_xml(profiles='', quarantine='', extra='', provider='unbound'):
+def config_xml(profiles='', quarantine='', extra='', provider='unbound', shield=''):
     return f'''<?xml version="1.0"?>
 <opnsense>
   <system><hostname>x1wall</hostname><domain>lan.internal</domain><timezone>Australia/Perth</timezone></system>
@@ -93,7 +93,7 @@ def config_xml(profiles='', quarantine='', extra='', provider='unbound'):
   </interfaces>
   <OPNsense>
     <unisense>
-      <privacy><provider>{provider}</provider></privacy>
+      <privacy><provider>{provider}</provider></privacy>{shield}
       <networkmap><devices><device uuid="n1"><mac>{KID.upper()}</mac><name>Kid tablet</name></device></devices></networkmap>
       <profiles>
         <profiles>{profiles}</profiles>
@@ -457,7 +457,8 @@ def run(work):
     titles = sorted(g['title'] for g in Ntfy.got)
     t('one message per kind: alert, request, new device', titles == sorted(P.TITLES[k] for k in ('alerts', 'requests', 'devices')), titles)
     body = {g['title']: g['body'] for g in Ntfy.got}
-    t('the alert names the device and address', '10.10.0.50 tried to reach 50.16.16.211 (Example Net)' in body.get(P.TITLES['alerts'], ''), body)
+    t('the alert names the device (by its Network Map name) and the address',
+      'Kid tablet (10.10.0.50) tried to reach 50.16.16.211 (Example Net)' in body.get(P.TITLES['alerts'], ''), body)
     t('old alerts are not sent', '50.16.16.212' not in body.get(P.TITLES['alerts'], ''))
     t('the request has the name and website', 'Sam asks to open testing blocked website.example' in body.get(P.TITLES['requests'], ''))
     t('email sent too', len(Smtp.got) == 3, len(Smtp.got))
@@ -491,6 +492,103 @@ def run(work):
       state().get('queue'))
     tick(T2 + 9999, config_xml(profile(bedtime=0)))
     t('no channel set up: nothing queued forever', all(not v for v in state()['queue'].values()))
+
+    print('weekly report')
+    import datetime
+    perth = datetime.timezone(datetime.timedelta(hours=8))
+    MON = datetime.datetime(2026, 12, 21, 8, 5, tzinfo=perth).timestamp()       # a Monday, 08:05
+    SHIELD = '<shield><enabled>1</enabled><feeds>spamhaus</feeds></shield>'
+    sh = P.sh
+    sh.NOW = MON
+    hits = []
+    for i in range(9):                    # today, the 7 days of the report, and the day before them
+        three = datetime.datetime.fromtimestamp(MON - i * 86400, perth).replace(hour=3, minute=0, second=0).timestamp()
+        for k in range(100 + i + (600 if i == 7 else 0)):
+            hits.append({'ts': three + k % 60, 'kind': 'scanner-in', 'device': '115.64.1.1', 'remote': '45.0.%d.%d' % (i, k % 250 + 1),
+                         'port': '22', 'proto': 'tcp'})
+        for k in range({0: 3, 8: 5}.get(i, 1)):
+            hits.append({'ts': three + 100 + k, 'kind': 'threat-out', 'device': '10.10.0.50', 'remote': '50.16.16.211',
+                         'port': '443', 'proto': 'tcp'})
+        if i == 3:
+            for k in range(2):
+                hits.append({'ts': three + 200 + k, 'kind': 'ext-out', 'threat': True, 'src': 'Q-Feeds', 'device': '10.10.0.50',
+                             'remote': '185.100.87.66', 'port': '443', 'proto': 'tcp'})
+    hits.sort(key=lambda h: h['ts'])
+    cfg_path.write_text(config_xml(profile(bedtime=0), extra=notify, shield=SHIELD))
+    sst = {'since': int(MON) - 30 * 86400, 'feeds': {}}
+    sh.record(sst, hits, sh.settings())
+    sst['events'] = [{'ts': int(MON) - 9 * 3600 - 300, 'kind': 'list-error', 'name': 'CINS Army', 'error': 'timed out'},
+                     {'ts': int(MON) - 7 * 3600 - 300, 'kind': 'list-back', 'name': 'CINS Army'}]
+    (sdir / 'state.json').write_text(json.dumps(sst))
+    st0 = state()
+    for k in ('weekly_sent', 'weekly_try', 'weekly_at'):
+        st0.pop(k, None)
+    (work / 'db/profiles/state.json').write_text(json.dumps(st0))
+    xmlw = config_xml(profile(bedtime=0), extra=notify, shield=SHIELD)
+    Ntfy.got.clear()
+    Smtp.got.clear()
+    tick(MON - 3600, xmlw)
+    t('not before 08:00 on the day', not [g for g in Ntfy.got if g['title'] == P.TITLES['weekly']])
+    tick(MON, xmlw)
+    wk = [g for g in Ntfy.got if g['title'] == P.TITLES['weekly']]
+    t('Monday 08:00: the weekly report, by ntfy and email', len(wk) == 1 and any(P.TITLES['weekly'] in m['data'] for m in Smtp.got),
+      [g['title'] for g in Ntfy.got])
+    b = wk[0]['body'] if wk else ''
+    t('…the protection score first', b.startswith('Protection score: ') and '/100' in b.split('\n')[0], b[:80])
+    t('…the 7 full days before today, the first one included (8 days kept)',
+      '1,328 blocked from the Internet' in b and '9 stopped from your devices, 9 to known-bad addresses' in b, b)
+    t('…known-bad counts Q-Feeds too; today and the day before the week are left out',
+      'Kid tablet (10.10.0.50): 9 tries to known-bad addresses' in b, b)
+    t('…the wave on the first morning of the week', '1 unusual wave from the Internet (the largest: 707 blocks' in b, b)
+    t('…a list that failed Sunday night and came back Monday is not "still down"',
+      'CINS Army could not be refreshed for 2 h' in b and 'has not refreshed' not in b, b)
+    t('…signed with the firewall', b.rstrip().endswith('x1wall.lan.internal'), b[-60:])
+    t('…plain and friendly words only', all(w not in b.lower() for w in ('error', 'fatal', 'none')), b)
+    n = len(wk)
+    tick(MON + 3600, xmlw)
+    tick(MON + 2 * 86400, xmlw)
+    t('once a week: not again that day, nor on Wednesday', len([g for g in Ntfy.got if g['title'] == P.TITLES['weekly']]) == n)
+    tue = notify.replace('<ev_devices>1</ev_devices>', '<ev_devices>1</ev_devices><weekly_day>tue</weekly_day>')
+    tick(MON + 86400, config_xml(profile(bedtime=0), extra=tue, shield=SHIELD))
+    t('the day changed after this week\'s report: not a second one this week',
+      len([g for g in Ntfy.got if g['title'] == P.TITLES['weekly']]) == n)
+    Ntfy.got.clear()
+    tick(MON + 7 * 86400, xmlw)
+    t('the next Monday again', len([g for g in Ntfy.got if g['title'] == P.TITLES['weekly']]) == 1)
+    Ntfy.got.clear()
+    fri = notify.replace('<ev_devices>1</ev_devices>', '<ev_devices>1</ev_devices><weekly_day>fri</weekly_day>')
+    tick(MON + 14 * 86400, config_xml(profile(bedtime=0), extra=fri, shield=SHIELD))
+    t('another day chosen: not on Monday', not Ntfy.got)
+    tick(MON + 18 * 86400, config_xml(profile(bedtime=0), extra=fri, shield=SHIELD))
+    t('…but on Friday', [g['title'] for g in Ntfy.got] == [P.TITLES['weekly']], [g['title'] for g in Ntfy.got])
+    Ntfy.got.clear()
+    off = notify.replace('<ev_devices>1</ev_devices>', '<ev_devices>1</ev_devices><ev_weekly>0</ev_weekly>')
+    tick(MON + 21 * 86400, config_xml(profile(bedtime=0), extra=off, shield=SHIELD))
+    t('switched off: no report', not Ntfy.got)
+    tick(MON + 28 * 86400, config_xml(profile(bedtime=0), extra=notify))
+    t('Shield off (no lists, no countries): no report, though notifications are set up', not Ntfy.got)
+    down = notify.replace(url, 'http://127.0.0.1:1/x').replace(str(smtp.server_address[1]), '1')
+    tick(MON + 35 * 86400, config_xml(profile(bedtime=0), extra=down, shield=SHIELD))
+    tick(MON + 35 * 86400 + 600, xmlw)
+    t('every channel down at 08:00: tried again an hour later, not every minute', not Ntfy.got)
+    tick(MON + 35 * 86400 + 3700, xmlw)
+    t('…and sent then', [g['title'] for g in Ntfy.got] == [P.TITLES['weekly']], [g['title'] for g in Ntfy.got])
+    import io
+    import contextlib
+    Ntfy.got.clear()
+    P.NOW = MON
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        P.cmd_report(False)
+    r = json.loads(buf.getvalue())
+    t('preview: the report, nothing sent', r['ok'] and r['title'] == P.TITLES['weekly'] and r['body'].startswith('Protection score') and not Ntfy.got, r)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        P.cmd_report(True)
+    r = json.loads(buf.getvalue())
+    t('send now: sent to both', r['ok'] and r['results'] == {'ntfy': 'ok', 'email': 'ok'} and len(Ntfy.got) == 1, r)
+    P.NOW = None
+    sh.NOW = None
 
     print('test command')
     cfg_path.write_text(config_xml(profile(bedtime=0)))

@@ -61,6 +61,8 @@ KEEP_IPS = 24 * 3600         # an address stays with its device this long after 
 NEW_MAX = 50                 # new devices listed at most
 QUEUE_MAX = 20               # lines waiting for the next message, per kind
 EVERY = 3600                 # at most one message per kind per hour
+WEEKLY_HOUR = 8              # the weekly report goes out at 08:00 on the chosen day
+WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 RETRY = 900                  # a failed DNS policy update is tried again after this long
 SETTLE = 300                 # address changes alone update the DNS policies at most this often
 LEARN = 24 * 3600            # the first day: devices are learned without alerting (some sleep)
@@ -150,7 +152,8 @@ def settings(root=None):
                  'password': t(node, 'smtp_pass'), 'from': t(node, 'smtp_from'),
                  'to': [a for a in t(node, 'smtp_to').split(',') if a]},
         'events': {'alerts': t(node, 'ev_alerts', '1') != '0', 'requests': t(node, 'ev_requests', '1') != '0',
-                   'devices': t(node, 'ev_devices', '1') != '0'},
+                   'devices': t(node, 'ev_devices', '1') != '0', 'weekly': t(node, 'ev_weekly', '1') != '0'},
+        'weekly_day': WEEKDAYS.index(t(node, 'weekly_day', 'mon')) if t(node, 'weekly_day', 'mon') in WEEKDAYS else 0,
         'names': names,
         'strict_dns': sh.text(pv, 'provider') == 'unbound',
         'hostname': '.'.join(x for x in (t(root, 'system/hostname'), t(root, 'system/domain')) if x) or 'OPNsense',
@@ -370,6 +373,16 @@ def sync_privacy(services=None):
 
 
 # ---------------------------------------------------------------- notifications
+def ip_labels(st, cfg):
+    """{ip: 'Kid tablet (10.10.0.50)'} for the named devices seen lately (others stay their address)"""
+    res = {}
+    for mac, d in st.get('devices', {}).items():
+        name = cfg['names'].get(mac)
+        for ip in d.get('ips', {}) if name else ():
+            res[ip] = '%s (%s)' % (name, ip)
+    return res
+
+
 def device_label(cfg, mac, ips=()):
     name = cfg['names'].get(mac)
     ip = next((i for i in ips if ':' not in i), next(iter(ips), ''))
@@ -383,6 +396,7 @@ TITLES = {
     'ap_offline': 'UniFi access point offline',
     'ap_online': 'UniFi access point back online',
     'test': 'UniSense test message',
+    'weekly': 'UniSense weekly report',
 }
 
 
@@ -543,8 +557,9 @@ def collect_events(st, cfg, new_macs, seen, ts):
     if alerts:
         cur['alerts'] = max(a['first'] for a in alerts)
         if ev['alerts']:
+            labels = ip_labels(st, cfg)
             queue(st, 'alerts', ['%s tried to reach %s%s, which %s.' % (
-                a['device'], a['remote'], ' (%s)' % a['org'] if a.get('org') else '',
+                labels.get(a['device'], a['device']), a['remote'], ' (%s)' % a['org'] if a.get('org') else '',
                 'is on %s' % a['source'] if a.get('source') else 'is on a threat list') for a in alerts])
     try:
         sh.ingest()
@@ -560,6 +575,52 @@ def collect_events(st, cfg, new_macs, seen, ts):
     if new_macs and ev['devices']:
         queue(st, 'devices', ['%s joined your network.' % device_label(cfg, m, sorted(seen.get(m, ())))
                               for m in new_macs])
+
+
+def shield_on():
+    """the report is about Shield: none while it is off (no lists, no countries)"""
+    try:
+        c = sh.settings()
+        return bool(c['enabled'] or c['countries'])
+    except Exception:
+        return False
+
+
+def weekly_slot(ts, day):
+    """the latest report time (the chosen weekday, 08:00 local) at or before ts"""
+    lt = time.localtime(ts)
+    back = (lt.tm_wday - day) % 7
+    slot = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday - back, WEEKLY_HOUR, 0, 0, 0, 0, -1))
+    return slot - 7 * 86400 if slot > ts else slot
+
+
+def weekly(cfg, ts, mode='tick'):
+    """the weekly report: due once on the chosen day from 08:00; if every channel fails it is
+    tried again the next hour (that day only). Built and sent outside the lock."""
+    with Locked():
+        st = load_state()
+        slot = weekly_slot(ts, cfg['weekly_day'])
+        if mode == 'tick':
+            if not cfg['events']['weekly'] or not channels(cfg) or not shield_on():
+                return None
+            if st.get('weekly_sent', 0) >= slot or ts - slot >= 86400 or ts - st.get('weekly_try', 0) < EVERY:
+                return None
+            if ts - st.get('weekly_at', 0) < 6 * 86400:
+                return None              # the day was changed after this week's report: next week then
+            st['weekly_try'] = int(ts)
+        labels = ip_labels(st, cfg)
+        save_state(st)
+    body = sh.weekly_report(ts, labels, cfg['hostname'])
+    if mode == 'preview':
+        return body
+    res = send(cfg, TITLES['weekly'], body)
+    if any(v == 'ok' for v in res.values()) and mode == 'tick':
+        with Locked():
+            st = load_state()
+            st['weekly_sent'] = int(slot)
+            st['weekly_at'] = int(ts)
+            save_state(st)
+    return res
 
 
 # ---------------------------------------------------------------- commands
@@ -598,6 +659,10 @@ def tick(cfg=None, ts=None):
         collect_unifi_alerts(st, ts)
         save_state(st)
     flush_queue(cfg, ts)
+    try:
+        weekly(cfg, ts)
+    except Exception as e:      # the report must never stop the minute's work
+        log('weekly report: %s' % e)
     if resync:
         ok = sync_privacy(moved)
         with Locked():
@@ -652,6 +717,17 @@ def cmd_ack(mac):
     return out({'ok': True})
 
 
+def cmd_report(send_now=False):
+    """the weekly report: a preview, or sent now (the scheduled one still goes out on its day)"""
+    cfg = settings()
+    if not send_now:
+        return out({'ok': True, 'title': TITLES['weekly'], 'body': weekly(cfg, now(), 'preview')})
+    if not channels(cfg):
+        return out({'ok': False, 'error': 'Set up ntfy or email first, then save.'})
+    res = weekly(cfg, now(), 'send')
+    return out({'ok': all(v == 'ok' for v in res.values()), 'results': res})
+
+
 def cmd_test():
     cfg = settings()
     if not channels(cfg):
@@ -672,6 +748,8 @@ def main(argv):
         return cmd_ack(argv[2] if len(argv) > 2 else '')
     if cmd == 'test':
         return cmd_test()
+    if cmd == 'report':
+        return cmd_report(len(argv) > 2 and argv[2] == 'send')
     sys.stderr.write(__doc__)
     return 2
 
