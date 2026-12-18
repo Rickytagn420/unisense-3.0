@@ -1062,8 +1062,8 @@ def device_summary(st):
     rows = []
     for dev, d in st.get('devs', {}).items():
         tot = [0, 0, 0]
-        for v in d['d'].values():
-            tot = [a + b for a, b in zip(tot, v)]
+        for k in days:                       # the 7 days shown (8 are kept for the weekly report)
+            tot = [a + b for a, b in zip(tot, d['d'].get(k, [0, 0, 0]))]
         today = d['d'].get(days[-1], [0, 0, 0])
         rows.append({'device': dev, 'out': tot[0], 'threat': tot[1], 'in': tot[2], 'today': today[0] + today[2],
                      'last': d['last'], 'days': [d['d'].get(k, [0, 0, 0])[0] for k in days],

@@ -774,6 +774,9 @@ def run(work):
     dd = json.loads(stf.read_text())['devs']['10.10.0.50']['d']
     t('device days: 8 kept (7 shown), older ones go', old in dd and older not in dd and
       len(call('device', '10.10.0.50')['days']) == 7, sorted(dd))
+    d50b = {d['device']: d for d in call('status')['devices']}['10.10.0.50']
+    t('…"this week" counts the 7 days shown, not the eighth kept for the report',
+      d50b['threat'] == sum(v[1] for k, v in dd.items() if k != old), [d50b['threat'], dd])
 
     print('reputation on alerts')
     calls = []

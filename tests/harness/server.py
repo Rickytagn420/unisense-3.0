@@ -413,7 +413,15 @@ class Handler(SimpleHTTPRequestHandler):
         if path in NOT_FOUND:
             return self._json({'errorMessage': 'Endpoint not found', 'errorTitle': 'Error'}, 404)
         if path in ('/api/core/dashboard/get_dashboard', '/api/core/dashboard/get_defaults'):
-            return self._json({'modules': dashboard_modules(self.core_www), 'dashboard': DASHBOARD})
+            dash = DASHBOARD
+            if getattr(Handler, 'DASH_PARTS', False):      # a card saved by 1.19–1.31: the seven old parts
+                dash = json.loads(json.dumps(DASHBOARD))
+                for w in dash['widgets']:
+                    if w['id'] == 'unisenseinternet':
+                        w['widget'] = {'parts': ['internet', 'system', 'info', 'interfaces', 'gateways', 'services', 'firewall'], 'graph': 'spikes'}
+            if path.endswith('get_dashboard') and getattr(Handler, 'DASH_SAVED', None):
+                dash = Handler.DASH_SAVED
+            return self._json({'modules': dashboard_modules(self.core_www), 'dashboard': dash})
         if path == '/api/diagnostics/cpu_usage/stream':
             return self._sse(lambda i: {'total': 8 + random.randint(0, 9), 'user': 4 + random.randint(0, 4),
                                         'sys': 2 + random.randint(0, 3), 'intr': random.randint(0, 2)})
@@ -1180,6 +1188,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'ok': True})
         if self.path == '/__update':         # tests: back to "an update is available"
             UPDATE.update(phase='idle', t=0, auto=True)
+            return self._json({'ok': True})
+        if self.path == '/api/core/dashboard/save_widgets':   # the dashboard's own Save (tests read what was sent)
+            Handler.DASH_SAVED = json.loads(self.body or b'{}')
+            return self._json({'result': 'saved'})
+        if self.path == '/__dashsaved':
+            return self._json(getattr(Handler, 'DASH_SAVED', None) or {})
+        if self.path == '/__dashreset':      # tests: back to the stock mock dashboard
+            Handler.DASH_SAVED = None
+            Handler.DASH_PARTS = self.body == b'parts'
             return self._json({'ok': True})
         if self.path == '/__shnew':          # tests: Shield only just started counting (the timeline is filling)
             Handler.SH['tl_new'] = self.body == b'1'

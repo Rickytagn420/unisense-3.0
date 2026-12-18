@@ -1000,3 +1000,86 @@ a.usd-kv:hover, a.usd-kv:focus-visible { background: var(--us-surface-3); }
 }
 .usi { container-type: inline-size; }
 @media (prefers-reduced-motion: reduce) { .usd-uni.is-busy span::before { animation: none; } }
+
+/* ---------------------------------------------------------------- 1.32: Shield and Network Map
+   sections, Compact, Arrange and "Tidy my dashboard" on the UniSense card */
+.usd-secs { display: flex; flex-direction: column; gap: 12px; }
+.usd-secs > .usd-sec + .usd-sec { padding-top: 12px; border-top: 1px solid var(--us-line-2, var(--us-line)); }
+.usd-shield, .usd-netmap { display: flex; flex-direction: column; gap: 10px; }
+.usd-sh-main {
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; background: var(--us-surface-2); color: inherit;
+  &:hover, &:focus-visible { background: var(--us-surface-3); }
+}
+.usd-sh-state { display: flex; flex-direction: column; min-width: 0; }
+.usd-sh-state b { color: var(--us-heading); font-size: 14px; font-weight: 650; }
+.usd-sh-state small { color: var(--us-text-3); font-size: 11.5px; }
+.usd-sh-main.is-off .usd-sh-state b { color: var(--us-warn-text, var(--us-warn)); }
+.usd-ring { position: relative; flex: none; width: 38px; height: 38px; }
+.usd-ring svg { width: 38px; height: 38px; transform: rotate(-90deg); }
+.usd-ring circle { fill: none; stroke-width: 4; }
+.usd-ring-bg { stroke: var(--us-surface-3); }
+.usd-ring-fg { stroke: var(--us-ok); stroke-linecap: round; }
+.is-fair .usd-ring-fg { stroke: var(--us-warn); }
+.is-risk .usd-ring-fg { stroke: var(--us-crit); }
+.usd-ring > b { position: absolute; inset: 0; display: grid; place-items: center; color: var(--us-heading); font-size: 12.5px; font-weight: 700;
+  font-variant-numeric: tabular-nums; }
+.usd-sh-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.usd-sh-nums > a {
+  display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 7px 10px; border-radius: 9px; background: var(--us-surface-2); color: inherit;
+  &:hover, &:focus-visible { background: var(--us-surface-3); }
+  b { color: var(--us-heading); font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  small { overflow: hidden; color: var(--us-text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+  &.is-bad b { color: var(--us-crit-text, var(--us-crit)); }
+  &.is-warn b { color: var(--us-warn-text, var(--us-warn)); }
+}
+.usd-sh-hours { display: grid; grid-template-columns: repeat(24, 1fr); align-items: end; gap: 2px; height: 30px; }
+.usd-sh-hours > i { display: block; border-radius: 2px 2px 0 0; background: var(--us-accent); opacity: .75; }
+.usd-sh-hours > i.is-bad { background: var(--us-crit); opacity: 1; }
+.usd-nm-h { color: var(--us-text-3); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.usd-nm-top { display: flex; flex-direction: column; gap: 6px; }
+.usd-nm-top .usd-row { grid-template-columns: minmax(90px, 1.4fr) minmax(60px, 1fr) minmax(70px, auto); }
+.usd-nm-bar { height: 6px; border-radius: 999px; background: var(--us-surface-3); overflow: hidden; }
+.usd-nm-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--us-accent); }
+
+/* the card's top bar: Tidy my dashboard, Arrange */
+.usd-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; margin: -4px 0 -2px; }
+.usd-link {
+  padding: 2px 0; border: 0; background: none; color: var(--us-text-3); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  &:hover, &:focus-visible { color: var(--us-accent); }
+  &[hidden] { display: none; }
+  &[aria-pressed="true"] { color: var(--us-accent); }
+  .fa { margin-right: 3px; font-size: 10.5px; }
+}
+.usd-tidy {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--us-line); border-radius: 10px;
+  background: var(--us-surface-2); font-size: 12.5px;
+  &[hidden] { display: none; }
+  p { margin: 0; color: var(--us-heading); font-weight: 600; }
+  p.is-ok { color: var(--us-ok-text, var(--us-ok)); }
+  ul { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
+  li { padding: 1px 8px; border-radius: 999px; background: var(--us-surface-3); color: var(--us-text-2); font-size: 11.5px; }
+  small { color: var(--us-text-3); }
+  div { display: flex; gap: 6px; }
+}
+.usd-move {
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px dashed var(--us-accent); border-radius: 9px;
+  b { flex: 1; color: var(--us-heading); font-size: 12.5px; }
+  button { width: 28px; height: 26px; border: 1px solid var(--us-line); border-radius: 7px; background: var(--us-surface); color: var(--us-text-2); cursor: pointer; }
+  button:hover, button:focus-visible { color: var(--us-accent); border-color: var(--us-accent); }
+}
+.usi.is-arranging .usd-sec > :not(.usd-move) { opacity: .35; pointer-events: none; }
+
+/* Compact: the same facts, less room */
+.usi.is-compact {
+  .usd-secs { gap: 8px; }
+  .usd-secs > .usd-sec + .usd-sec { padding-top: 8px; }
+  .usd-sec { gap: 8px; }
+  .usi-graph { height: 72px; }
+  /* the hour-by-hour strips go; every number stays */
+  .usi-day, .usd-sh-hours { display: none; }
+  .usd-nm-top .usd-name small { display: none; }
+  .usi-tiles { gap: 6px; }
+  .usi-tile, .usd-tile, .usd-sh-nums > a { padding-top: 5px; padding-bottom: 5px; }
+  .usd-row { padding-top: 4px; padding-bottom: 4px; }
+  .usd-sh-main { padding: 5px 8px; }
+}
